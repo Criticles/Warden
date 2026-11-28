@@ -64,9 +64,23 @@ struct WARPSheet: View {
                 }
 
                 Section {
+                    // Создаёт профиль сразу, но в «Все»: папку назначает «Сохранить».
+                    Button {
+                        Task { await create(assignFolder: false) }
+                    } label: {
+                        HStack {
+                            Text(created == nil ? "Создать WARP" : "Создать ещё один WARP")
+                            Spacer()
+                            if busy { ProgressView() }
+                        }
+                    }
+                    .disabled(busy)
+                }
+
+                Section {
                     // Поле имени — только когда создаём новую папку.
                     if createsFolder {
-                        TextField("По умолчанию", text: $folderName)
+                        TextField("WARP", text: $folderName)
                     }
                     Button {
                         withAnimation(.easeOut(duration: 0.15)) { choosingFolder = true }
@@ -117,7 +131,7 @@ struct WARPSheet: View {
                     Button("Отмена") { presentation.wrappedValue.dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Сохранить") { Task { await create() } }
+                    Button("Сохранить") { Task { await save() } }
                         .disabled(busy)
                 }
             }
@@ -158,18 +172,35 @@ struct WARPSheet: View {
         )
     }
 
-    private func create() async {
+    /// Назначает папку уже созданному профилю. Если профиля нет — создаёт с папкой.
+    private func save() async {
+        if let created {
+            let folder = targetFolderForSave()
+            if let folder { store.move(created, to: folder) }
+            presentation.wrappedValue.dismiss()
+            return
+        }
+        await create(assignFolder: true)
+    }
+
+    /// Папка, которую выбрал пользователь: существующая или новая по имени.
+    private func targetFolderForSave() -> UUID? {
+        if let targetFolder, !createsFolder { return targetFolder }
+        guard createsFolder else { return nil }
+        let typed = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.folder(named: typed.isEmpty ? "WARP" : typed)
+    }
+
+    private func create(assignFolder: Bool) async {
         busy = true
         error = ""
         status = "регистрирую аккаунт…"
         do {
             let account = try await WARPCreator.register()
             let payload = WARPCreator.payload(account: account, endpoint: endpoint)
-            let typed = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
             let profile = store.addWARP(payload: payload,
                                         endpoint: endpoint,
-                                        folderID: targetFolder,
-                                        folderName: createsFolder ? (typed.isEmpty ? "WARP" : typed) : nil)
+                                        folderID: assignFolder ? targetFolderForSave() : nil)
             created = profile
             store.select(profile.id)
             status = "профиль создан · эндпоинт " + endpoint
