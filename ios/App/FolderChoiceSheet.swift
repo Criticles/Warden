@@ -12,7 +12,7 @@ struct FolderChoiceSheet: View {
     }
 
     let title: String
-    /// Первый пункт: «По умолчанию» / «Новая папка» — с подписью, какое имя получится.
+    /// Не используются: пункт «По умолчанию» убран — имя задаётся полем над кнопкой.
     let defaultTitle: String
     let defaultDetail: String?
     let options: [Option]
@@ -73,7 +73,6 @@ struct FolderChoiceSheet: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        pill(defaultTitle, detail: defaultDetail, accent: true) { onDefault() }
                         ForEach(options) { option in
                             pill(option.title, detail: option.detail, accent: false) { onPick(option) }
                         }
@@ -96,17 +95,7 @@ struct FolderChoiceSheet: View {
                 .buttonStyle(.plain)
                 .padding(.horizontal, 14)
 
-                Button {
-                    onCancel()
-                } label: {
-                    Text("Отмена")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                }
-                .buttonStyle(.plain)
-                .padding(.bottom, 4)
+                Spacer().frame(height: 4)
             }
             .background(
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
