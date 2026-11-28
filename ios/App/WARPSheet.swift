@@ -21,8 +21,6 @@ struct WARPSheet: View {
     /// Создавать новую папку (иначе профиль ляжет в «Все» или в выбранную).
     @State private var createsFolder = true
     @State private var choosingFolder = false
-    /// Узел Cloudflare, на который посадили туннель: NRT, HKG, DME…
-    @State private var nodeText = "—"
 
     private var endpoint: String { WARPCreator.endpoints[endpointIndex] }
 
@@ -168,22 +166,6 @@ struct WARPSheet: View {
         )
     }
 
-    /// Поднимает туннель на созданном профиле и читает узел выхода.
-    private func checkNode() async {
-        guard let profile = created ?? store.profiles.first(where: { WARPCreator.isWARP($0) }) else {
-            nodeText = "сначала создай WARP"
-            return
-        }
-        busy = true
-        nodeText = "проверяю…"
-        if !engine.running {
-            engine.start(profile: profile, pool: store.profiles)
-        }
-        let node = await WARPNode.fetch(port: engine.proxyPort)
-        nodeText = node.map { "\($0.colo) · " + WARPNode.city($0.colo) } ?? "нет ответа"
-        busy = false
-    }
-
     /// Назначает папку уже созданному профилю. Если профиля нет — создаёт с папкой.
     private func save() async {
         if let created {
@@ -223,29 +205,19 @@ struct WARPSheet: View {
             engine.start(profile: profile, pool: store.profiles,
                          plan: nil, quickPlan: nil, ruleSetPaths: [:])
             await engine.probeActive(profile: profile)
-            var ok = engine.bulk.first(where: { $0.id == profile.id })?.result?.ok ?? false
-            var node = await WARPNode.fetch(port: engine.proxyPort)
-            if ok, let current = node, !WARPNode.isUsable(current.colo) {
-                ok = false
-            }
+            let ok = engine.bulk.first(where: { $0.id == profile.id })?.result?.ok ?? false
             if ok {
-                status = "профиль создан · узел "
-                    + (node.map { "\($0.colo) · " + WARPNode.city($0.colo) } ?? "—")
-                nodeText = node.map { "\($0.colo) · " + WARPNode.city($0.colo) } ?? "—"
+                status = "профиль создан · эндпоинт работает"
+            } else if let working = await WARPRotator.shared.findWorking(profile: profile,
+                                                                        store: store,
+                                                                        engine: engine,
+                                                                        plan: nil,
+                                                                        quickPlan: nil,
+                                                                        ruleSetPaths: [:]) {
+                created = working
+                status = "профиль создан · подобрано " + (working.note ?? "")
             } else {
-                if let working = await WARPRotator.shared.findWorking(profile: profile,
-                                                                     store: store,
-                                                                     engine: engine,
-                                                                     plan: nil,
-                                                                     quickPlan: nil,
-                                                                     ruleSetPaths: [:]) {
-                    created = working
-                    node = await WARPNode.fetch(port: engine.proxyPort)
-                    status = "профиль создан · подобрано " + (working.note ?? "")
-                    nodeText = node.map { "\($0.colo) · " + WARPNode.city($0.colo) } ?? "—"
-                } else {
-                    status = "профиль создан, рабочий эндпоинт не найден"
-                }
+                status = "профиль создан, рабочий эндпоинт не найден"
             }
         } catch {
             self.error = error.localizedDescription
