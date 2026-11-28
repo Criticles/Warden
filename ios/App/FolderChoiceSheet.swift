@@ -95,7 +95,20 @@ struct FolderChoiceSheet: View {
                 .buttonStyle(.plain)
                 .padding(.horizontal, 14)
 
-                Spacer().frame(height: 4)
+                Button {
+                    onCancel()
+                } label: {
+                    Text("Отмена")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(Color(uiColor: .tertiarySystemFill))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 4)
             }
             .background(
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
