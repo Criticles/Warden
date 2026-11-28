@@ -220,7 +220,7 @@ struct ChainSheet: View {
             folder = id
         case .new, .custom:
             let typed = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
-            folder = store.addFolder(name: typed.isEmpty ? defaultFolderName : typed).id
+            folder = store.folder(named: typed.isEmpty ? defaultFolderName : typed)
         }
         guard let created = store.addChain(name: name, links: payloads, folderID: folder) else { return }
         store.select(created.id)

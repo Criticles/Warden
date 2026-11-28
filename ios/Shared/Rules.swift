@@ -1166,14 +1166,10 @@ final class RuleStore: ObservableObject {
         for (key, file) in bundled where paths[key] == nil {
             var candidates: [URL] = []
             for bundle in [Bundle.main, Bundle(for: ProfileStore.self)] {
-                if let url = bundle.url(forResource: file, withExtension: "srs", subdirectory: "Resources/rules")
-                    ?? bundle.url(forResource: file, withExtension: "srs", subdirectory: "rules")
-                    ?? bundle.url(forResource: file, withExtension: "srs") {
+                if let url = bundle.url(forResource: file, withExtension: "srs") {
                     candidates.append(url)
                 }
             }
-            candidates.append(appBundleURL.appendingPathComponent("Resources/rules/\(file).srs"))
-            candidates.append(appBundleURL.appendingPathComponent("rules/\(file).srs"))
             candidates.append(appBundleURL.appendingPathComponent("\(file).srs"))
             if let found = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
                 paths[key] = found.path

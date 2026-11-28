@@ -258,6 +258,13 @@ final class ProfileStore: ObservableObject {
         return profile
     }
 
+    /// Папка по имени: существующая, а если её нет — новая. Чтобы «WARP» и «Цепочка»
+    /// не появлялись в списке по два раза при каждом создании.
+    func folder(named name: String) -> UUID {
+        if let existing = folders.first(where: { $0.name == name }) { return existing.id }
+        return addFolder(name: name).id
+    }
+
     /// Копия сервера в другой папке: payload тот же, запись своя — можно задать
     /// ей другие атрибуты в маршрутизации.
     @discardableResult
@@ -278,7 +285,7 @@ final class ProfileStore: ObservableObject {
     @discardableResult
     func addWARP(payload: String, endpoint: String, folderID: UUID?, folderName: String = "WARP") -> Profile {
         var target = folderID
-        if target == nil { target = addFolder(name: folderName).id }
+        if target == nil { target = folder(named: folderName) }
         var profile = Profile(name: "WARP · Cloudflare",
                               kind: .amneziawg,
                               payload: payload,

@@ -38,17 +38,24 @@ struct PillChoiceSheet: View {
                         if let extraTitle {
                             pill(extraTitle, detail: nil, accent: false, action: onExtra)
                         }
+                        Button {
+                            onCancel()
+                        } label: {
+                            Text("Отмена")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 13)
+                                .background(Color(uiColor: .tertiarySystemFill))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 6)
                 }
                 .frame(maxHeight: 320)
 
-                Button("Отмена") { onCancel() }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(.secondary)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity)
             }
             .background(
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
