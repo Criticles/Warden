@@ -151,8 +151,10 @@ struct SubscriptionEditorView: View {
 
                 // 3. Куда добавить — кнопка с тем же диалогом, что «Куда направить».
                 Section {
-                    // Имя папки — всегда активно, даже пока ссылки нет.
-                    TextField(defaultFolderName, text: $addName)
+                    // Поле только для новой папки.
+                    if !addToExisting {
+                        TextField(defaultFolderName, text: $addName)
+                    }
                     Button {
                         withAnimation(.easeOut(duration: 0.15)) { choosingFolder = true }
                     } label: {

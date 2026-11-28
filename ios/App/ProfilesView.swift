@@ -628,8 +628,10 @@ struct ProfilesView: View {
                         .keyboardType(.URL)
                 }
                 Section {
-                    // Имя папки — всегда активно и всегда на виду: его видно до вставки ссылки.
-                    TextField(defaultFolderTitle, text: $addTitle)
+                    // Поле нужно только для новой папки; выбрал существующую — его нет.
+                    if createFolder {
+                        TextField(defaultFolderTitle, text: $addTitle)
+                    }
                     // Кнопка открывает панель выбора папки.
                     Button {
                         withAnimation(.easeOut(duration: 0.15)) { createFolderPicker = true }

@@ -14,10 +14,10 @@ struct WARPSheet: View {
     @State private var created: Profile?
     /// Куда положить профиль: своя папка с именем или существующая.
     /// Имя новой папки — нужно только если пользователь выбрал «Новая папка».
-    @State private var folderName = ""
+    @State private var folderName = "WARP"
     @State private var targetFolder: UUID?
     /// Создавать новую папку (иначе профиль ляжет в «Все» или в выбранную).
-    @State private var createsFolder = false
+    @State private var createsFolder = true
     @State private var choosingFolder = false
 
     private var endpoint: String { WARPCreator.endpoints[endpointIndex] }
@@ -92,16 +92,6 @@ struct WARPSheet: View {
                 }
 
                 Section {
-                    Button {
-                        Task { await create() }
-                    } label: {
-                        HStack {
-                            Text(created == nil ? "Создать WARP" : "Создать ещё один WARP")
-                            Spacer()
-                            if busy { ProgressView() }
-                        }
-                    }
-                    .disabled(busy)
 
                     if let created {
                         Button {
@@ -123,7 +113,11 @@ struct WARPSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Готово") { presentation.wrappedValue.dismiss() }
+                    Button("Отмена") { presentation.wrappedValue.dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Сохранить") { Task { await create() } }
+                        .disabled(busy)
                 }
             }
         }
