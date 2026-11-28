@@ -57,6 +57,7 @@ struct ChainSheet: View {
                         title: "Куда добавить",
                         defaultTitle: "По умолчанию",
                         defaultDetail: defaultFolderName,
+                        clearTitle: showsNameField ? nil : "Отменить выбор",
                         options: store.folders.map { folder in
                             FolderChoiceSheet.Option(id: folder.id,
                                                      title: folder.name,
@@ -73,6 +74,11 @@ struct ChainSheet: View {
                         },
                         onNew: {
                             mode = .custom
+                            closeFolderSheet()
+                        },
+                        onClear: {
+                            mode = .new
+                            newFolderName = ""
                             closeFolderSheet()
                         },
                         onCancel: { closeFolderSheet() }

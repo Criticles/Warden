@@ -213,6 +213,7 @@ struct SubscriptionEditorView: View {
                             title: "Куда добавить",
                             defaultTitle: "По умолчанию",
                             defaultDetail: defaultFolderName,
+                            clearTitle: addToExisting ? "Отменить выбор" : nil,
                             options: store.folders.map { folder in
                                 FolderChoiceSheet.Option(id: folder.id,
                                                          title: folder.name,
@@ -234,6 +235,11 @@ struct SubscriptionEditorView: View {
                                 addToExisting = false
                                 customFolder = true
                                 addName = ""
+                                withAnimation(.easeOut(duration: 0.15)) { choosingFolder = false }
+                            },
+                            onClear: {
+                                addToExisting = false
+                                customFolder = true
                                 withAnimation(.easeOut(duration: 0.15)) { choosingFolder = false }
                             },
                             onCancel: { withAnimation(.easeOut(duration: 0.15)) { choosingFolder = false } }

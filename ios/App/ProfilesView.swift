@@ -687,6 +687,7 @@ struct ProfilesView: View {
                             title: "Куда добавить",
                             defaultTitle: "По умолчанию",
                             defaultDetail: defaultFolderTitle,
+                            clearTitle: createFolder ? nil : "Отменить выбор",
                             options: store.folders.map { folder in
                                 FolderChoiceSheet.Option(id: folder.id,
                                                          title: folder.name,
@@ -706,6 +707,11 @@ struct ProfilesView: View {
                             onNew: {
                                 createFolder = true
                                 customFolder = true
+                                withAnimation(.easeOut(duration: 0.15)) { createFolderPicker = false }
+                            },
+                            onClear: {
+                                createFolder = true
+                                customFolder = false
                                 withAnimation(.easeOut(duration: 0.15)) { createFolderPicker = false }
                             },
                             onCancel: { withAnimation(.easeOut(duration: 0.15)) { createFolderPicker = false } }

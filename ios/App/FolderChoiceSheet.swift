@@ -16,10 +16,35 @@ struct FolderChoiceSheet: View {
     let defaultTitle: String
     let defaultDetail: String?
     let options: [Option]
+    /// Показывать красный пункт «Отменить выбор», если папка уже выбрана.
+    let clearTitle: String?
     let onDefault: () -> Void
     let onPick: (Option) -> Void
     let onNew: () -> Void
+    let onClear: () -> Void
     let onCancel: () -> Void
+
+    init(title: String,
+         defaultTitle: String,
+         defaultDetail: String?,
+         options: [Option],
+         clearTitle: String? = nil,
+         onDefault: @escaping () -> Void,
+         onPick: @escaping (Option) -> Void,
+         onNew: @escaping () -> Void,
+         onClear: @escaping () -> Void = {},
+         onCancel: @escaping () -> Void) {
+        self.title = title
+        self.defaultTitle = defaultTitle
+        self.defaultDetail = defaultDetail
+        self.options = options
+        self.clearTitle = clearTitle
+        self.onDefault = onDefault
+        self.onPick = onPick
+        self.onNew = onNew
+        self.onClear = onClear
+        self.onCancel = onCancel
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -34,6 +59,20 @@ struct FolderChoiceSheet: View {
 
                 ScrollView {
                     VStack(spacing: 7) {
+                        if let clearTitle {
+                            Button {
+                                onClear()
+                            } label: {
+                                Text(clearTitle)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(.red)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 13)
+                                    .background(Color.red.opacity(0.14))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
                         pill(defaultTitle, detail: defaultDetail, accent: true) { onDefault() }
                         ForEach(options) { option in
                             pill(option.title, detail: option.detail, accent: false) { onPick(option) }
@@ -41,7 +80,7 @@ struct FolderChoiceSheet: View {
                     }
                     .padding(.horizontal, 14)
                 }
-                .frame(maxHeight: 260)
+                .frame(maxHeight: 240)
 
                 Button {
                     onNew()

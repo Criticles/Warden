@@ -144,6 +144,7 @@ struct WARPSheet: View {
                         title: "Куда добавить",
                         defaultTitle: "Без папки",
                         defaultDetail: "все серверы",
+                        clearTitle: createsFolder ? nil : "Отменить выбор",
                         options: store.folders.map { folder in
                             FolderChoiceSheet.Option(id: folder.id,
                                                      title: folder.name,
@@ -161,6 +162,11 @@ struct WARPSheet: View {
                             withAnimation(.easeOut(duration: 0.15)) { choosingFolder = false }
                         },
                         onNew: {
+                            targetFolder = nil
+                            createsFolder = true
+                            withAnimation(.easeOut(duration: 0.15)) { choosingFolder = false }
+                        },
+                        onClear: {
                             targetFolder = nil
                             createsFolder = true
                             withAnimation(.easeOut(duration: 0.15)) { choosingFolder = false }
