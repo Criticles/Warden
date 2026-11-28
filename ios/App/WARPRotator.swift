@@ -32,7 +32,13 @@ final class WARPRotator {
         guard engine.running, !engine.transportOnly else { return nil }
         await engine.probeActive(profile: updated)
         let ok = engine.bulk.first(where: { $0.id == updated.id })?.result?.ok ?? false
-        return ok ? updated : nil
+        guard ok else { return nil }
+        // Туннель живой, но важен ещё и узел: с российского/китайского выхода
+        // YouTube и Discord так же недоступны, поэтому едем дальше.
+        if let node = await WARPNode.fetch(port: engine.proxyPort), !WARPNode.isUsable(node.colo) {
+            return nil
+        }
+        return updated
     }
 
     /// Перебирает до `attempts` эндпоинтов, начиная со следующего за текущим.

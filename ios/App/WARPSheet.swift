@@ -5,6 +5,7 @@ import SwiftUI
 struct WARPSheet: View {
     @EnvironmentObject private var store: ProfileStore
     @EnvironmentObject private var prefs: Prefs
+    @EnvironmentObject private var engine: DevEngine
     @Environment(\.presentationMode) private var presentation
 
     @State private var busy = false
@@ -20,6 +21,8 @@ struct WARPSheet: View {
     /// Создавать новую папку (иначе профиль ляжет в «Все» или в выбранную).
     @State private var createsFolder = true
     @State private var choosingFolder = false
+    /// Узел Cloudflare, на который посадили туннель: NRT, HKG, DME…
+    @State private var nodeText = "—"
 
     private var endpoint: String { WARPCreator.endpoints[endpointIndex] }
 
@@ -55,6 +58,21 @@ struct WARPSheet: View {
                     Text("Эндпоинт")
                 } footer: {
                     Text("Список проверен на этой сети: все адреса поднимали туннель через узел HEL. Если один перестал работать — выбери другой.")
+                }
+
+                Section {
+                    HStack {
+                        Text("Узел выхода")
+                        Spacer()
+                        Text(nodeText)
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                        Button("Проверить") { Task { await checkNode() } }
+                            .font(.caption)
+                            .disabled(busy)
+                    }
+                } footer: {
+                    Text("Предпочтительные узлы: NRT, KIX, HKG, SIN, ICN, TPE. Российские и китайские в автоподборе пропускаются.")
                 }
 
                 Section {
@@ -176,6 +194,22 @@ struct WARPSheet: View {
                 }
             }
         )
+    }
+
+    /// Поднимает туннель на созданном профиле и читает узел выхода.
+    private func checkNode() async {
+        guard let profile = created ?? store.profiles.first(where: { WARPCreator.isWARP($0) }) else {
+            nodeText = "сначала создай WARP"
+            return
+        }
+        busy = true
+        nodeText = "проверяю…"
+        if !engine.running {
+            engine.start(profile: profile, pool: store.profiles)
+        }
+        let node = await WARPNode.fetch(port: engine.proxyPort)
+        nodeText = node.map { "\($0.colo) · " + WARPNode.city($0.colo) } ?? "нет ответа"
+        busy = false
     }
 
     /// Назначает папку уже созданному профилю. Если профиля нет — создаёт с папкой.
