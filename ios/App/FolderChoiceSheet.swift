@@ -12,6 +12,7 @@ struct FolderChoiceSheet: View {
     }
 
     let title: String
+    /// Первый пункт: «По умолчанию» / «Новая папка» — с подписью, какое имя получится.
     let defaultTitle: String
     let defaultDetail: String?
     let options: [Option]
@@ -26,53 +27,47 @@ struct FolderChoiceSheet: View {
                 .ignoresSafeArea()
                 .onTapGesture { onCancel() }
 
-            VStack(spacing: 0) {
+            VStack(spacing: 8) {
                 Text(title)
                     .font(.headline)
                     .padding(.top, 14)
-                    .padding(.bottom, 10)
 
                 ScrollView {
                     VStack(spacing: 7) {
                         pill(defaultTitle, detail: defaultDetail, accent: true) { onDefault() }
-
                         ForEach(options) { option in
                             pill(option.title, detail: option.detail, accent: false) { onPick(option) }
                         }
-
-                        Button {
-                            onNew()
-                        } label: {
-                            Text("＋ Новая папка")
-                                .font(.subheadline)
-                                .foregroundColor(Theme.accent)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 13)
-                                .background(Color(uiColor: .tertiarySystemFill))
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
                     }
-                    Button {
-                        onCancel()
-                    } label: {
-                        Text("Отмена")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(Color(uiColor: .tertiarySystemFill))
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
                     .padding(.horizontal, 14)
-
-                    Color.clear.frame(height: 6)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 6)
                 }
-                .frame(maxHeight: 300)
+                .frame(maxHeight: 260)
 
+                Button {
+                    onNew()
+                } label: {
+                    Text("＋ Новая папка")
+                        .font(.subheadline)
+                        .foregroundColor(Theme.accent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(Color(uiColor: .tertiarySystemFill))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+
+                Button {
+                    onCancel()
+                } label: {
+                    Text("Отмена")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 4)
             }
             .background(
                 RoundedRectangle(cornerRadius: 26, style: .continuous)

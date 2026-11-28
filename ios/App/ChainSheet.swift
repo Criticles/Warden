@@ -138,8 +138,10 @@ struct ChainSheet: View {
             }
 
             Section {
-                // Имя новой папки — всегда активно и первым, как в «Новой подписке».
-                TextField(defaultFolderName, text: $newFolderName)
+                // Поле имени нужно только для новой папки: выбрал существующую — оно убирается.
+                if showsNameField {
+                    TextField(defaultFolderName, text: $newFolderName)
+                }
 
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) { choosingFolder = true }

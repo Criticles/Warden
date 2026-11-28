@@ -283,9 +283,9 @@ final class ProfileStore: ObservableObject {
 
     /// WARP как обычный профиль AmneziaWG: его видно в списке, можно выбрать и пинговать.
     @discardableResult
-    func addWARP(payload: String, endpoint: String, folderID: UUID?, folderName: String = "WARP") -> Profile {
+    func addWARP(payload: String, endpoint: String, folderID: UUID?, folderName: String? = nil) -> Profile {
         var target = folderID
-        if target == nil { target = folder(named: folderName) }
+        if target == nil, let folderName { target = folder(named: folderName) }
         var profile = Profile(name: "WARP · Cloudflare",
                               kind: .amneziawg,
                               payload: payload,

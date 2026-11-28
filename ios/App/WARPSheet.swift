@@ -13,8 +13,11 @@ struct WARPSheet: View {
     @State private var endpointIndex = 0
     @State private var created: Profile?
     /// Куда положить профиль: своя папка с именем или существующая.
-    @State private var folderName = "WARP"
+    /// Имя новой папки — нужно только если пользователь выбрал «Новая папка».
+    @State private var folderName = ""
     @State private var targetFolder: UUID?
+    /// Создавать новую папку (иначе профиль ляжет в «Все» или в выбранную).
+    @State private var createsFolder = false
     @State private var choosingFolder = false
 
     private var endpoint: String { WARPCreator.endpoints[endpointIndex] }
@@ -60,8 +63,10 @@ struct WARPSheet: View {
                 }
 
                 Section {
-                    // Как в «Новой подписке»: имя всегда активно, ниже выбор существующей папки.
-                    TextField("WARP", text: $folderName)
+                    // Поле имени — только когда создаём новую папку.
+                    if createsFolder {
+                        TextField("Имя папки", text: $folderName)
+                    }
                     Button {
                         withAnimation(.easeOut(duration: 0.15)) { choosingFolder = true }
                     } label: {
@@ -69,7 +74,7 @@ struct WARPSheet: View {
                             Text("Или выбрать существующую")
                                 .foregroundColor(.primary)
                             Spacer()
-                            if let targetFolder {
+                            if let targetFolder, !createsFolder {
                                 Text(store.folderName(targetFolder))
                                     .font(.caption)
                                     .foregroundColor(.secondary)
@@ -128,8 +133,8 @@ struct WARPSheet: View {
                 if choosingFolder {
                     FolderChoiceSheet(
                         title: "Куда добавить",
-                        defaultTitle: "Новая папка",
-                        defaultDetail: folderName,
+                        defaultTitle: "Без папки",
+                        defaultDetail: "все серверы",
                         options: store.folders.map { folder in
                             FolderChoiceSheet.Option(id: folder.id,
                                                      title: folder.name,
@@ -138,14 +143,17 @@ struct WARPSheet: View {
                         },
                         onDefault: {
                             targetFolder = nil
+                            createsFolder = false
                             withAnimation(.easeOut(duration: 0.15)) { choosingFolder = false }
                         },
                         onPick: { option in
                             targetFolder = option.id
+                            createsFolder = false
                             withAnimation(.easeOut(duration: 0.15)) { choosingFolder = false }
                         },
                         onNew: {
                             targetFolder = nil
+                            createsFolder = true
                             withAnimation(.easeOut(duration: 0.15)) { choosingFolder = false }
                         },
                         onCancel: { withAnimation(.easeOut(duration: 0.15)) { choosingFolder = false } }
@@ -162,11 +170,11 @@ struct WARPSheet: View {
         do {
             let account = try await WARPCreator.register()
             let payload = WARPCreator.payload(account: account, endpoint: endpoint)
+            let typed = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
             let profile = store.addWARP(payload: payload,
                                         endpoint: endpoint,
                                         folderID: targetFolder,
-                                        folderName: folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                            ? "WARP" : folderName)
+                                        folderName: createsFolder ? (typed.isEmpty ? "WARP" : typed) : nil)
             created = profile
             store.select(profile.id)
             status = "профиль создан · эндпоинт " + endpoint
