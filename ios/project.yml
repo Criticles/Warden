@@ -41,8 +41,6 @@ targets:
     sources:
       - path: App
       - path: Shared
-      - path: Resources
-        type: folder
     dependencies:
       - target: PacketTunnel
         embed: true
