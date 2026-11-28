@@ -94,18 +94,6 @@ struct WARPSheet: View {
                     Text("Куда добавить")
                 }
 
-                Section {
-
-                    if let created {
-                        Button {
-                            Task { await rotate(created) }
-                        } label: {
-                            Label("Сменить эндпоинт у этого WARP", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                        .disabled(busy)
-                    }
-                }
-
                 if !error.isEmpty {
                     Section {
                         Text(error).font(.caption).foregroundColor(Theme.accent)
@@ -223,22 +211,6 @@ struct WARPSheet: View {
             self.error = error.localizedDescription
             status = "не получилось"
         }
-        busy = false
-    }
-
-    private func rotate(_ profile: Profile) async {
-        busy = true
-        error = ""
-        // Ключи берём из текущего профиля: аккаунт уже зарегистрирован, менять его не нужно.
-        guard let account = WARPCreator.account(from: profile.payload) else {
-            error = "не удалось прочитать ключи профиля"
-            busy = false
-            return
-        }
-        endpointIndex = (endpointIndex + 1) % WARPCreator.endpoints.count
-        let payload = WARPCreator.payload(account: account, endpoint: endpoint)
-        store.updateWARP(profile: profile, payload: payload, endpoint: endpoint)
-        status = "эндпоинт сменён на " + endpoint
         busy = false
     }
 }
