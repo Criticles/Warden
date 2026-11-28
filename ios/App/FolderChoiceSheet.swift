@@ -57,7 +57,7 @@ struct FolderChoiceSheet: View {
                     .font(.headline)
                     .padding(.top, 14)
 
-                ScrollView {
+                ScrollView(showsIndicators: false) {
                     VStack(spacing: 7) {
                         if let clearTitle {
                             Button {
@@ -79,21 +79,7 @@ struct FolderChoiceSheet: View {
                     }
                     .padding(.horizontal, 14)
                 }
-                .frame(maxHeight: 240)
-
-                Button {
-                    onNew()
-                } label: {
-                    Text("＋ Новая папка")
-                        .font(.subheadline)
-                        .foregroundColor(Theme.accent)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                        .background(Color(uiColor: .tertiarySystemFill))
-                        .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 14)
+                .frame(maxHeight: min(CGFloat(options.count + 1) * 52 + 8, 280))
 
                 Button {
                     onCancel()

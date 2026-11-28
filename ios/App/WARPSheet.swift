@@ -48,34 +48,6 @@ struct WARPSheet: View {
                 }
 
                 Section {
-                    // .navigationLink есть только с iOS 16, а проект собирается с 15.0.
-                    Picker("Эндпоинт", selection: $endpointIndex) {
-                        ForEach(Array(WARPCreator.endpoints.enumerated()), id: \.offset) { index, item in
-                            Text(item).tag(index)
-                        }
-                    }
-                } header: {
-                    Text("Эндпоинт")
-                } footer: {
-                    Text("Список проверен на этой сети: все адреса поднимали туннель через узел HEL. Если один перестал работать — выбери другой.")
-                }
-
-                Section {
-                    HStack {
-                        Text("Узел выхода")
-                        Spacer()
-                        Text(nodeText)
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                        Button("Проверить") { Task { await checkNode() } }
-                            .font(.caption)
-                            .disabled(busy)
-                    }
-                } footer: {
-                    Text("Предпочтительные узлы: NRT, KIX, HKG, SIN, ICN, TPE. Российские и китайские в автоподборе пропускаются.")
-                }
-
-                Section {
                     Toggle("Искать эндпоинт автоматически", isOn: $prefs.autoEndpoint)
                 } footer: {
                     Text("Пока WARP включён, приложение проверяет связь каждые 45 секунд. Три неудачи подряд — переход на следующий адрес из списка.")
@@ -244,6 +216,37 @@ struct WARPSheet: View {
             created = profile
             store.select(profile.id)
             status = "профиль создан · эндпоинт " + endpoint
+
+            // Автоподбор: поднимаем туннель и, если он не работает или узел
+            // не тот, что нужен, перебираем следующие адреса.
+            status = "проверяю эндпоинт…"
+            engine.start(profile: profile, pool: store.profiles,
+                         plan: nil, quickPlan: nil, ruleSetPaths: [:])
+            await engine.probeActive(profile: profile)
+            var ok = engine.bulk.first(where: { $0.id == profile.id })?.result?.ok ?? false
+            var node = await WARPNode.fetch(port: engine.proxyPort)
+            if ok, let current = node, !WARPNode.isUsable(current.colo) {
+                ok = false
+            }
+            if ok {
+                status = "профиль создан · узел "
+                    + (node.map { "\($0.colo) · " + WARPNode.city($0.colo) } ?? "—")
+                nodeText = node.map { "\($0.colo) · " + WARPNode.city($0.colo) } ?? "—"
+            } else {
+                if let working = await WARPRotator.shared.findWorking(profile: profile,
+                                                                     store: store,
+                                                                     engine: engine,
+                                                                     plan: nil,
+                                                                     quickPlan: nil,
+                                                                     ruleSetPaths: [:]) {
+                    created = working
+                    node = await WARPNode.fetch(port: engine.proxyPort)
+                    status = "профиль создан · подобрано " + (working.note ?? "")
+                    nodeText = node.map { "\($0.colo) · " + WARPNode.city($0.colo) } ?? "—"
+                } else {
+                    status = "профиль создан, рабочий эндпоинт не найден"
+                }
+            }
         } catch {
             self.error = error.localizedDescription
             status = "не получилось"
