@@ -14,7 +14,8 @@ struct WARPSheet: View {
     @State private var created: Profile?
     /// Куда положить профиль: своя папка с именем или существующая.
     /// Имя новой папки — нужно только если пользователь выбрал «Новая папка».
-    @State private var folderName = "WARP"
+    /// Пустое поле = «По умолчанию»: папка получит имя «WARP».
+    @State private var folderName = ""
     @State private var targetFolder: UUID?
     /// Создавать новую папку (иначе профиль ляжет в «Все» или в выбранную).
     @State private var createsFolder = true
@@ -65,7 +66,7 @@ struct WARPSheet: View {
                 Section {
                     // Поле имени — только когда создаём новую папку.
                     if createsFolder {
-                        TextField("Имя папки", text: $folderName)
+                        TextField("По умолчанию", text: $folderName)
                     }
                     Button {
                         withAnimation(.easeOut(duration: 0.15)) { choosingFolder = true }
