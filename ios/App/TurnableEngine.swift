@@ -73,6 +73,12 @@ final class TurnableEngine: NSObject, LibboxLibboxLogSinkProtocol {
 
     func writeLog(_ message: String?) {
         guard let message, !message.isEmpty else { return }
+        // Транспорт продолжает читать свой UDP-сокет, когда ядро его уже закрыло, и на каждую
+        // попытку пишет «socket is not connected». Диагностической ценности нет, а в журнале
+        // такие строки шли пачками по тысяче в секунду и вытесняли всё остальное.
+        if message.contains("udp read failed") || message.contains("socket is not connected") {
+            return
+        }
         onLog("turnable: \(message)")
     }
 }

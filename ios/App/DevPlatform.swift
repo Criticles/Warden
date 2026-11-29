@@ -43,7 +43,8 @@ final class DevPlatform: NSObject, LibboxPlatformInterfaceProtocol, LibboxComman
     func closeDefaultInterfaceMonitor(_: LibboxInterfaceUpdateListenerProtocol?) throws {}
 
     func getInterfaces() throws -> LibboxNetworkInterfaceIteratorProtocol {
-        throw unsupported(3, "getInterfaces не реализован")
+        // В приложении TUN не поднимается, но ядру всё равно нужен выходной интерфейс.
+        InterfaceList.make(path: nil)
     }
 
     func startNeighborMonitor(_: LibboxNeighborUpdateListenerProtocol?) throws {

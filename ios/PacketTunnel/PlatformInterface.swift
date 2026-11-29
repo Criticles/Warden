@@ -244,8 +244,8 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
     }
 
     func getInterfaces() throws -> LibboxNetworkInterfaceIteratorProtocol {
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 13,
-                      userInfo: [NSLocalizedDescriptionKey: "getInterfaces не реализован в P0"])
+        // Путь монитора уже известен — берём его интерфейсы, иначе перебираем системные.
+        InterfaceList.make(path: pathMonitor?.currentPath)
     }
 
     func localDNSTransport() -> (any LibboxLocalDNSTransportProtocol)? { nil }

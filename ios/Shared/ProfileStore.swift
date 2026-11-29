@@ -140,18 +140,6 @@ final class ProfileStore: ObservableObject {
         subscriptions.first { $0.folderID == folderID }
     }
 
-    /// Свободное имя папки по умолчанию: «criticles», «criticles 2»…
-    /// Пользователь может оставить и одинаковые имена — это просто подпись.
-    func uniqueFolderName(basedOn raw: String) -> String {
-        let base = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = base.isEmpty ? "Подписка" : base
-        let taken = Set(folders.map { $0.name })
-        guard taken.contains(name) else { return name }
-        var index = 2
-        while taken.contains("\(name) \(index)") { index += 1 }
-        return "\(name) \(index)"
-    }
-
     func toggleFavorite(_ profile: Profile) {
         guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
         profiles[index].favorite.toggle()
@@ -193,13 +181,6 @@ final class ProfileStore: ObservableObject {
                 if now.timeIntervalSince(updated) < interval { continue }
             }
             await refresh(subscription)
-        }
-    }
-
-    func moveSubscription(from source: IndexSet, to destination: Int) {
-        subscriptions.move(fromOffsets: source, toOffset: destination)
-        if let data = try? JSONEncoder().encode(subscriptions) {
-            defaults.set(data, forKey: subscriptionsKey)
         }
     }
 
