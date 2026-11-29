@@ -228,7 +228,15 @@ final class DevEngine: ObservableObject {
                 ConfigBuilder.wireturnMTU = nil
             }
             // Всё, что ядро умеет держать вместе, кладём в один конфиг: final = выбранный сервер.
-            let candidates = pool.filter { Self.singboxKinds.contains($0.kind) }
+            var candidates = pool.filter { Self.singboxKinds.contains($0.kind) }
+            // Входы цепочек папок должны быть в том же конфиге: иначе detour некуда ставить.
+            for entryID in chainEntries.values
+            where !candidates.contains(where: { $0.id == entryID }) {
+                if let entry = pool.first(where: { $0.id == entryID }),
+                   Self.singboxKinds.contains(entry.kind) {
+                    candidates.append(entry)
+                }
+            }
             let config: String
             if !Self.needsTransport(profile), profile.kind != .chain, candidates.count > 1,
                let built = try? ConfigBuilder.buildLive(profiles: candidates, selected: profile,
