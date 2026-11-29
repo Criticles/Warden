@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Libbox
 
 /// Список сетевых интерфейсов для ядра (`PlatformInterface.getInterfaces`).
 ///
