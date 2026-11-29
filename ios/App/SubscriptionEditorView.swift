@@ -82,6 +82,8 @@ struct SubscriptionEditorView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    // Долгое нажатие — и папку можно тащить вверх или вниз.
+                    .moveDisabled(false)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
                             store.deleteFolder(folder.id)
@@ -90,8 +92,11 @@ struct SubscriptionEditorView: View {
                         }
                     }
                 }
+                .onMove { source, destination in
+                    store.moveFolder(from: source, to: destination)
+                }
             } footer: {
-                Text("Нажатие — имя папки и настройки подписки. Свайп влево — удалить папку вместе с серверами. Одинаковые названия разрешены.")
+                Text("Нажатие — имя папки и настройки подписки. Зажать и потянуть — поменять порядок. Свайп влево — удалить папку вместе с серверами.")
             }
         }
         .listStyle(.insetGrouped)

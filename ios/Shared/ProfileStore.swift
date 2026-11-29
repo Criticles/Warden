@@ -95,6 +95,13 @@ final class ProfileStore: ObservableObject {
     }
 
     /// Переименование папки: серверы и подписка остаются на месте, меняется подпись.
+    /// Порядок папок: его держит не только «Изм.», но и экран серверов — папки
+    /// показываются в этом же порядке.
+    func moveFolder(from source: IndexSet, to destination: Int) {
+        folders.move(fromOffsets: source, toOffset: destination)
+        saveFolders()
+    }
+
     func renameFolder(_ id: UUID, to newName: String) {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let index = folders.firstIndex(where: { $0.id == id }),

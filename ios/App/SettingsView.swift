@@ -362,12 +362,17 @@ struct SettingsView: View {
     private var journalSection: some View {
         Section {
             NavigationLink {
-                LogsView()
+                LogsView(channel: .core)
             } label: {
                 Label("Журнал", systemImage: "text.alignleft")
             }
+            NavigationLink {
+                LogsView(channel: .app)
+            } label: {
+                Label("Журнал Debug", systemImage: "ladybug")
+            }
         } footer: {
-            Text("В журнале — импорт и логи ядра, там же экспорт в txt. В статистике — сколько серверов отвечает, кто быстрее и по какому правилу пойдёт домен.")
+            Text("«Журнал» — что пишут ядра: соединения, рукопожатия, ошибки транспорта. «Журнал Debug» — что делает приложение: импорт, маршрут, замеры. Экспорт в txt — в обоих.")
         }
     }
 

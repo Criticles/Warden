@@ -122,7 +122,13 @@ final class DevEngine: ObservableObject {
         // Серия уже идёт — не рвём её одиночным пингом: строка и так будет измерена ею.
         guard !bulkRunning else { return }
         measurementTask?.cancel()
-        if !bulk.contains(where: { $0.id == profile.id }) {
+        if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
+            // Повторный пинг: снимаем прошлый результат, иначе строка показывает старое
+            // значение и не видно, что замер идёт.
+            bulk[index].result = nil
+            bulk[index].note = nil
+            bulk[index].done = false
+        } else {
             bulk.append(BulkRow(id: profile.id, name: profile.name,
                                 badge: profile.badge ?? profile.kind.title))
         }
@@ -446,16 +452,6 @@ final class DevEngine: ObservableObject {
             }
         }
         return result == 0
-    }
-
-    func clearLog() {
-        LogStore.shared.clear()
-    }
-
-    /// Ошибки уровня UI (например, не разобралась share-ссылка).
-    func report(_ message: String) {
-        lastError = message
-        append(message)
     }
 
     // MARK: - Проверка всех серверов

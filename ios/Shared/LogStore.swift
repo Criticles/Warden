@@ -1,26 +1,56 @@
 import Foundation
 
-/// Единый журнал: импорт подписки, ядро sing-box и Turnable пишут в один поток.
-/// Раньше это были два разных блока — приходилось прыгать между ними и склеивать руками.
+/// Два журнала вместо одного:
+///
+/// - `core` — то, что пишут ядра: sing-box (`core: …`) и Turnable (`turnable: …`);
+/// - `app`  — то, что делает приложение: импорт подписки, маршрут, замеры, ошибки.
+///
+/// Раньше всё лежало в одном потоке, и старт ядра с сотнями строк вытеснял сообщения
+/// приложения — по журналу нельзя было понять, что делал сам клиент.
 ///
 /// Строки копятся в буфере и выкладываются пачкой: ядро на старте пишет сотни строк в секунду,
-/// а обновление `@Published` на каждую из них подвешивало экран журнала — он выглядел пустым,
-/// пока его не очистишь.
+/// а обновление `@Published` на каждую из них подвешивало экран журнала.
 @MainActor
 final class LogStore: ObservableObject {
     static let shared = LogStore()
 
-    @Published private(set) var text = ""
+    enum Channel: String, CaseIterable, Identifiable {
+        case core, app
 
-    /// Ограничение, чтобы длинный лог не съел память приложения.
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .core: return "Ядра"
+            case .app: return "Debug"
+            }
+        }
+    }
+
+    @Published private(set) var coreText = ""
+    @Published private(set) var appText = ""
+
+    /// Ограничение на каждый журнал, чтобы длинный лог не съел память приложения.
     private let limit = 400_000
-    /// Буфер непринятых строк и признак уже запланированной выкладки.
-    private var pending = ""
+    /// Буферы непринятых строк и признак уже запланированной выкладки.
+    private var pendingCore = ""
+    private var pendingApp = ""
     private var flushScheduled = false
 
+    /// Канал определяется по префиксу: ядра всегда пишут «core: …» или «turnable: …».
+    private static func channel(for line: String) -> Channel {
+        if line.hasPrefix("core: ") || line.hasPrefix("turnable: ") || line.hasPrefix("xray: ") {
+            return .core
+        }
+        return .app
+    }
+
     func append(_ line: String, stamp: Bool = true) {
-        let entry = stamp ? "[\(Self.formatter.string(from: Date()))] \(line)" : line
-        pending += entry + "\n"
+        let entry = stamp ? "[\\(Self.formatter.string(from: Date()))] \\(line)" : line
+        switch Self.channel(for: line) {
+        case .core: pendingCore += entry + "\n"
+        case .app: pendingApp += entry + "\n"
+        }
         guard !flushScheduled else { return }
         flushScheduled = true
         Task { @MainActor in
@@ -29,27 +59,56 @@ final class LogStore: ObservableObject {
         }
     }
 
-    /// Выложить накопленное в `text` — одно обновление вместо сотни.
+    /// Выложить накопленное — одно обновление вместо сотни.
     func flush() {
         flushScheduled = false
-        guard !pending.isEmpty else { return }
-        var next = text + pending
-        pending = ""
+        if !pendingCore.isEmpty {
+            coreText = Self.merge(pendingCore, into: coreText, limit: limit)
+            pendingCore = ""
+        }
+        if !pendingApp.isEmpty {
+            appText = Self.merge(pendingApp, into: appText, limit: limit)
+            pendingApp = ""
+        }
+    }
+
+    private static func merge(_ chunk: String, into text: String, limit: Int) -> String {
+        var next = text + chunk
         if next.count > limit {
             next = String(next.suffix(limit / 2))
         }
-        text = next
+        return next
     }
 
-    func clear() {
-        pending = ""
+    func text(for channel: Channel) -> String {
+        switch channel {
+        case .core: return coreText + pendingCore
+        case .app: return appText + pendingApp
+        }
+    }
+
+    func clear(_ channel: Channel) {
+        switch channel {
+        case .core:
+            pendingCore = ""
+            coreText = ""
+        case .app:
+            pendingApp = ""
+            appText = ""
+        }
+    }
+
+    func clearAll() {
+        pendingCore = ""
+        pendingApp = ""
         flushScheduled = false
-        text = ""
+        coreText = ""
+        appText = ""
     }
 
     /// Хвост журнала для показа: `Text` на сотнях килобайт подвисает, а свежее — внизу.
-    func tail(_ lines: Int = 600) -> String {
-        var snapshot = text + pending
+    func tail(_ lines: Int = 600, channel: Channel = .core) -> String {
+        var snapshot = text(for: channel)
         if snapshot.isEmpty { return "" }
         let parts = snapshot.split(separator: "\n", omittingEmptySubsequences: false)
         if parts.count > lines {

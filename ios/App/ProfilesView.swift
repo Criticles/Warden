@@ -15,7 +15,7 @@ struct ProfilesView: View {
     /// Один лист на экран: iOS 15 держит только последний `.sheet` из цепочки, остальные
     /// молча не открываются.
     private enum Sheet: Identifiable {
-        case add, scanner, subscriptions, log, newFolder, chain, warp
+        case add, scanner, subscriptions, log, logDebug, newFolder, chain, warp
         case qr(Profile), note(Profile), details(Profile), rename(Profile)
 
         var id: String {
@@ -24,6 +24,7 @@ struct ProfilesView: View {
             case .scanner: return "scanner"
             case .subscriptions: return "subscriptions"
             case .log: return "log"
+            case .logDebug: return "logDebug"
             case .newFolder: return "newFolder"
             case .chain: return "chain"
             case .warp: return "warp"
@@ -179,7 +180,9 @@ struct ProfilesView: View {
                             title: isCopy ? "Куда скопировать" : "Куда переместить",
                             defaultTitle: "В новую папку",
                             defaultDetail: moving.name,
-                            options: store.folders.map { folder in
+                            // Папка, где сервер уже лежит, в списке не нужна:
+                            // «переместить туда, где он и так есть» — пустое действие.
+                            options: store.folders.filter { $0.id != moving.folderID }.map { folder in
                                 FolderChoiceSheet.Option(id: folder.id,
                                                          title: folder.name,
                                                          detail: String(store.count(in: folder.id)),
@@ -220,6 +223,8 @@ struct ProfilesView: View {
                     scannerSheet
                 case .subscriptions:
                     SubscriptionEditorView()
+                case .logDebug:
+                    LogsView(channel: .app)
                 case .log:
                     NavigationView { LogsView() }
                 case .qr(let profile):
@@ -273,6 +278,7 @@ struct ProfilesView: View {
                         .foregroundColor(.red)
                     Spacer(minLength: 0)
                     Button("Журнал") { sheet = .log }
+                    Button("Журнал Debug") { sheet = .logDebug }
                         .font(.caption)
                 }
             }

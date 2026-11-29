@@ -1,18 +1,28 @@
 import SwiftUI
 
-/// Единый журнал: импорт подписки и логи ядра в одном потоке.
-/// Экспорт отдаёт файл в системный лист «Поделиться» — оттуда он уезжает в Файлы или мессенджер.
+/// Журнал с двумя каналами:
+///
+/// - «Ядра» — что пишут sing-box и Turnable (соединения, рукопожатия, ошибки транспорта);
+/// - «Debug» — что делает само приложение: импорт подписки, маршрут, замеры, диагностика.
+///
+/// Экспорт отдаёт текущий канал в системный лист «Поделиться» — оттуда он уезжает в Файлы
+/// или мессенджер. Экспорт обоих сразу — пунктом «Экспорт обоих».
 struct LogsView: View {
     @ObservedObject private var logs = LogStore.shared
+    @State private var channel: LogStore.Channel
     @State private var exportItem: ExportFile?
     @State private var follow = true
+
+    init(channel: LogStore.Channel = .core) {
+        _channel = State(initialValue: channel)
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 // Показываем хвост: один `Text` на весь журнал подвисал, и новые строки
                 // не появлялись, пока список не очистишь.
-                Text(logs.tail(600).isEmpty ? "пусто" : logs.tail(600))
+                Text(tail.isEmpty ? "пусто" : tail)
                     .font(.system(size: 11, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -20,16 +30,30 @@ struct LogsView: View {
                 Color.clear.frame(height: 1).id("bottom")
             }
             .background(Color(uiColor: .secondarySystemBackground))
-            .onChange(of: logs.text) { _ in
+            .onChange(of: logs.text(for: channel)) { _ in
                 guard follow else { return }
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+            .onChange(of: channel) { _ in
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
             .onAppear {
                 logs.flush()
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
-            .navigationTitle("Журнал")
+            .navigationTitle(channel == .core ? "Журнал" : "Журнал Debug")
             .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Picker("Канал", selection: $channel) {
+                    ForEach(LogStore.Channel.allCases) { item in
+                        Text(item.title).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color(uiColor: .secondarySystemBackground))
+            }
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
@@ -40,17 +64,22 @@ struct LogsView: View {
                                   systemImage: follow ? "arrow.down.to.line.alt" : "arrow.down.to.line")
                         }
                         Button {
-                            export()
+                            export(channel)
                         } label: {
                             Label("Экспорт в txt", systemImage: "square.and.arrow.up")
                         }
                         Button {
-                            UIPasteboard.general.string = logs.tail(2000)
+                            exportBoth()
+                        } label: {
+                            Label("Экспорт обоих", systemImage: "square.stack.3d.up")
+                        }
+                        Button {
+                            UIPasteboard.general.string = logs.tail(2000, channel: channel)
                         } label: {
                             Label("Скопировать всё", systemImage: "doc.on.doc")
                         }
                         Button(role: .destructive) {
-                            logs.clear()
+                            logs.clear(channel)
                         } label: {
                             Label("Очистить", systemImage: "trash")
                         }
@@ -65,11 +94,26 @@ struct LogsView: View {
         }
     }
 
-    private func export() {
+    private var tail: String { logs.tail(600, channel: channel) }
+
+    private func export(_ channel: LogStore.Channel) {
+        let text = logs.text(for: channel)
+        write(text.isEmpty ? "журнал пуст\n" : text,
+              suffix: channel == .core ? "core" : "debug")
+    }
+
+    private func exportBoth() {
+        let cores = logs.text(for: .core)
+        let app = logs.text(for: .app)
+        let merged = "=== ЯДРА ===\n" + (cores.isEmpty ? "пусто\n" : cores)
+            + "\n\n=== DEBUG ===\n" + (app.isEmpty ? "пусто\n" : app)
+        write(merged, suffix: "all")
+    }
+
+    private func write(_ text: String, suffix: String) {
         let stamp = Self.fileStamp.string(from: Date())
-        let name = "throne-log-" + stamp + ".txt"
+        let name = "throne-log-\(suffix)-" + stamp + ".txt"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        let text = logs.text.isEmpty ? "журнал пуст\n" : logs.text
         do {
             try text.write(to: url, atomically: true, encoding: .utf8)
             exportItem = ExportFile(url: url)
