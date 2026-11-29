@@ -36,9 +36,12 @@ struct RootView: View {
             ConnectionsView()
                 .tabItem { Label("Соединения", systemImage: "arrow.left.arrow.right") }
                 .tag(2)
+            StatsView()
+                .tabItem { Label("Статистика", systemImage: "chart.bar.fill") }
+                .tag(3)
             SettingsView()
                 .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
-                .tag(3)
+                .tag(4)
         }
         .environmentObject(store)
         .environmentObject(engine)

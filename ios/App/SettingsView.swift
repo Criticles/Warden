@@ -56,6 +56,11 @@ struct SettingsView: View {
                     .foregroundColor(engine.running ? .green : .secondary)
                     .multilineTextAlignment(.trailing)
             }
+            NavigationLink {
+                CoreUpdatesView()
+            } label: {
+                Label("Обновления ядер", systemImage: "arrow.triangle.2.circlepath")
+            }
             if engine.running {
                 Button(role: .destructive) {
                     engine.stop()

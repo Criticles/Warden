@@ -11,7 +11,7 @@ struct RouteInsertPrefill: Identifiable, Equatable {
 /// Переключение вкладок и переход из «Соединений» в маршрутизацию.
 @MainActor
 final class AppRouter: ObservableObject {
-    /// 0 — Серверы, 1 — Маршрут, 2 — Соединения, 3 — Настройки.
+    /// 0 — Серверы, 1 — Маршрут, 2 — Соединения, 3 — Статистика, 4 — Настройки.
     @Published var tab = 0
 }
 

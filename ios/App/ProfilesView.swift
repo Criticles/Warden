@@ -16,7 +16,7 @@ struct ProfilesView: View {
     /// молча не открываются.
     private enum Sheet: Identifiable {
         case add, scanner, subscriptions, log, newFolder, chain, warp
-        case qr(Profile), note(Profile), details(Profile)
+        case qr(Profile), note(Profile), details(Profile), rename(Profile)
 
         var id: String {
             switch self {
@@ -30,6 +30,7 @@ struct ProfilesView: View {
             case .qr(let profile): return "qr-\(profile.id.uuidString)"
             case .note(let profile): return "note-\(profile.id.uuidString)"
             case .details(let profile): return "details-\(profile.id.uuidString)"
+            case .rename(let profile): return "rename-\(profile.id.uuidString)"
             }
         }
     }
@@ -48,6 +49,7 @@ struct ProfilesView: View {
     @State private var addTitle = ""
     @State private var createFolder = true
     @State private var noteText = ""
+    @State private var renameText = ""
     @State private var folderName = ""
     /// Куда класть новую подписку, когда выбрано «в существующую папку».
     @State private var targetFolderID: UUID?
@@ -226,6 +228,8 @@ struct ProfilesView: View {
                     noteSheet(for: profile)
                 case .details(let profile):
                     ServerDetailsView(profile: profile)
+                case .rename(let profile):
+                    renameSheet(for: profile)
                 }
             }
         }
@@ -521,6 +525,12 @@ struct ProfilesView: View {
                           systemImage: profile.favorite ? "star.slash" : "star")
                 }
                 Button {
+                    renameText = profile.name
+                    sheet = .rename(profile)
+                } label: {
+                    Label("Переименовать", systemImage: "pencil")
+                }
+                Button {
                     noteText = profile.userNote ?? ""
                     sheet = .note(profile)
                 } label: {
@@ -781,6 +791,35 @@ struct ProfilesView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Закрыть") { sheet = nil }
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    private func renameSheet(for profile: Profile) -> some View {
+        NavigationView {
+            Form {
+                Section {
+                    TextField("Название", text: $renameText)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                } footer: {
+                    Text("Своё имя сохранится и при следующем обновлении подписки.")
+                }
+            }
+            .navigationTitle("Название сервера")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { sheet = nil }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Сохранить") {
+                        store.setTitle(renameText, for: profile)
+                        sheet = nil
+                    }
+                    .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }

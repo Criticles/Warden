@@ -22,6 +22,8 @@ settings:
     CODE_SIGN_STYLE: Automatic
     ENABLE_BITCODE: NO
     ENABLE_USER_SCRIPT_SANDBOXING: NO
+    # Иконка из настольного Throne (res/Throne.icns → Assets.xcassets/AppIcon).
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
     "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
     # Версию и номер сборки подставляет CI: TestFlight требует уникальный CFBundleVersion

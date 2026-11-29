@@ -151,6 +151,16 @@ final class ProfileStore: ObservableObject {
         save()
     }
 
+    /// Своё имя сервера: панель при обновлении подписки его не перезапишет,
+    /// потому что при импорте совпадение ищется по ссылке, а не по названию.
+    func setTitle(_ title: String, for profile: Profile) {
+        guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        profiles[index].name = trimmed
+        save()
+    }
+
     func setNote(_ text: String, for profile: Profile) {
         guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
