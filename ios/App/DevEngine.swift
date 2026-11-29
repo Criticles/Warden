@@ -51,13 +51,13 @@ final class DevEngine: ObservableObject {
     /// Цель пинга и параметры теста скорости берём из настроек.
     static var pingTarget: String {
         UserDefaults.standard.string(forKey: "prefs.pingTarget") ?? "https://1.1.1.1/cdn-cgi/trace"
+    }
 
     /// Таймаут одной пробы из настроек. 0 (по умолчанию) — как в Throne PC:
     /// поле пустое, ядро берёт свои 5 секунд.
     static var probeTimeoutMS: Int {
         let stored = UserDefaults.standard.integer(forKey: "prefs.testTimeoutMS")
         return stored > 0 ? min(stored, 60_000) : 5_000
-    }
     }
 
     /// Зеркала для теста скорости: берём первое, которое ответило.
