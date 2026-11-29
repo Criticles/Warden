@@ -53,12 +53,17 @@ final class DevEngine: ObservableObject {
         UserDefaults.standard.string(forKey: "prefs.pingTarget") ?? "https://1.1.1.1/cdn-cgi/trace"
     }
 
-    /// Таймаут одной пробы из настроек. Пусто — 5 секунд, как ядро по умолчанию;
-    /// сверху не ограничен: сколько задал пользователь, столько и ждём.
+    /// Таймаут одной пробы из настроек. Пусто — 5 секунд, как ядро по умолчанию,
+    /// сверху — предел в 60 секунд, как url_test_timeout_ms в Throne PC.
     static var probeTimeoutMS: Int {
         let stored = UserDefaults.standard.integer(forKey: "prefs.testTimeoutSec")
-        return stored > 0 ? stored * 1_000 : 5_000
+        let seconds = stored > 0 ? min(stored, 60) : 5
+        return seconds * 1_000
     }
+
+    /// Транспорту (Turnable) нужно больше, чем обычной пробе: VK-авторизация и SRTP.
+    /// Поэтому его время — выставленное плюс пять секунд.
+    static var transportTimeoutMS: Int { probeTimeoutMS + 5_000 }
 
     /// Зеркала для теста скорости: берём первое, которое ответило.
     /// Cloudflare в России часто недоступен, поэтому TELE2 идёт первым.
@@ -664,8 +669,11 @@ final class DevEngine: ObservableObject {
             // 16 с хватает, чтобы это увидеть, и не задерживает весь прогон.
             let endpointKind = ConfigBuilder.isEndpointProfile(profile)
             let probeSec = max(2.0, Double(Self.probeTimeoutMS) / 1_000)
-            let deadline = Date().addingTimeInterval(transport ? 40 : (endpointKind ? 16 : probeSec * 3))
-            var result = await Probe.timed(port: proxyPort, timeout: transport ? 20 : (endpointKind ? 6.0 : probeSec),
+            let transportSec = Double(Self.transportTimeoutMS) / 1_000
+            let attempt = transport ? transportSec : (endpointKind ? 6.0 : probeSec)
+            let deadline = Date().addingTimeInterval(transport ? attempt * 3
+                                                       : (endpointKind ? 16 : probeSec * 3))
+            var result = await Probe.timed(port: proxyPort, timeout: attempt,
                                            addressOnly: endpointKind)
                 ?? ProbeResult(ok: false, error: "таймаут проверки")
             while !result.ok, Date() < deadline {
@@ -673,8 +681,7 @@ final class DevEngine: ObservableObject {
                 if cancelRequested || Task.isCancelled { break }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 if cancelRequested || Task.isCancelled { break }
-                result = await Probe.timed(port: proxyPort,
-                                           timeout: transport ? 8 : probeSec,
+                result = await Probe.timed(port: proxyPort, timeout: attempt,
                                            addressOnly: endpointKind) ?? result
             }
             bulk[index].result = result
