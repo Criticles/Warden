@@ -663,9 +663,9 @@ final class DevEngine: ObservableObject {
             // эндпоинт отвечает за 2–4 с. Мёртвый (WARP без валидных ключей) не отвечает никогда —
             // 16 с хватает, чтобы это увидеть, и не задерживает весь прогон.
             let endpointKind = ConfigBuilder.isEndpointProfile(profile)
-            let probeSec = max(2, Self.probeTimeoutMS / 1_000)
+            let probeSec = max(2.0, Double(Self.probeTimeoutMS) / 1_000)
             let deadline = Date().addingTimeInterval(transport ? 40 : (endpointKind ? 16 : probeSec * 3))
-            var result = await Probe.timed(port: proxyPort, timeout: transport ? 20 : (endpointKind ? 6 : probeSec),
+            var result = await Probe.timed(port: proxyPort, timeout: transport ? 20 : (endpointKind ? 6.0 : probeSec),
                                            addressOnly: endpointKind)
                 ?? ProbeResult(ok: false, error: "таймаут проверки")
             while !result.ok, Date() < deadline {
@@ -691,7 +691,8 @@ final class DevEngine: ObservableObject {
         guard running, !transportOnly else { return }
         let port = proxyPort
         // Для endpoint-профилей — по IP-литералу, без DNS (см. Probe.addressOnly).
-        let result = await Probe.timed(port: port, timeout: max(3, Self.probeTimeoutMS / 1_000),
+        let result = await Probe.timed(port: port,
+                                       timeout: max(3.0, Double(Self.probeTimeoutMS) / 1_000),
                                        addressOnly: ConfigBuilder.isEndpointProfile(profile))
             ?? ProbeResult(ok: false, error: "нет ответа")
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
