@@ -457,8 +457,9 @@ final class DevEngine: ObservableObject {
 
     /// Профили, задержку которых можно спросить прямо в живом конфиге: у каждого свой пробный
     /// вход, а route.rules ссылается и на outbound, и на endpoint — то есть WireGuard тоже.
-    /// Своё ядро/транспорт только у Xray и WireTurn/Turnable.
-    static let parallelKinds: Set<ProfileKind> = [.vless, .hysteria2, .mieru, .wireguard, .amneziawg, .custom]
+    /// Раньше здесь были только VLESS/Hysteria2/Mieru/WG, а VMess, Trojan, Shadowsocks, TUIC
+    /// и MasterDNS гонялись по очереди с перезапуском ядра на каждый — это и съедало время.
+    static let parallelKinds: Set<ProfileKind> = singboxKinds
 
     /// Проверка всех серверов: сначала параллельно в уже поднятом ядре, потом WireGuard и Xray
     /// по очереди, и в самом конце WireTurn — он долгий (VK-авторизация, капча, SRTP).
@@ -629,6 +630,11 @@ final class DevEngine: ObservableObject {
                 }
                 wireturnChecked += 1
             }
+            // Проба не нуждается в маршрутизации: без правил и наборов конфиг
+            // собирается и стартует заметно быстрее.
+            routePlan = nil
+            routeQuickPlan = nil
+            routeRuleSetPaths = [:]
             start(profile: profile)
             guard await waitListening() else {
                 bulk[index].note = lastError ?? "ядро не слушает \(socksAddress)"
