@@ -53,11 +53,11 @@ final class DevEngine: ObservableObject {
         UserDefaults.standard.string(forKey: "prefs.pingTarget") ?? "https://1.1.1.1/cdn-cgi/trace"
     }
 
-    /// Таймаут одной пробы из настроек. 0 (по умолчанию) — как в Throne PC:
-    /// поле пустое, ядро берёт свои 5 секунд.
+    /// Таймаут одной пробы из настроек. Пусто — 5 секунд, как ядро по умолчанию;
+    /// сверху не ограничен: сколько задал пользователь, столько и ждём.
     static var probeTimeoutMS: Int {
-        let stored = UserDefaults.standard.integer(forKey: "prefs.testTimeoutMS")
-        return stored > 0 ? min(stored, 60_000) : 5_000
+        let stored = UserDefaults.standard.integer(forKey: "prefs.testTimeoutSec")
+        return stored > 0 ? stored * 1_000 : 5_000
     }
 
     /// Зеркала для теста скорости: берём первое, которое ответило.
@@ -839,8 +839,9 @@ final class DevEngine: ObservableObject {
     private func waitListening() async -> Bool {
         // Пока ядро не слушает — проба бессмысленна. Если пользователь задал свой
         // таймаут, уважаем его (но не меньше трёх секунд: старт ядра быстрее не бывает).
-        let stored = UserDefaults.standard.integer(forKey: "prefs.testTimeoutMS")
-        let attempts = stored > 0 ? max(6, stored / 500) : 20
+        let stored = UserDefaults.standard.integer(forKey: "prefs.testTimeoutSec")
+        // Ожидание «ядро начало слушать» — не дольше минуты, иначе интерфейс повиснет.
+        let attempts = stored > 0 ? min(max(6, stored * 2), 120) : 20
         for _ in 0..<attempts {
             if running, isListening() { return true }
             try? await Task.sleep(nanoseconds: 500_000_000)

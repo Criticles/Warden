@@ -294,12 +294,10 @@ struct SettingsView: View {
     private var measurementSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Таймаут проверки, мс").font(.caption).foregroundColor(.secondary)
-                TextField("0 — как у ядра", value: $prefs.testTimeoutMS, format: .number)
+                Text("Таймаут проверки, с").font(.caption).foregroundColor(.secondary)
+                TextField("5", value: $prefs.testTimeoutSec, format: .number)
                     .keyboardType(.numberPad)
                     .font(.system(.footnote, design: .monospaced))
-                Text("0 — как в Throne PC: ядро само берёт 5 с. До 60000.")
-                    .font(.caption2).foregroundColor(.secondary)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Адрес для пинга").font(.caption).foregroundColor(.secondary)
