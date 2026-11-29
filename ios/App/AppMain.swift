@@ -36,12 +36,9 @@ struct RootView: View {
             ConnectionsView()
                 .tabItem { Label("Соединения", systemImage: "arrow.left.arrow.right") }
                 .tag(2)
-            StatsView()
-                .tabItem { Label("Статистика", systemImage: "chart.bar.fill") }
-                .tag(3)
             SettingsView()
                 .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
-                .tag(4)
+                .tag(3)
         }
         .environmentObject(store)
         .environmentObject(engine)
@@ -113,77 +110,4 @@ extension RootView {
             await SubscriptionAlerts.schedule(subscription)
         }
     }
-}
-
-/// Системный VPN через Network Extension. Открывается из настроек, поэтому своего
-/// NavigationView не держит — иначе внутри стека получился бы второй.
-struct ContentView: View {
-    @EnvironmentObject private var store: ProfileStore
-    @EnvironmentObject private var rules: RuleStore
-    @EnvironmentObject private var tunnel: TunnelController
-    @State private var log = ""
-    @State private var configError = ""
-    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-
-    var body: some View {
-        List {
-            Section {
-                HStack {
-                    Text(tunnel.statusText).font(.headline)
-                    Spacer()
-                    Circle()
-                        .fill(tunnel.isConnected ? Color.green : Color.secondary.opacity(0.4))
-                        .frame(width: 10, height: 10)
-                }
-                Text("ядро: \(tunnel.coreVersion)")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-                Button {
-                    Task { await startTunnel() }
-                } label: {
-                    Text(tunnel.isConnected ? "Отключить" : "Подключить")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(tunnel.busy)
-                if !configError.isEmpty {
-                    Text(configError)
-                        .font(.footnote)
-                        .foregroundColor(Theme.accent)
-                }
-            }
-
-            Section("Лог расширения") {
-                Text(log.isEmpty ? "пусто" : log)
-                    .font(.system(.caption2, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .listStyle(.insetGrouped)
-        .navigationTitle("Системный VPN")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { Task { await tunnel.reload() } }
-        .onReceive(timer) { _ in log = TunnelLog.read() }
-    }
-    /// Туннель поднимаем с настоящим конфигом профиля: TUN + его сервер + маршрут.
-    /// P0-заглушка осталась только как запасной вариант, если профиль не выбран.
-    private func startTunnel() async {
-        guard let profile = store.selected else {
-            configError = "Сначала выбери сервер на вкладке «Серверы»."
-            return
-        }
-        do {
-            let config = try ConfigBuilder.systemConfig(
-                profile: profile,
-                plan: rules.plan,
-                quickPlan: rules.quickPlan,
-                ruleSetPaths: rules.ruleSetPaths())
-            configError = ""
-            TunnelLog.write("systemConfig: \(profile.name), \(config.count) байт")
-            await tunnel.toggle(config: config)
-        } catch {
-            configError = "Не собрать конфиг: \(error.localizedDescription)"
-        }
-    }
-
 }

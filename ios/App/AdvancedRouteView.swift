@@ -746,10 +746,13 @@ struct RouteValueView: View {
     /// Выбранные — сверху, остальные ниже; поиск фильтрует только невыбранные.
     private var shown: [String] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let chosen = options.filter { values.contains($0) }
-        let rest = options.filter {
-            !values.contains($0) && (needle.isEmpty || $0.lowercased().contains(needle))
+        // Во время поиска показываем только совпадения: иначе выбранные «висят» сверху
+        // и кажется, что фильтр не сработал.
+        guard needle.isEmpty else {
+            return options.filter { $0.lowercased().contains(needle) }
         }
+        let chosen = options.filter { values.contains($0) }
+        let rest = options.filter { !values.contains($0) }
         return chosen + rest
     }
 

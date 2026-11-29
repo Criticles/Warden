@@ -46,7 +46,10 @@ final class LogStore: ObservableObject {
     }
 
     func append(_ line: String, stamp: Bool = true) {
-        let entry = stamp ? "[\\(Self.formatter.string(from: Date()))] \\(line)" : line
+        // Флаги стран — пары regional indicator: в моноширинном шрифте они рисуются
+        // квадратами, и журнал превращается в кашу. Название страны в строке и так есть.
+        let clean = Self.withoutFlags(line)
+        let entry = stamp ? "[\(Self.formatter.string(from: Date()))] \(clean)" : clean
         switch Self.channel(for: line) {
         case .core: pendingCore += entry + "\n"
         case .app: pendingApp += entry + "\n"
@@ -70,6 +73,19 @@ final class LogStore: ObservableObject {
             appText = Self.merge(pendingApp, into: appText, limit: limit)
             pendingApp = ""
         }
+    }
+
+    /// Убирает региональные индикаторы (эмодзи-флаги) из строки.
+    private static func withoutFlags(_ line: String) -> String {
+        guard line.unicodeScalars.contains(where: { (0x1F1E6...0x1F1FF).contains($0.value) }) else {
+            return line
+        }
+        var scalars = String.UnicodeScalarView()
+        for scalar in line.unicodeScalars {
+            if (0x1F1E6...0x1F1FF).contains(scalar.value) { continue }
+            scalars.append(scalar)
+        }
+        return String(scalars).trimmingCharacters(in: .whitespaces)
     }
 
     private static func merge(_ chunk: String, into text: String, limit: Int) -> String {

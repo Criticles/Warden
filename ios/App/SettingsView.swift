@@ -56,11 +56,6 @@ struct SettingsView: View {
                     .foregroundColor(engine.running ? .green : .secondary)
                     .multilineTextAlignment(.trailing)
             }
-            NavigationLink {
-                CoreUpdatesView()
-            } label: {
-                Label("Обновления ядер", systemImage: "arrow.triangle.2.circlepath")
-            }
             if engine.running {
                 Button(role: .destructive) {
                     engine.stop()
@@ -300,9 +295,12 @@ struct SettingsView: View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Таймаут проверки, с").font(.caption).foregroundColor(.secondary)
-                TextField("5", value: $prefs.testTimeoutSec, format: .number)
-                    .keyboardType(.numberPad)
-                    .font(.system(.footnote, design: .monospaced))
+                TextField("5", text: Binding(
+                    get: { prefs.testTimeoutSec > 0 ? String(prefs.testTimeoutSec) : "" },
+                    set: { prefs.testTimeoutSec = Int($0.filter { $0.isNumber }.prefix(2)) ?? 0 }
+                ))
+                .keyboardType(.numberPad)
+                .font(.system(.footnote, design: .monospaced))
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Адрес для пинга").font(.caption).foregroundColor(.secondary)
@@ -366,13 +364,8 @@ struct SettingsView: View {
             } label: {
                 Label("Журнал", systemImage: "text.alignleft")
             }
-            NavigationLink {
-                LogsView(channel: .app)
-            } label: {
-                Label("Журнал Debug", systemImage: "ladybug")
-            }
         } footer: {
-            Text("«Журнал» — что пишут ядра: соединения, рукопожатия, ошибки транспорта. «Журнал Debug» — что делает приложение: импорт, маршрут, замеры. Экспорт в txt — в обоих.")
+            Text("Журнал открывается на вкладке «Ядра»: соединения и рукопожатия. Вкладка «Debug» — что делает само приложение: импорт, маршрут, замеры. Экспорт в txt есть в обоих.")
         }
     }
 
@@ -382,11 +375,6 @@ struct SettingsView: View {
         Section {
             Toggle("Подключаться при запуске", isOn: $prefs.autoConnect)
             Toggle("Всегда держать подключение", isOn: $prefs.keepConnected)
-            NavigationLink {
-                ContentView()
-            } label: {
-                Label("VPN через Network Extension", systemImage: "shield.lefthalf.filled")
-            }
         } header: {
             Text("Системный VPN")
         } footer: {
