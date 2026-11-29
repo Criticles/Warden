@@ -201,10 +201,14 @@ final class DevEngine: ObservableObject {
         return names
     }
 
+    /// `probing` — режим проверки: транспорт Turnable поднимается с одним пиром
+    /// вместо восьми, потому что для замера задержки второго пути не нужно,
+    /// а восемь relay-сессий VK — самая долгая часть старта.
     func start(profile: Profile, pool: [Profile] = [], plan: RoutePlan? = nil,
                quickPlan: RoutePlan? = nil,
                ruleSetPaths: [String: String] = [:],
-               chainEntries: [UUID: UUID] = [:]) {
+               chainEntries: [UUID: UUID] = [:],
+               probing: Bool = false) {
         if let plan { routePlan = plan }
         routeQuickPlan = quickPlan
         if !ruleSetPaths.isEmpty { routeRuleSetPaths = ruleSetPaths }
@@ -268,7 +272,8 @@ final class DevEngine: ObservableObject {
 
             // WireTurn и Turnable-с-ключами: сначала транспорт, иначе wireguard-эндпоинту некуда стучаться.
             if Self.needsTransport(profile) {
-                let kernelJSON = try Self.kernelConfigJSON(from: profile.payload)
+                let kernelJSON = try Self.kernelConfigJSON(from: profile.payload,
+                                                           peersLimit: probing ? 1 : nil)
                 try turnable.start(configJSON: kernelJSON,
                                    listen: "127.0.0.1:\(Self.turnablePort)")
                 append("wireturn: транспорт поднят на 127.0.0.1:\(Self.turnablePort)")
@@ -635,7 +640,8 @@ final class DevEngine: ObservableObject {
             routePlan = nil
             routeQuickPlan = nil
             routeRuleSetPaths = [:]
-            start(profile: profile)
+            // Замер задержки: транспорт Turnable поднимаем с одним пиром.
+            start(profile: profile, probing: true)
             guard await waitListening() else {
                 bulk[index].note = lastError ?? "ядро не слушает \(socksAddress)"
                 bulk[index].result = ProbeResult(ok: false, error: lastError)
@@ -827,12 +833,36 @@ final class DevEngine: ObservableObject {
     }
 
     /// Достаёт из payload wireturn-профиля вложенный конфиг клиента Turnable.
-    private static func kernelConfigJSON(from payload: String) throws -> String {
+    private static func kernelConfigJSON(from payload: String,
+                                         peersLimit: Int? = nil) throws -> String {
         guard let data = payload.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data),
               let root = object as? [String: Any],
-              let kernel = root["kernel"] as? [String: Any],
-              let json = try? JSONSerialization.data(withJSONObject: kernel, options: [.sortedKeys]),
+              var kernel = root["kernel"] as? [String: Any] else {
+            throw NSError(domain: "orbita.turnable", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "в wireturn-профиле нет kernel-конфига"])
+        }
+        // relay/direct-клиент Turnable: "peers" — число relay-сессий на старте,
+        // допускается любое >= 1 (pkg/connection/relay/config.go Validate).
+        if let peersLimit {
+            // В панелях встречаются обе формы: peers на верхнем уровне клиента
+            // и внутри providers["<id>"]. Правим ту, что есть.
+            func trimmed(_ value: Any?) -> Int? {
+                guard let current = value as? Int, current > 0 else { return nil }
+                return max(1, min(peersLimit, current))
+            }
+            if let peers = trimmed(kernel["peers"]) { kernel["peers"] = peers }
+            if var providers = kernel["providers"] as? [String: Any] {
+                for (key, raw) in providers {
+                    guard var entry = raw as? [String: Any],
+                          let peers = trimmed(entry["peers"]) else { continue }
+                    entry["peers"] = peers
+                    providers[key] = entry
+                }
+                kernel["providers"] = providers
+            }
+        }
+        guard let json = try? JSONSerialization.data(withJSONObject: kernel, options: [.sortedKeys]),
               let text = String(data: json, encoding: .utf8)
         else {
             throw NSError(domain: "orbita.turnable", code: -1,
