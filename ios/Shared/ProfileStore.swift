@@ -258,6 +258,32 @@ final class ProfileStore: ObservableObject {
         return profile
     }
 
+    /// Общая цепочка папки: вход для всех её серверов. `nil` — без цепочки.
+    func setChainEntry(_ entryID: UUID?, forFolder folderID: UUID) {
+        guard let index = folders.firstIndex(where: { $0.id == folderID }) else { return }
+        folders[index].chainEntryID = entryID
+        save()
+        status = entryID == nil ? "цепочка папки убрана" : "цепочка папки: " + folderNameForEntry(entryID)
+    }
+
+    private func folderNameForEntry(_ id: UUID?) -> String {
+        guard let id, let profile = profiles.first(where: { $0.id == id }) else { return "—" }
+        return profile.name
+    }
+
+    /// Карта «сервер → вход» для сборки конфига: у каждого профиля из папки
+    /// с цепочкой появляется detour на выбранный вход.
+    func chainEntries() -> [UUID: UUID] {
+        var map: [UUID: UUID] = [:]
+        for folder in folders {
+            guard let entry = folder.chainEntryID else { continue }
+            for profile in profiles where profile.folderID == folder.id && profile.id != entry {
+                map[profile.id] = entry
+            }
+        }
+        return map
+    }
+
     /// Папка по имени: существующая, а если её нет — новая. Чтобы «WARP» и «Цепочка»
     /// не появлялись в списке по два раза при каждом создании.
     func folder(named name: String) -> UUID {

@@ -139,7 +139,8 @@ struct ServerDetailsView: View {
                         store.select(profile.id)
                         engine.start(profile: profile, pool: store.profiles, plan: rules.plan,
                                      quickPlan: rules.quickPlan,
-                                     ruleSetPaths: rules.ruleSetPaths())
+                                     ruleSetPaths: rules.ruleSetPaths(),
+                            chainEntries: store.chainEntries())
                         presentation.wrappedValue.dismiss()
                     } label: {
                         Label("Подключиться к этому серверу", systemImage: "power")

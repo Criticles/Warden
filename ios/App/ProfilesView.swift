@@ -908,7 +908,8 @@ struct ProfilesView: View {
         store.select(profile.id)
         engine.start(profile: profile, pool: store.profiles, plan: rules.plan,
                      quickPlan: rules.quickPlan,
-                     ruleSetPaths: rules.ruleSetPaths())
+                     ruleSetPaths: rules.ruleSetPaths(),
+                     chainEntries: store.chainEntries())
 
         let isWARP = WARPCreator.isWARP(profile)
         var working: Profile? = profile

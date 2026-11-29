@@ -8,6 +8,8 @@ struct Folder: Codable, Identifiable, Hashable {
     var name: String
     /// Когда создана — только для порядка в списке.
     var created = Date()
+    /// Общая цепочка папки: id профиля-входа. Все серверы папки пойдут через него.
+    var chainEntryID: UUID?
 
     init(id: UUID = UUID(), name: String, created: Date = Date()) {
         self.id = id
@@ -21,5 +23,6 @@ struct Folder: Codable, Identifiable, Hashable {
         id = (try container.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
         name = (try container.decodeIfPresent(String.self, forKey: .name)) ?? "Папка"
         created = (try container.decodeIfPresent(Date.self, forKey: .created)) ?? Date()
+        chainEntryID = try container.decodeIfPresent(UUID.self, forKey: .chainEntryID)
     }
 }

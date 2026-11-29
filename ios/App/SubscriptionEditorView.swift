@@ -293,9 +293,22 @@ struct SubscriptionSettingsView: View {
     @State private var hours = 12
     @State private var loaded = false
     @State private var showQR = false
+    /// Панель выбора общего входа (цепочки) для серверов папки.
+    @State private var choosingChain = false
 
     private var folder: Folder? {
         store.folder(folderID)
+    }
+
+    /// Имя выбранного входа или «Без цепочки».
+    private var chainTitle: String {
+        guard let id = chainEntryID,
+              let profile = store.profiles.first(where: { $0.id == id }) else { return "Без цепочки" }
+        return profile.name
+    }
+
+    private var chainEntryID: UUID? {
+        store.folders.first(where: { $0.id == folderID })?.chainEntryID
     }
 
     private var subscription: Subscription? {
@@ -366,6 +379,33 @@ struct SubscriptionSettingsView: View {
                 }
 
                 Section {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) { choosingChain = true }
+                    } label: {
+                        HStack {
+                            Text("Цепочка")
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text(chainTitle)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } header: {
+                    Text("Цепочка для всех серверов папки")
+                } footer: {
+                    Text(chainEntryID == nil
+                         ? "Все серверы этой папки ходят напрямую. Выбери вход — и они пойдут через него."
+                         : "Все серверы папки идут через выбранный вход: клиент → вход → сервер → сайт.")
+                }
+
+                Section {
                     Button(role: .destructive) {
                         if let current = subscription {
                             store.remove(current)
@@ -379,6 +419,38 @@ struct SubscriptionSettingsView: View {
                     }
                 }
             }
+            .overlay(
+                Group {
+                    if choosingChain {
+                        PillChoiceSheet(
+                            title: "Через кого идти",
+                            items: [PillChoiceSheet.Item(id: "none",
+                                                         title: "Без цепочки",
+                                                         detail: nil,
+                                                         accent: true)]
+                                + store.profiles
+                                    .filter { $0.kind != .chain }
+                                    .map { profile in
+                                        PillChoiceSheet.Item(id: profile.id.uuidString,
+                                                             title: profile.name,
+                                                             detail: profile.badge ?? profile.kind.title,
+                                                             accent: profile.id == chainEntryID)
+                                    },
+                            extraTitle: nil,
+                            onPick: { item in
+                                if item.id == "none" {
+                                    store.setChainEntry(nil, forFolder: folderID)
+                                } else if let id = UUID(uuidString: item.id) {
+                                    store.setChainEntry(id, forFolder: folderID)
+                                }
+                                withAnimation(.easeOut(duration: 0.15)) { choosingChain = false }
+                            },
+                            onExtra: {},
+                            onCancel: { withAnimation(.easeOut(duration: 0.15)) { choosingChain = false } }
+                        )
+                    }
+                }
+            )
             .navigationTitle(folder?.name ?? "Папка")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

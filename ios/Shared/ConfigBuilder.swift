@@ -398,7 +398,8 @@ enum ConfigBuilder {
     /// через `final`.
     static func buildLive(profiles: [Profile], selected: Profile?, plan: RoutePlan? = nil,
                           quickPlan: RoutePlan? = nil,
-                          ruleSetPaths: [String: String] = [:]) throws -> (json: String, tags: [UUID: String], probePorts: [UUID: Int]) {
+                          ruleSetPaths: [String: String] = [:],
+                          chainEntries: [UUID: UUID] = [:]) throws -> (json: String, tags: [UUID: String], probePorts: [UUID: Int]) {
         var outbounds: [[String: Any]] = []
         var endpoints: [[String: Any]] = []
         var tags: [UUID: String] = [:]
@@ -527,6 +528,17 @@ enum ConfigBuilder {
             outbounds.append(["type": "selector", "tag": wrapper, "outbounds": [entry.tag]])
             rules.append(["inbound": ["probe-\(entry.tag)"], "outbound": wrapper])
             probePorts[entry.id] = port
+        }
+
+        // Общая цепочка папки: сервер выходит через выбранный вход.
+        for (profileID, entryID) in chainEntries {
+            guard let profileTag = tags[profileID], let entryTag = tags[entryID],
+                  profileTag != entryTag else { continue }
+            if let slot = outbounds.firstIndex(where: { ($0["tag"] as? String) == profileTag }) {
+                outbounds[slot]["detour"] = entryTag
+            } else if let slot = endpoints.firstIndex(where: { ($0["tag"] as? String) == profileTag }) {
+                endpoints[slot]["detour"] = entryTag
+            }
         }
 
         var config: [String: Any] = [

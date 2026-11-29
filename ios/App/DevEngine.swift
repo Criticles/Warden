@@ -203,7 +203,8 @@ final class DevEngine: ObservableObject {
 
     func start(profile: Profile, pool: [Profile] = [], plan: RoutePlan? = nil,
                quickPlan: RoutePlan? = nil,
-               ruleSetPaths: [String: String] = [:]) {
+               ruleSetPaths: [String: String] = [:],
+               chainEntries: [UUID: UUID] = [:]) {
         if let plan { routePlan = plan }
         routeQuickPlan = quickPlan
         if !ruleSetPaths.isEmpty { routeRuleSetPaths = ruleSetPaths }
@@ -232,7 +233,8 @@ final class DevEngine: ObservableObject {
             if !Self.needsTransport(profile), profile.kind != .chain, candidates.count > 1,
                let built = try? ConfigBuilder.buildLive(profiles: candidates, selected: profile,
                                                         plan: routePlan, quickPlan: routeQuickPlan,
-                                                        ruleSetPaths: routeRuleSetPaths) {
+                                                        ruleSetPaths: routeRuleSetPaths,
+                                                        chainEntries: chainEntries) {
                 config = built.json
                 liveTags = built.tags
                 selectedTag = built.tags[profile.id]
