@@ -146,6 +146,11 @@ final class Prefs: ObservableObject {
         didSet { defaults.set(notifyExpiry, forKey: "prefs.notifyExpiry") }
     }
     /// Что именно дёргаем при пинге: лёгкий адрес без TLS отвечает быстрее.
+    /// Сколько ждать ответа при проверке подключения, мс. 0 — «как у ядра»:
+    /// у Throne PC поле url_test_timeout_ms по умолчанию 0, и ядро само берёт 5 с.
+    @Published var testTimeoutMS: Int {
+        didSet { defaults.set(testTimeoutMS, forKey: "prefs.testTimeoutMS") }
+    }
     @Published var pingTarget: String {
         didSet { defaults.set(pingTarget, forKey: "prefs.pingTarget") }
     }
@@ -165,6 +170,7 @@ final class Prefs: ObservableObject {
         keepConnected = defaults.object(forKey: "prefs.keepConnected") as? Bool ?? true
         bypassLocalNetwork = defaults.object(forKey: "prefs.bypassLAN") as? Bool ?? true
         blockAds = defaults.object(forKey: "prefs.blockAds") as? Bool ?? false
+        testTimeoutMS = defaults.object(forKey: "prefs.testTimeoutMS") as? Int ?? 0
         xrayPreference = XrayPreference(rawValue: defaults.string(forKey: "prefs.xray") ?? "") ?? .xhttpAndReality
         sortOrder = SortOrder(rawValue: defaults.string(forKey: "prefs.sort") ?? "") ?? .name
         favoriteFirst = defaults.object(forKey: "prefs.favoriteFirst") as? Bool ?? true

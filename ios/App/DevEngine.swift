@@ -51,6 +51,13 @@ final class DevEngine: ObservableObject {
     /// Цель пинга и параметры теста скорости берём из настроек.
     static var pingTarget: String {
         UserDefaults.standard.string(forKey: "prefs.pingTarget") ?? "https://1.1.1.1/cdn-cgi/trace"
+
+    /// Таймаут одной пробы из настроек. 0 (по умолчанию) — как в Throne PC:
+    /// поле пустое, ядро берёт свои 5 секунд.
+    static var probeTimeoutMS: Int {
+        let stored = UserDefaults.standard.integer(forKey: "prefs.testTimeoutMS")
+        return stored > 0 ? min(stored, 60_000) : 5_000
+    }
     }
 
     /// Зеркала для теста скорости: берём первое, которое ответило.
@@ -598,7 +605,8 @@ final class DevEngine: ObservableObject {
                 } else if let tag = liveTags[id] {
                     // Резерв, если пробный вход почему-то молчит: Clash-задержка. В неё входит
                     // хендшейк (цифры будут выше), но строка не останется без ответа.
-                    let millis = await ClashApi.delay(tag: tag, url: Self.pingTarget)
+                    let millis = await ClashApi.delay(tag: tag, url: Self.pingTarget,
+                                                      timeout: Self.probeTimeoutMS)
                     bulk[row].result = ProbeResult(ok: millis != nil, millis: millis,
                                                    error: millis == nil ? "нет ответа" : nil)
                 } else {
@@ -655,8 +663,9 @@ final class DevEngine: ObservableObject {
             // эндпоинт отвечает за 2–4 с. Мёртвый (WARP без валидных ключей) не отвечает никогда —
             // 16 с хватает, чтобы это увидеть, и не задерживает весь прогон.
             let endpointKind = ConfigBuilder.isEndpointProfile(profile)
-            let deadline = Date().addingTimeInterval(transport ? 40 : (endpointKind ? 16 : 12))
-            var result = await Probe.timed(port: proxyPort, timeout: transport ? 20 : (endpointKind ? 6 : 12),
+            let probeSec = max(2, Self.probeTimeoutMS / 1_000)
+            let deadline = Date().addingTimeInterval(transport ? 40 : (endpointKind ? 16 : probeSec * 3))
+            var result = await Probe.timed(port: proxyPort, timeout: transport ? 20 : (endpointKind ? 6 : probeSec),
                                            addressOnly: endpointKind)
                 ?? ProbeResult(ok: false, error: "таймаут проверки")
             while !result.ok, Date() < deadline {
@@ -664,7 +673,9 @@ final class DevEngine: ObservableObject {
                 if cancelRequested || Task.isCancelled { break }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 if cancelRequested || Task.isCancelled { break }
-                result = await Probe.timed(port: proxyPort, timeout: 8, addressOnly: endpointKind) ?? result
+                result = await Probe.timed(port: proxyPort,
+                                           timeout: transport ? 8 : probeSec,
+                                           addressOnly: endpointKind) ?? result
             }
             bulk[index].result = result
             bulk[index].done = true
@@ -680,7 +691,7 @@ final class DevEngine: ObservableObject {
         guard running, !transportOnly else { return }
         let port = proxyPort
         // Для endpoint-профилей — по IP-литералу, без DNS (см. Probe.addressOnly).
-        let result = await Probe.timed(port: port, timeout: 12,
+        let result = await Probe.timed(port: port, timeout: max(3, Self.probeTimeoutMS / 1_000),
                                        addressOnly: ConfigBuilder.isEndpointProfile(profile))
             ?? ProbeResult(ok: false, error: "нет ответа")
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
@@ -825,7 +836,11 @@ final class DevEngine: ObservableObject {
     }
 
     private func waitListening() async -> Bool {
-        for _ in 0..<20 {
+        // Пока ядро не слушает — проба бессмысленна. Если пользователь задал свой
+        // таймаут, уважаем его (но не меньше трёх секунд: старт ядра быстрее не бывает).
+        let stored = UserDefaults.standard.integer(forKey: "prefs.testTimeoutMS")
+        let attempts = stored > 0 ? max(6, stored / 500) : 20
+        for _ in 0..<attempts {
             if running, isListening() { return true }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
