@@ -14,6 +14,12 @@ final class ProfileStore: ObservableObject {
     @Published private(set) var importLog: String = ""
     /// Подписки — источник серверов: каждая помнит свою папку.
     @Published private(set) var subscriptions: [Subscription] = []
+    /// Ключи серверов, которые пришли в текущем импорте: по ним в конце обновления
+    /// удаляются серверы, которых панель больше не отдаёт.
+    private var importedKeys: Set<String> = []
+    private var importingFolder: UUID?
+    private var pruningSubscription = false
+    private var markingSubscription = false
     /// Папки серверов. Имена могут повторяться — различаем по `id`.
     @Published private(set) var folders: [Folder] = []
 
@@ -222,7 +228,8 @@ final class ProfileStore: ObservableObject {
             status = "подписка без папки убрана"
             return
         }
-        await importFromURL(subscription.url, folderID: folderID)
+        await importFromURL(subscription.url, folderID: folderID,
+                            prune: true, fromSubscription: true)
     }
 
     /// Цепочка: сохраняем список звеньев и кладём результат в папку.
@@ -431,7 +438,10 @@ final class ProfileStore: ObservableObject {
     }
 
     /// Импорт подписки. `folderID` — куда положить серверы; nil — создать папку по имени хоста.
-    func importFromURL(_ raw: String, folderID: UUID?) async {
+    /// `prune` — удалить серверы, которых панель больше не отдаёт (обновление подписки).
+    /// `fromSubscription` — пометить принятые серверы как пришедшие из подписки.
+    func importFromURL(_ raw: String, folderID: UUID?, prune: Bool = false,
+                       fromSubscription: Bool = true) async {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), let scheme = url.scheme,
               scheme == "http" || scheme == "https"
@@ -443,6 +453,10 @@ final class ProfileStore: ObservableObject {
         defer { loading = false }
 
         importLog = ""
+        importedKeys = []
+        importingFolder = folderID
+        pruningSubscription = prune
+        markingSubscription = fromSubscription
         var userinfo: String?
         var folderTitle: String?
         let target = self.folder(folderID) ?? addFolder(name: Self.folderName(for: trimmed))
@@ -530,6 +544,27 @@ final class ProfileStore: ObservableObject {
         }
         // Имя папки остаётся по хосту (его видно в «Серверах»), а имя подписки из панели
         // пишем в запись подписки — оно показывается второй строкой в заголовке.
+        // Панель убрала серверы — убираем и у себя. Только те, что пришли из подписки:
+        // добавленные руками, цепочки и WARP в этой папке остаются.
+        if pruningSubscription, !importedKeys.isEmpty {
+            let removed = profiles.filter { profile in
+                profile.folderID == target.id
+                    && profile.fromSubscription == true
+                    && !importedKeys.contains(dedupeKey(profile))
+            }
+            if !removed.isEmpty {
+                let ids = Set(removed.map { $0.id })
+                profiles.removeAll { ids.contains($0.id) }
+                if let selectedID, ids.contains(selectedID) { self.selectedID = nil }
+                save()
+                log("  → убрано из папки: \(removed.count) — панель их больше не отдаёт")
+            }
+        }
+        importedKeys = []
+        importingFolder = nil
+        pruningSubscription = false
+        markingSubscription = false
+
         let subscriptionName = folderTitle ?? target.name
         recordSubscription(url: trimmed, name: subscriptionName, folderID: target.id, userinfo: userinfo)
         if added > 0 {
@@ -734,7 +769,12 @@ final class ProfileStore: ObservableObject {
             // профиль остаётся один, но переезжает в актуальную папку.
             if let folderID { profile.folderID = folderID }
             let key = dedupeKey(profile)
+            importedKeys.insert(key)
             if let index = profiles.firstIndex(where: { dedupeKey($0) == key }) {
+                if markingSubscription, profiles[index].fromSubscription != true {
+                    profiles[index].fromSubscription = true
+                    save()
+                }
                 if let folderID, profiles[index].folderID != folderID {
                     profiles[index].folderID = folderID
                     save()
@@ -742,6 +782,7 @@ final class ProfileStore: ObservableObject {
                 log("    дубль, пропущен: \(profile.name) [\(key)]")
                 continue
             }
+            if markingSubscription { profile.fromSubscription = true }
             profiles.append(profile)
             log("    принят: \(profile.name) [\(key)]")
             added += 1
