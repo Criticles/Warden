@@ -80,7 +80,17 @@ struct ProfilesView: View {
         var ordered = filtered
         switch prefs.sortOrder {
         case .name:
-            ordered.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            // Сортируем по самому названию сервера: флаг и код страны в начале строки
+            // сбивали порядок, потому что сравнивались бы эмодзи, а не текст.
+            ordered.sort {
+                let left = Self.sortKey($0)
+                let right = Self.sortKey($1)
+                let byName = left.localizedCaseInsensitiveCompare(right)
+                if byName == .orderedSame {
+                    return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+                }
+                return byName == .orderedAscending
+            }
         case .kind:
             ordered.sort {
                 ($0.badge ?? $0.kind.title).localizedCaseInsensitiveCompare($1.badge ?? $1.kind.title) == .orderedAscending
@@ -94,6 +104,24 @@ struct ProfilesView: View {
             ordered.sort { $0.favorite && !$1.favorite }
         }
         return ordered
+    }
+
+    /// «🇩🇪 DE marianne-martindale vless» → «marianne-martindale vless»:
+    /// убираем флаг и двухбуквенный код страны, чтобы сортировка шла по имени.
+    private static func sortKey(_ profile: Profile) -> String {
+        var scalars = String.UnicodeScalarView()
+        for scalar in profile.name.unicodeScalars where !(0x1F1E6...0x1F1FF).contains(scalar.value) {
+            scalars.append(scalar)
+        }
+        let stripped = String(scalars).trimmingCharacters(in: .whitespaces)
+        let parts = stripped.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+        if parts.count == 2 {
+            let code = String(parts[0])
+            if code.count == 2, code.uppercased() == code, code.allSatisfy({ $0.isLetter }) {
+                return String(parts[1])
+            }
+        }
+        return stripped
     }
 
     private var aliveCount: Int {
