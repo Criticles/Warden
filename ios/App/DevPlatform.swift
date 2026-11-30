@@ -1,5 +1,6 @@
 import Foundation
 import Libbox
+import Network
 
 /// Платформенная заглушка для запуска ядра **внутри приложения**.
 ///
@@ -13,6 +14,10 @@ import Libbox
 /// обязаны совпадать с протоколом дословно, иначе Swift не собирается.
 final class DevPlatform: NSObject, LibboxPlatformInterfaceProtocol, LibboxCommandServerHandlerProtocol {
     private let onLog: (String) -> Void
+    /// Монитор сети: без него ядро не знает основной интерфейс и пишет
+    /// `network: missing default interface`, а при смене сети не пересобирает маршрут.
+    private var pathMonitor: Network.NWPathMonitor?
+    private var lastPathDescription = ""
 
     init(onLog: @escaping (String) -> Void) {
         self.onLog = onLog
@@ -39,8 +44,55 @@ final class DevPlatform: NSObject, LibboxPlatformInterfaceProtocol, LibboxComman
         throw unsupported(2, "владелец соединения недоступен на iOS")
     }
 
-    func startDefaultInterfaceMonitor(_: LibboxInterfaceUpdateListenerProtocol?) throws {}
-    func closeDefaultInterfaceMonitor(_: LibboxInterfaceUpdateListenerProtocol?) throws {}
+    func startDefaultInterfaceMonitor(_ listener: LibboxInterfaceUpdateListenerProtocol?) throws {
+        guard let listener else { return }
+        closeDefaultInterfaceMonitor(listener)
+        let monitor = Network.NWPathMonitor()
+        pathMonitor = monitor
+        let semaphore = DispatchSemaphore(value: 0)
+        var firstUpdate = true
+        monitor.pathUpdateHandler = { [weak self] path in
+            self?.publish(path, to: listener)
+            if firstUpdate {
+                firstUpdate = false
+                semaphore.signal()
+            }
+        }
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
+        // Ждём первый ответ, чтобы ядро сразу узнало интерфейс, а не через полсекунды.
+        _ = semaphore.wait(timeout: .now() + 2)
+    }
+
+    func closeDefaultInterfaceMonitor(_: LibboxInterfaceUpdateListenerProtocol?) throws {
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        lastPathDescription = ""
+    }
+
+    private func publish(_ path: Network.NWPath, to listener: LibboxInterfaceUpdateListenerProtocol) {
+        let description = describe(path)
+        if description == lastPathDescription { return }
+        lastPathDescription = description
+        guard path.status == .satisfied, let interface = path.availableInterfaces.first else {
+            listener.updateDefaultInterface("", interfaceIndex: -1,
+                                            isExpensive: false, isConstrained: false)
+            return
+        }
+        listener.updateDefaultInterface(interface.name,
+                                        interfaceIndex: Int32(interface.index),
+                                        isExpensive: path.isExpensive,
+                                        isConstrained: path.isConstrained)
+    }
+
+    private func describe(_ path: Network.NWPath) -> String {
+        var parts = [path.status == .satisfied ? "satisfied" : "unsatisfied"]
+        if let interface = path.availableInterfaces.first {
+            parts.append(interface.name + "#" + String(interface.index))
+        }
+        if path.isExpensive { parts.append("expensive") }
+        if path.isConstrained { parts.append("constrained") }
+        return parts.joined(separator: " ")
+    }
 
     func getInterfaces() throws -> LibboxNetworkInterfaceIteratorProtocol {
         // В приложении TUN не поднимается, но ядру всё равно нужен выходной интерфейс.

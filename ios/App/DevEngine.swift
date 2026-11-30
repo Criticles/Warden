@@ -666,9 +666,11 @@ final class DevEngine: ObservableObject {
             let endpointKind = ConfigBuilder.isEndpointProfile(profile)
             let probeSec = max(2.0, Double(Self.probeTimeoutMS) / 1_000)
             let transportSec = Double(Self.transportTimeoutMS) / 1_000
-            let attempt = transport ? transportSec : (endpointKind ? 6.0 : probeSec)
-            let deadline = Date().addingTimeInterval(transport ? attempt * 3
-                                                       : (endpointKind ? 16 : probeSec * 3))
+            // Endpoint-профили (WireGuard, WARP, цепочки) меряются тем же таймаутом, что и
+            // остальные: отдельные 16 секунд были нужны только для мёртвых эндпоинтов,
+            // а живой отвечает за 1–3 секунды, как и в Throne на ПК.
+            let attempt = transport ? transportSec : probeSec
+            let deadline = Date().addingTimeInterval(transport ? attempt * 3 : probeSec * 3)
             var result = await Probe.timed(port: proxyPort, timeout: attempt,
                                            addressOnly: endpointKind)
                 ?? ProbeResult(ok: false, error: "таймаут проверки")
