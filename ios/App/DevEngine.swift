@@ -768,10 +768,7 @@ final class DevEngine: ObservableObject {
     private static func proxySession(port: Int) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 120
-        configuration.connectionProxyDictionary = [
-            "HTTPEnable": 1, "HTTPProxy": "127.0.0.1", "HTTPPort": port,
-            "HTTPSEnable": 1, "HTTPSProxy": "127.0.0.1", "HTTPSPort": port,
-        ]
+        configuration.connectionProxyDictionary = Probe.proxySettings(port: port)
         let session = URLSession(configuration: configuration)
         // Держим текущую сессию, чтобы отмена могла её оборвать: снятие Task не прерывает
         // уже начатую загрузку на 10 МБ — она доедет до конца (до 120 с), и кнопка

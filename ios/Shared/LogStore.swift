@@ -104,12 +104,57 @@ final class LogStore: ObservableObject {
         flushScheduled = false
         if !pendingCore.isEmpty {
             coreText = Self.merge(pendingCore, into: coreText, limit: limit)
+            Self.persist(pendingCore, channel: .core)
             pendingCore = ""
         }
         if !pendingApp.isEmpty {
             appText = Self.merge(pendingApp, into: appText, limit: limit)
+            Self.persist(pendingApp, channel: .app)
             pendingApp = ""
         }
+    }
+
+    // MARK: - Файл журнала
+
+    /// Экономная запись на диск: два файла (ядра и приложение) с жёстким пределом.
+    /// Когда файл перерастает предел, оставляем только половину — свежие строки.
+    private static let fileLimit = 512 * 1024
+    private static let fileTail = 256 * 1024
+    private static let fileQueue = DispatchQueue(label: "throne.log.file", qos: .utility)
+
+    private static func fileURL(_ channel: Channel) -> URL? {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory,
+                                            in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let folder = base.appendingPathComponent("Throne/Logs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent(channel == .core ? "core.log" : "app.log")
+    }
+
+    private static func persist(_ chunk: String, channel: Channel) {
+        guard let url = fileURL(channel), let data = chunk.data(using: .utf8) else { return }
+        fileQueue.async {
+            let manager = FileManager.default
+            if !manager.fileExists(atPath: url.path) {
+                try? data.write(to: url, options: .atomic)
+                return
+            }
+            if let handle = try? FileHandle(forWritingTo: url) {
+                defer { try? handle.close() }
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: data)
+            }
+            let size = (try? manager.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+            guard size > fileLimit, let stored = try? Data(contentsOf: url) else { return }
+            let tail = stored.suffix(fileTail)
+            try? Data(tail).write(to: url, options: .atomic)
+        }
+    }
+
+    /// Текущий файл журнала: его отдаём в экспорт, он переживает перезапуск.
+    static func fileText(_ channel: Channel) -> String {
+        guard let url = fileURL(channel), let data = try? Data(contentsOf: url) else { return "" }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// Убирает региональные индикаторы (эмодзи-флаги) из строки.

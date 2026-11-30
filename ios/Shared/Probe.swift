@@ -128,12 +128,33 @@ enum Probe {
         }
     }
 
-    private static func proxySettings(port: Int) -> [AnyHashable: Any] {
+    /// Настройки локального прокси для URLSession: адрес, порт и, если включено, авторизация.
+    static func proxySettings(port: Int) -> [AnyHashable: Any] {
         // mixed-инбаунд понимает и HTTP CONNECT, и SOCKS5; через HTTP-прокси CFNetwork надёжнее.
-        [
+        var settings: [AnyHashable: Any] = [
             "HTTPEnable": 1, "HTTPProxy": "127.0.0.1", "HTTPPort": port,
             "HTTPSEnable": 1, "HTTPSProxy": "127.0.0.1", "HTTPSPort": port,
         ]
+        // Если у локального порта включена авторизация, свои же пробы обязаны её пройти,
+        // иначе пинг и проверка выхода начнут получать отказ.
+        if let login = proxyLogin, let password = proxyPassword {
+            settings["HTTPUser"] = login
+            settings["HTTPPassword"] = password
+            settings["HTTPSUser"] = login
+            settings["HTTPSPassword"] = password
+        }
+        return settings
+    }
+
+    /// Логин и пароль локального прокси из настроек, если авторизация включена.
+    private static var proxyLogin: String? { credential(forKey: "prefs.proxyLogin") }
+    private static var proxyPassword: String? { credential(forKey: "prefs.proxyPassword") }
+
+    private static func credential(forKey key: String) -> String? {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: "prefs.proxyAuth") else { return nil }
+        let value = defaults.string(forKey: key) ?? ""
+        return value.isEmpty ? nil : value
     }
 
     /// Проба с потолком по времени: если профиль мёртв (хендшейк не отвечает),
@@ -196,10 +217,7 @@ enum Probe {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
         // mixed-инбаунд понимает и HTTP CONNECT, и SOCKS5; через HTTP-прокси CFNetwork надёжнее.
-        configuration.connectionProxyDictionary = [
-            "HTTPEnable": 1, "HTTPProxy": "127.0.0.1", "HTTPPort": port,
-            "HTTPSEnable": 1, "HTTPSProxy": "127.0.0.1", "HTTPSPort": port,
-        ]
+        configuration.connectionProxyDictionary = proxySettings(port: port)
         let session = URLSession(configuration: configuration)
         do {
             let (data, response) = try await session.data(from: url)
