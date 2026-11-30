@@ -8,7 +8,7 @@ import SwiftUI
 struct SideMenuRoot: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var prefs: Prefs
-    @State private var open = false
+    @State private var isOpen = false
     /// Сдвиг панели во время жеста: 0 — закрыта, 1 — открыта.
     @State private var drag: CGFloat = 0
     @State private var about = false
@@ -21,15 +21,15 @@ struct SideMenuRoot: View {
                 .contentShape(Rectangle())
                 .gesture(edgeDrag)
 
-            if open || drag > 0 {
+            if isOpen || drag > 0 {
                 Color.black.opacity(0.4 * progress)
                     .ignoresSafeArea()
-                    .onTapGesture { close() }
+                    .onTapGesture { closePanel() }
                 panel
                     .offset(x: -Self.panelWidth * (1 - progress))
             }
 
-            if !open {
+            if !isOpen {
                 handle
             }
         }
@@ -57,7 +57,7 @@ struct SideMenuRoot: View {
         VStack {
             Spacer()
             HStack {
-                Button { open() } label: {
+                Button { openPanel() } label: {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundColor(.white)
@@ -130,7 +130,7 @@ struct SideMenuRoot: View {
                     drag = max(0, 1 + value.translation.width / Self.panelWidth)
                 }
                 .onEnded { value in
-                    if value.translation.width < -60 { close() } else { drag = 0 }
+                    if value.translation.width < -60 { closePanel() } else { drag = 0 }
                 }
         )
     }
@@ -140,7 +140,7 @@ struct SideMenuRoot: View {
         Button {
             if let tab { router.tab = tab }
             action?()
-            close()
+            closePanel()
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: symbol)
@@ -164,22 +164,22 @@ struct SideMenuRoot: View {
     private var edgeDrag: some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { value in
-                guard !open else { return }
+                guard !isOpen else { return }
                 // Тянем от левого края: считаем прогресс по горизонтали.
                 drag = max(0, min(1, value.translation.width / Self.panelWidth))
             }
             .onEnded { value in
-                guard !open else { return }
-                if value.translation.width > 70 { open() } else { drag = 0 }
+                guard !isOpen else { return }
+                if value.translation.width > 70 { openPanel() } else { drag = 0 }
             }
     }
 
-    private func open() {
-        withAnimation(.easeOut(duration: 0.2)) { open = true; drag = 1 }
+    private func openPanel() {
+        withAnimation(.easeOut(duration: 0.2)) { isOpen = true; drag = 1 }
     }
 
-    private func close() {
-        withAnimation(.easeOut(duration: 0.18)) { open = false; drag = 0 }
+    private func closePanel() {
+        withAnimation(.easeOut(duration: 0.18)) { isOpen = false; drag = 0 }
     }
 }
 
