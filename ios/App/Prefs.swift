@@ -245,11 +245,14 @@ final class Prefs: ObservableObject {
         autoEndpoint = defaults.object(forKey: "prefs.autoEndpoint") as? Bool ?? true
         finalAction = RuleAction(rawValue: defaults.string(forKey: "prefs.finalAction") ?? "") ?? .proxy
         menuStyle = MenuStyle(rawValue: defaults.string(forKey: "prefs.menuStyle") ?? "") ?? .tabs
-        accentID = defaults.string(forKey: "prefs.accent") ?? "coral"
-        customAccentHex = defaults.string(forKey: "prefs.accentCustom") ?? "#F0575C"
-        Theme.accentColor = accentID == "custom"
-            ? Theme.color(hex: customAccentHex)
-            : Theme.accent(named: accentID)
+        let storedAccent = defaults.string(forKey: "prefs.accent") ?? "coral"
+        let storedCustom = defaults.string(forKey: "prefs.accentCustom") ?? "#F0575C"
+        accentID = storedAccent
+        customAccentHex = storedCustom
+        // Читаем локальные копии: свойства ещё не все инициализированы, `self` тут недоступен.
+        Theme.accentColor = storedAccent == "custom"
+            ? Theme.color(hex: storedCustom)
+            : Theme.accent(named: storedAccent)
         appearance = Appearance(rawValue: defaults.string(forKey: "prefs.appearance") ?? "") ?? .system
         dnsMode = DNSMode(rawValue: defaults.string(forKey: "prefs.dnsMode") ?? "") ?? .system
         dnsServer = defaults.string(forKey: "prefs.dnsServer") ?? "https://1.1.1.1/dns-query"
