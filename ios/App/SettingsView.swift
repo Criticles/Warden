@@ -353,7 +353,7 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundColor(.secondary)
             }
-            ForEach(store.subscriptions) { subscription in
+            ForEach(store.subscriptions, id: \.id) { subscription in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text(subscription.name).font(.subheadline.weight(.medium))
