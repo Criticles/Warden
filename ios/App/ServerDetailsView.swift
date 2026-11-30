@@ -66,6 +66,10 @@ struct ServerDetailsView: View {
     }
 
     var body: some View {
+        content.lockedIfNeeded()
+    }
+
+    private var content: some View {
         NavigationView {
             List {
                 Section {

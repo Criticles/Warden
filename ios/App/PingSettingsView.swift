@@ -1,0 +1,78 @@
+import SwiftUI
+
+/// «Пинг и скорость»: таймаут пробы, сколько серверов проверять разом, адреса замеров.
+struct PingSettingsView: View {
+    @EnvironmentObject private var prefs: Prefs
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Таймаут проверки, с").font(.caption).foregroundColor(.secondary)
+                    TextField("5", text: Binding(
+                        get: { prefs.testTimeoutSec > 0 ? String(prefs.testTimeoutSec) : "" },
+                        set: { prefs.testTimeoutSec = Int($0.filter { $0.isNumber }.prefix(2)) ?? 0 }
+                    ))
+                    .keyboardType(.numberPad)
+                    .font(.system(.footnote, design: .monospaced))
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Одновременных замеров").font(.caption).foregroundColor(.secondary)
+                    TextField("все", text: Binding(
+                        get: { prefs.pingConcurrency > 0 ? String(prefs.pingConcurrency) : "" },
+                        set: { prefs.pingConcurrency = min(Int($0.filter { $0.isNumber }.prefix(2)) ?? 0, 50) }
+                    ))
+                    .keyboardType(.numberPad)
+                    .font(.system(.footnote, design: .monospaced))
+                    Text("Пусто — все серверы сразу. Максимум 50.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            } header: {
+                Text("Замер")
+            } footer: {
+                Text("Таймаут одной пробы. Для WireTurn к нему добавляется пять секунд — на VK-авторизацию и SRTP.")
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Адрес для пинга").font(.caption).foregroundColor(.secondary)
+                    TextField("https://1.1.1.1/cdn-cgi/trace", text: $prefs.pingTarget)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                        .font(.system(.footnote, design: .monospaced))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Скачивание").font(.caption).foregroundColor(.secondary)
+                    TextField("https://speed.cloudflare.com/__down", text: $prefs.speedURL)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                        .font(.system(.footnote, design: .monospaced))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Отправка").font(.caption).foregroundColor(.secondary)
+                    TextField("https://speed.cloudflare.com/__up", text: $prefs.speedUploadURL)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                        .font(.system(.footnote, design: .monospaced))
+                }
+                Stepper(value: $prefs.speedMegabytes, in: 3...50, step: 1) {
+                    HStack {
+                        Text("Объём теста скорости")
+                        Spacer()
+                        Text(String(prefs.speedMegabytes) + " МБ").foregroundColor(.secondary)
+                    }
+                }
+            } header: {
+                Text("Адреса")
+            } footer: {
+                Text("Адрес для пинга отдаёт выходной IP и страну — по нему же считается задержка.")
+            }
+        }
+        .navigationTitle("Пинг и скорость")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) { DrawerButton() }
+        }
+    }
+}

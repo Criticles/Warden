@@ -52,6 +52,9 @@ struct ProfilesView: View {
     @State private var createFolder = true
     @State private var noteText = ""
     @State private var renameText = ""
+    /// Сколько проб подряд не ответило и когда проверяли в прошлый раз.
+    @State private var failStreak = 0
+    @State private var failoverCheckedAt = Date.distantPast
     /// Сколько транспортных профилей в текущей серии и запомнить ли ответ.
     @State private var transportCount = 0
     @State private var transportRemember = false
@@ -204,7 +207,10 @@ struct ProfilesView: View {
                 sheet = .subscriptions
             }
             .onReceive(warpWatchdog) { _ in
-                Task { await checkWARPHealth() }
+                Task {
+                    await checkWARPHealth()
+                    await checkFailover()
+                }
             }
             .navigationTitle("Серверы")
             .searchable(text: $query, prompt: "Сервер или протокол")
@@ -1084,6 +1090,36 @@ struct ProfilesView: View {
                                                  plan: rules.plan, quickPlan: rules.quickPlan,
                                                  ruleSetPaths: rules.ruleSetPaths())
         probeLine = ""
+    }
+
+    /// Сторож: если активный сервер перестал отвечать, переключаемся на следующий
+    /// из приоритета. Проверка идёт через сам сервер, без перезапуска ядра.
+    private func checkFailover() async {
+        guard prefs.autoFailover, engine.running, !engine.bulkRunning,
+              engine.speedRunning == nil, let active = store.selected else {
+            failStreak = 0
+            return
+        }
+        let interval = TimeInterval(max(15, prefs.failoverInterval))
+        guard Date().timeIntervalSince(failoverCheckedAt) >= interval else { return }
+        failoverCheckedAt = Date()
+
+        let seconds = Double(prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5)
+        let result = await Probe.timed(port: engine.proxyPort,
+                                       timeout: max(3, seconds),
+                                       addressOnly: ConfigBuilder.isEndpointProfile(active))
+        if result?.ok == true {
+            failStreak = 0
+            return
+        }
+        failStreak += 1
+        guard failStreak >= max(1, prefs.failoverProbes) else { return }
+        failStreak = 0
+        guard let nextID = PriorityStore.shared.next(after: active.id),
+              let next = store.profiles.first(where: { $0.id == nextID }) else { return }
+        LogStore.shared.append("отказоустойчивость: «" + active.name
+                               + "» не отвечает — переключаюсь на «" + next.name + "»")
+        await connect(next)
     }
 
     private func toggle() async {

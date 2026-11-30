@@ -7,6 +7,8 @@ struct SettingsView: View {
     @EnvironmentObject private var engine: DevEngine
     @EnvironmentObject private var prefs: Prefs
     @EnvironmentObject private var updater: UpdateChecker
+    /// Порядок переключения: показываем, сколько серверов в приоритете.
+    @ObservedObject private var priority = PriorityStore.shared
     @State private var showProtocols = false
     /// Журнал, открытый из бокового меню: приходит уведомлением, а не переходом.
     @State private var showLog = false
@@ -16,15 +18,14 @@ struct SettingsView: View {
         NavigationView {
             List {
                 appearanceSection
-                coreSection
+                vpnSection
+                serversSection
+                failoverSection
+                dataSection
                 protocolsSection
                 subscriptionsSection
                 networkSection
-                measurementSection
-                alertsSection
-                journalSection
-                vpnSection
-                aboutSection
+                coreSection
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Настройки")
@@ -44,6 +45,7 @@ struct SettingsView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .lockedIfNeeded()
         // Лист висит на корне: у `.sheet`, приклеенного к Section внутри List, первый показ
         // закрывается сам — Section пересоздаётся вместе с модификатором.
         .overlay(Group { if showProtocols { protocolsSheet } })
@@ -104,10 +106,78 @@ struct SettingsView: View {
                     )
                 }
             }
+            Toggle("Запирать настройки", isOn: $prefs.lockEnabled)
         } header: {
             Text("Оформление")
         } footer: {
-            Text("Акцент красит кнопки, плашки пинга и выбранные пункты. Тема применяется сразу.")
+            Text("Акцент красит кнопки, плашки пинга и выбранные пункты. Тема применяется сразу. При включённом замке подключиться можно сразу, а настройки, выходной IP и «поделиться» требуют Face ID.")
+        }
+    }
+
+    // MARK: - Новые разделы
+
+    private var serversSection: some View {
+        Section {
+            NavigationLink {
+                PingSettingsView()
+            } label: {
+                HStack {
+                    Label("Пинг и скорость", systemImage: "waveform.path.ecg")
+                    Spacer()
+                    Text(pingSummary).font(.caption).foregroundColor(.secondary)
+                }
+            }
+            Toggle("Автовыбор быстрейшего", isOn: $prefs.autoFastest)
+        } header: {
+            Text("Серверы и замеры")
+        } footer: {
+            Text("Автовыбор подключает сервер с лучшим пингом после серии проверок.")
+        }
+    }
+
+    private var pingSummary: String {
+        let seconds = prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5
+        let parallel = prefs.pingConcurrency > 0 ? String(prefs.pingConcurrency) : "все"
+        return String(seconds) + " с · " + parallel
+    }
+
+    private var failoverSection: some View {
+        Section {
+            Toggle("Переключаться при обрыве", isOn: $prefs.autoFailover)
+            NavigationLink {
+                PriorityView()
+            } label: {
+                HStack {
+                    Label("Приоритет серверов", systemImage: "list.number")
+                    Spacer()
+                    Text(String(priority.order.count) + " шт.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+        } header: {
+            Text("Отказоустойчивость")
+        } footer: {
+            Text("Если активный сервер несколько раз подряд не ответил, приложение переключится на следующий из списка приоритета.")
+        }
+    }
+
+    private var dataSection: some View {
+        Section {
+            NavigationLink {
+                BackupView()
+            } label: {
+                Label("Резервная копия", systemImage: "externaldrive")
+            }
+            Button(role: .destructive) {
+                store.removeAll()
+            } label: {
+                Text("Удалить все серверы")
+            }
+        } header: {
+            Text("Данные")
+        } footer: {
+            Text("Копия — один файл: серверы, папки, подписки, маршруты и настройки.")
         }
     }
 
@@ -132,6 +202,11 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundColor(engine.running ? .green : .secondary)
                     .multilineTextAlignment(.trailing)
+            }
+            NavigationLink {
+                LogsView(channel: .core)
+            } label: {
+                Label("Журнал", systemImage: "text.alignleft")
             }
             if engine.running {
                 Button(role: .destructive) {
@@ -452,6 +527,7 @@ struct SettingsView: View {
         Section {
             Toggle("Подключаться при запуске", isOn: $prefs.autoConnect)
             Toggle("Всегда держать подключение", isOn: $prefs.keepConnected)
+            Toggle("Уведомлять о падении туннеля", isOn: $prefs.notifyTunnelDrop)
         } header: {
             Text("Системный VPN")
         } footer: {

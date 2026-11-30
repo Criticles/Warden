@@ -175,6 +175,31 @@ final class Prefs: ObservableObject {
     @Published var dnsServer: String {
         didSet { defaults.set(dnsServer, forKey: "prefs.dnsServer") }
     }
+    /// Сколько серверов проверять одновременно. 0 — все сразу (iPhone справляется),
+    /// максимум 50: больше упирается в сокеты, а не в скорость.
+    @Published var pingConcurrency: Int {
+        didSet { defaults.set(pingConcurrency, forKey: "prefs.pingConcurrency") }
+    }
+    /// Переключаться на следующий сервер, если активный перестал отвечать.
+    @Published var autoFailover: Bool {
+        didSet { defaults.set(autoFailover, forKey: "prefs.autoFailover") }
+    }
+    /// Сколько неудачных проб подряд считать обрывом.
+    @Published var failoverProbes: Int {
+        didSet { defaults.set(failoverProbes, forKey: "prefs.failoverProbes") }
+    }
+    /// Интервал проверки активного сервера, секунды.
+    @Published var failoverInterval: Int {
+        didSet { defaults.set(failoverInterval, forKey: "prefs.failoverInterval") }
+    }
+    /// Уведомлять, если системный туннель упал сам.
+    @Published var notifyTunnelDrop: Bool {
+        didSet { defaults.set(notifyTunnelDrop, forKey: "prefs.notifyTunnelDrop") }
+    }
+    /// Замок приложения: настройки, IP и «поделиться» требуют Face ID.
+    @Published var lockEnabled: Bool {
+        didSet { defaults.set(lockEnabled, forKey: "prefs.lockEnabled") }
+    }
     /// Ответ на вопрос «проверять транспортные серверы»: пусто — спрашивать,
     /// «yes»/«no» — выбор запомнен и вопрос больше не показывается.
     @Published var transportProbe: String {
@@ -250,6 +275,12 @@ final class Prefs: ObservableObject {
         autoEndpoint = defaults.object(forKey: "prefs.autoEndpoint") as? Bool ?? true
         finalAction = RuleAction(rawValue: defaults.string(forKey: "prefs.finalAction") ?? "") ?? .proxy
         transportProbe = defaults.string(forKey: "prefs.transportProbe") ?? ""
+        pingConcurrency = defaults.object(forKey: "prefs.pingConcurrency") as? Int ?? 0
+        autoFailover = defaults.object(forKey: "prefs.autoFailover") as? Bool ?? false
+        failoverProbes = defaults.object(forKey: "prefs.failoverProbes") as? Int ?? 3
+        failoverInterval = defaults.object(forKey: "prefs.failoverInterval") as? Int ?? 60
+        notifyTunnelDrop = defaults.object(forKey: "prefs.notifyTunnelDrop") as? Bool ?? true
+        lockEnabled = defaults.object(forKey: "prefs.lockEnabled") as? Bool ?? false
         menuStyle = MenuStyle(rawValue: defaults.string(forKey: "prefs.menuStyle") ?? "") ?? .tabs
         let storedAccent = defaults.string(forKey: "prefs.accent") ?? "coral"
         let storedCustom = defaults.string(forKey: "prefs.accentCustom") ?? "#F0575C"

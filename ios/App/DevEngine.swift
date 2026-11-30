@@ -61,6 +61,12 @@ final class DevEngine: ObservableObject {
         return seconds * 1_000
     }
 
+    /// Сколько замеров запускать разом. 0 — без ограничения (все серверы сразу).
+    static var pingConcurrency: Int {
+        let stored = UserDefaults.standard.integer(forKey: "prefs.pingConcurrency")
+        return stored > 0 ? min(stored, 50) : 0
+    }
+
     /// Транспорту (Turnable) нужно больше, чем обычной пробе: VK-авторизация и SRTP.
     /// Поэтому его время — выставленное плюс пять секунд.
     static var transportTimeoutMS: Int { probeTimeoutMS + 5_000 }
@@ -587,8 +593,16 @@ final class DevEngine: ObservableObject {
         var measured: Set<UUID> = []
         // Все замеры разом: у каждого сервера свой вход, поэтому они не мешают друг другу.
         // Внутри Probe — прогрев соединения и минимум из нескольких проб, то есть RTT.
+        // Пачки по пределу из настроек: 0 — все сразу. Каждая пачка — свой TaskGroup,
+        // поэтому ограничение не растягивает серию на десятки кругов.
+        let limit = Self.pingConcurrency
+        var queue = available
+        while !queue.isEmpty && !cancelRequested && !Task.isCancelled {
+            let size = limit > 0 ? min(limit, queue.count) : queue.count
+            let batch = Array(queue.prefix(size))
+            queue.removeFirst(size)
         await withTaskGroup(of: (UUID, ProbeResult?).self) { group in
-            for profile in available where !cancelRequested && !Task.isCancelled {
+            for profile in batch where !cancelRequested && !Task.isCancelled {
                 guard let port = probePorts[profile.id] else { continue }
                 // 8 с: один мёртвый сервер не должен задерживать всю пачку — иначе
                 // «параллельный» замер ждёт его одного и выглядит как зависание.
@@ -615,6 +629,7 @@ final class DevEngine: ObservableObject {
                 }
                 bulk[row].done = true
             }
+        }
         }
         append("параллельный пинг: \(measured.count) серверов")
 

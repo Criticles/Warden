@@ -1,6 +1,7 @@
 import Libbox
 import NetworkExtension
 import SwiftUI
+import UserNotifications
 
 /// Управление VPN-профилем: создаёт конфигурацию провайдера, стартует и останавливает туннель.
 @MainActor
@@ -52,6 +53,7 @@ final class TunnelController: ObservableObject {
             // тут же поднимает туннель обратно и выключить VPN невозможно.
             manager?.isOnDemandEnabled = false
             try? await manager?.saveToPreferences()
+            userStopped = true
             manager?.connection.stopVPNTunnel()
             return
         }
@@ -111,6 +113,21 @@ final class TunnelController: ObservableObject {
         return manager
     }
 
+    /// Туннель упал сам (не мы его выключили) — предупреждаем пользователя.
+    private var wasConnected = false
+    private var userStopped = false
+
+    private func notifyDrop() {
+        guard UserDefaults.standard.object(forKey: "prefs.notifyTunnelDrop") as? Bool ?? true else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Throne"
+        content.body = "Системный VPN отключился. Откройте приложение, чтобы поднять его снова."
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: "throne.tunnelDrop." + UUID().uuidString,
+                                            content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
+
     private func refreshStatus() {
         guard let connection = manager?.connection else {
             statusText = "Профиль не создан"
@@ -126,6 +143,12 @@ final class TunnelController: ObservableObject {
         case .disconnecting: statusText = "Отключение…"
         @unknown default: statusText = "Неизвестный статус"
         }
-        isConnected = connection.status == .connected
+        let connected = connection.status == .connected
+        if wasConnected, !connected, !userStopped {
+            notifyDrop()
+        }
+        if connected { userStopped = false }
+        wasConnected = connected
+        isConnected = connected
     }
 }

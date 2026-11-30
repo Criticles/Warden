@@ -47,6 +47,11 @@ final class ProfileStore: ObservableObject {
             ? Set(ProfileKind.allCases)
             : Set(kinds).union([.vmess, .trojan, .shadowsocks, .tuic, .masterdns])
         load()
+        // Импорт резервной копии подменяет данные в UserDefaults — перечитываем их.
+        NotificationCenter.default.addObserver(forName: .throneDidRestore, object: nil,
+                                               queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.reloadFromBackup() }
+        }
     }
 
     var selected: Profile? {
@@ -889,6 +894,14 @@ final class ProfileStore: ObservableObject {
         if let data = try? JSONEncoder().encode(subscriptions) {
             defaults.set(data, forKey: subscriptionsKey)
         }
+    }
+
+    /// Копия восстановлена — перечитываем профили, папки и подписки.
+    func reloadFromBackup() {
+        load()
+        selectedID = defaults.string(forKey: selectedKey).flatMap { UUID(uuidString: $0) }
+        allowedKinds = Set((defaults.stringArray(forKey: kindsKey) ?? [])
+            .compactMap { ProfileKind(rawValue: $0) })
     }
 
     private func load() {

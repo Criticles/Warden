@@ -722,6 +722,13 @@ final class RuleStore: ObservableObject {
 
     init() {
         load()
+        NotificationCenter.default.addObserver(forName: .throneDidRestore, object: nil,
+                                               queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.load()
+                self?.loadPlans()
+            }
+        }
     }
 
     // MARK: - Правила
