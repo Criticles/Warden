@@ -102,7 +102,17 @@ struct LogsView: View {
     private var tail: String { logs.tail(600, channel: channel) }
 
     private func export(_ channel: LogStore.Channel) {
-        let text = logs.text(for: channel)
+        // На диске история длиннее, чем в памяти: экспортируем файл, а если его нет — сессию.
+        let stored = LogStore.fileText(channel)
+        let memory = logs.text(for: channel)
+        let text: String
+        if stored.isEmpty {
+            text = memory
+        } else if memory.isEmpty {
+            text = stored
+        } else {
+            text = stored + "\n— текущая сессия —\n" + memory
+        }
         write(text.isEmpty ? "журнал пуст\n" : text,
               suffix: channel == .core ? "core" : "debug")
     }
