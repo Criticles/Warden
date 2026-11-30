@@ -29,9 +29,6 @@ struct SideMenuRoot: View {
                     .offset(x: -Self.panelWidth * (1 - progress))
             }
 
-            if !isOpen {
-                handle
-            }
         }
         .sheet(isPresented: $about) {
             AboutSheet()
@@ -49,29 +46,6 @@ struct SideMenuRoot: View {
         case 2: ConnectionsView()
         case 3: SettingsView()
         default: ProfilesView()
-        }
-    }
-
-    /// Язычок на кромке: по нему видно, что меню вообще есть.
-    private var handle: some View {
-        VStack {
-            Spacer()
-            HStack {
-                Button { openPanel() } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(width: 18, height: 54)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Theme.accent.opacity(0.85))
-                        )
-                }
-                .buttonStyle(.plain)
-                .padding(.leading, 2)
-                Spacer()
-            }
-            Spacer()
         }
     }
 

@@ -15,7 +15,7 @@ struct ProfilesView: View {
     /// Один лист на экран: iOS 15 держит только последний `.sheet` из цепочки, остальные
     /// молча не открываются.
     private enum Sheet: Identifiable {
-        case add, scanner, subscriptions, log, newFolder, chain, warp
+        case add, scanner, subscriptions, log, newFolder, chain, warp, transportAsk, transportMove
         case qr(Profile), note(Profile), details(Profile), rename(Profile)
 
         var id: String {
@@ -27,6 +27,8 @@ struct ProfilesView: View {
             case .newFolder: return "newFolder"
             case .chain: return "chain"
             case .warp: return "warp"
+            case .transportAsk: return "transportAsk"
+            case .transportMove: return "transportMove"
             case .qr(let profile): return "qr-\(profile.id.uuidString)"
             case .note(let profile): return "note-\(profile.id.uuidString)"
             case .details(let profile): return "details-\(profile.id.uuidString)"
@@ -50,6 +52,11 @@ struct ProfilesView: View {
     @State private var createFolder = true
     @State private var noteText = ""
     @State private var renameText = ""
+    /// Сколько транспортных профилей в текущей серии и запомнить ли ответ.
+    @State private var transportCount = 0
+    @State private var transportRemember = false
+    /// Серия, отложенная до ответа на вопрос про транспорт.
+    @State private var pendingSeries: [Profile] = []""
     @State private var folderName = ""
     /// Куда класть новую подписку, когда выбрано «в существующую папку».
     @State private var targetFolderID: UUID?
@@ -263,6 +270,34 @@ struct ProfilesView: View {
                     ServerDetailsView(profile: profile)
                 case .rename(let profile):
                     renameSheet(for: profile)
+                case .transportAsk:
+                    TransportPromptSheet(mode: .ask, count: transportCount,
+                                         remember: $transportRemember,
+                                         onConfirm: {
+                        if transportRemember { prefs.transportProbe = "yes" }
+                        let targets = pendingSeries
+                        sheet = nil
+                        startSeries(targets)
+                    },
+                                         onDecline: {
+                        if transportRemember { prefs.transportProbe = "no" }
+                        let targets = pendingSeries.filter { !Self.isTransport($0) }
+                        pendingSeries = []
+                        sheet = nil
+                        startSeries(targets)
+                        // Транспорт остался за бортом — предлагаем убрать его в отдельную папку.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            sheet = .transportMove
+                        }
+                    })
+                case .transportMove:
+                    TransportPromptSheet(mode: .move, count: transportCount,
+                                         remember: .constant(false),
+                                         onConfirm: {
+                        moveTransportToFolder()
+                        sheet = nil
+                    },
+                                         onDecline: { sheet = nil })
                 }
             }
         }
@@ -1062,7 +1097,43 @@ struct ProfilesView: View {
     }
 
     private func checkAll() {
-        engine.runCheckAll(profiles: visible) { [engine, store, prefs] in
+        let targets = visible
+        let transports = targets.filter { Self.isTransport($0) }
+        guard !transports.isEmpty else {
+            startSeries(targets)
+            return
+        }
+        transportCount = transports.count
+        switch prefs.transportProbe {
+        case "yes":
+            startSeries(targets)
+        case "no":
+            // Ответ уже запомнен: транспорт не проверяем, но папку предлагаем один раз за серию.
+            startSeries(targets.filter { !Self.isTransport($0) })
+            sheet = .transportMove
+        default:
+            pendingSeries = targets
+            transportRemember = false
+            sheet = .transportAsk
+        }
+    }
+
+    private static func isTransport(_ profile: Profile) -> Bool {
+        profile.kind == .wireturn || profile.kind == .turnable
+    }
+
+    /// Папка «Транспорт»: создаём, если её ещё нет, и переносим туда транспортные профили.
+    private func moveTransportToFolder() {
+        let existing = store.folders.first { $0.name == "Транспорт" }
+        let folderID = existing?.id ?? store.addFolder(name: "Транспорт").id
+        for profile in store.profiles where Self.isTransport(profile) {
+            store.move(profile, to: folderID)
+        }
+    }
+
+    private func startSeries(_ targets: [Profile]) {
+        guard !targets.isEmpty else { return }
+        engine.runCheckAll(profiles: targets) { [engine, store, prefs] in
             guard prefs.autoFastest else { return }
             var best: (id: UUID, millis: Int)?
             for row in engine.bulk {

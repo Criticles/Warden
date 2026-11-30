@@ -175,6 +175,11 @@ final class Prefs: ObservableObject {
     @Published var dnsServer: String {
         didSet { defaults.set(dnsServer, forKey: "prefs.dnsServer") }
     }
+    /// Ответ на вопрос «проверять транспортные серверы»: пусто — спрашивать,
+    /// «yes»/«no» — выбор запомнен и вопрос больше не показывается.
+    @Published var transportProbe: String {
+        didSet { defaults.set(transportProbe, forKey: "prefs.transportProbe") }
+    }
     /// Где живёт навигация: нижняя панель в четыре кнопки или выезжающее боковое меню.
     @Published var menuStyle: MenuStyle {
         didSet { defaults.set(menuStyle.rawValue, forKey: "prefs.menuStyle") }
@@ -244,6 +249,7 @@ final class Prefs: ObservableObject {
         autoFastest = defaults.object(forKey: "prefs.autoFastest") as? Bool ?? false
         autoEndpoint = defaults.object(forKey: "prefs.autoEndpoint") as? Bool ?? true
         finalAction = RuleAction(rawValue: defaults.string(forKey: "prefs.finalAction") ?? "") ?? .proxy
+        transportProbe = defaults.string(forKey: "prefs.transportProbe") ?? ""
         menuStyle = MenuStyle(rawValue: defaults.string(forKey: "prefs.menuStyle") ?? "") ?? .tabs
         let storedAccent = defaults.string(forKey: "prefs.accent") ?? "coral"
         let storedCustom = defaults.string(forKey: "prefs.accentCustom") ?? "#F0575C"
