@@ -56,7 +56,7 @@ struct ProfilesView: View {
     @State private var transportCount = 0
     @State private var transportRemember = false
     /// Серия, отложенная до ответа на вопрос про транспорт.
-    @State private var pendingSeries: [Profile] = []""
+    @State private var pendingSeries: [Profile] = []
     @State private var folderName = ""
     /// Куда класть новую подписку, когда выбрано «в существующую папку».
     @State private var targetFolderID: UUID?
