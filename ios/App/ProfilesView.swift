@@ -194,6 +194,9 @@ struct ProfilesView: View {
             }
             .listStyle(.plain)
             .searchable(text: $query, prompt: "Сервер или протокол")
+            .onReceive(NotificationCenter.default.publisher(for: .throneOpenGroups)) { _ in
+                sheet = .subscriptions
+            }
             .onReceive(warpWatchdog) { _ in
                 Task { await checkWARPHealth() }
             }

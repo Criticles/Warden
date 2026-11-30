@@ -230,7 +230,7 @@ enum ProfileParser {
             guard let json = encode(mini) else { continue }
             profiles.append(Profile(
                 name: tag,
-                kind: .custom,
+                kind: Self.kind(forType: type),
                 payload: json,
                 note: nil,
                 badge: Self.protocolTitle(type)
@@ -253,9 +253,12 @@ enum ProfileParser {
                 let dropped = amnezia.keys
                     .filter { !WireGuardConfig.knownAmneziaFields.contains($0) }
                     .sorted()
+                // AmneziaWG приходит тем же `type: wireguard`, отличие — блок `amnezia_wg`.
+                // Без этого AWG и обычный WG выглядели одинаково, и фильтр не разделял их.
+                let endpointKind: ProfileKind = endpoint["amnezia_wg"] == nil ? .wireguard : .amneziawg
                 profiles.append(Profile(
                     name: tag,
-                    kind: .custom,
+                    kind: endpointKind,
                     payload: json,
                     note: dropped.isEmpty
                         ? nil
@@ -273,6 +276,22 @@ enum ProfileParser {
             return nil
         }
         return String(data: data, encoding: .utf8)
+    }
+
+    /// Протокол из JSON-конфига → тип профиля: чтобы сервер из JSON попадал
+    /// в свой фильтр (Mieru, TUIC, WireGuard), а не в общий «JSON подписки».
+    private static func kind(forType type: String) -> ProfileKind {
+        switch type.lowercased() {
+        case "vless": return .vless
+        case "vmess": return .vmess
+        case "trojan": return .trojan
+        case "shadowsocks": return .shadowsocks
+        case "tuic": return .tuic
+        case "hysteria2": return .hysteria2
+        case "mieru": return .mieru
+        case "wireguard": return .wireguard
+        default: return .custom
+        }
     }
 
     private static func protocolTitle(_ type: String) -> String {

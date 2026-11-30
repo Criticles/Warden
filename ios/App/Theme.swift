@@ -2,8 +2,53 @@ import SwiftUI
 
 /// Единый вид приложения: акцент, карточки, бейджи протоколов, кнопка подключения.
 enum Theme {
+    struct Accent: Identifiable, Hashable {
+        let id: String
+        let title: String
+        let color: Color
+    }
+
+    /// Набор акцентов: коралл Throne по умолчанию, остальные — на выбор в настройках.
+    static let accents: [Accent] = [
+        Accent(id: "coral", title: "Коралл", color: Color(red: 0.94, green: 0.34, blue: 0.36)),
+        Accent(id: "blue", title: "Синий", color: Color(red: 0.20, green: 0.48, blue: 0.96)),
+        Accent(id: "green", title: "Зелёный", color: Color(red: 0.20, green: 0.70, blue: 0.42)),
+        Accent(id: "purple", title: "Фиолетовый", color: Color(red: 0.55, green: 0.35, blue: 0.92)),
+        Accent(id: "orange", title: "Оранжевый", color: Color(red: 0.96, green: 0.58, blue: 0.16)),
+    ]
+
+    /// Текущий акцент. Меняется из настроек; чтобы весь интерфейс перерисовался,
+    /// корень приложения получает новый `.id` при смене цвета (см. RootView).
+    static var accentColor: Color = accents[0].color
+
     /// Фирменный коралл Throne — тот же, что в настольной и Android-версии.
-    static let accent = Color(red: 0.94, green: 0.34, blue: 0.36)
+    static var accent: Color { accentColor }
+
+    static func accent(named id: String) -> Color {
+        accents.first { $0.id == id }?.color ?? accents[0].color
+    }
+
+    /// Цвет из «#RRGGBB». Нужен, чтобы свой акцент переживал перезапуск:
+    /// в настройках храним строку, а не объект цвета.
+    static func color(hex: String) -> Color {
+        var text = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("#") { text.removeFirst() }
+        guard text.count == 6, let value = UInt32(text, radix: 16) else {
+            return accents[0].color
+        }
+        return Color(red: Double((value >> 16) & 0xFF) / 255,
+                     green: Double((value >> 8) & 0xFF) / 255,
+                     blue: Double(value & 0xFF) / 255)
+    }
+
+    static func hex(from color: Color) -> String {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        guard UIColor(color).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else {
+            return "#F0575C"
+        }
+        return String(format: "#%02X%02X%02X",
+                      Int(round(red * 255)), Int(round(green * 255)), Int(round(blue * 255)))
+    }
 
     /// Ширина правой колонки в списках маршрутизации. Одна на весь экран,
     /// поэтому тумблеры, плашки и «Выбрать» стоят на одной вертикальной оси.

@@ -39,6 +39,19 @@ enum ProfileKind: String, Codable, CaseIterable {
     }
 }
 
+extension ProfileKind {
+    /// Что реально приходит из подписки. Цепочку пользователь собирает сам,
+    /// а `turnable` — формат без ключей WireGuard: подключиться по нему нельзя,
+    /// рабочий вариант панель отдаёт как `wireturn`.
+    static let importable: [ProfileKind] = ProfileKind.allCases.filter {
+        $0 != .chain && $0 != .turnable
+    }
+
+    /// Что показываем в фильтре протоколов. `custom` — внутренняя обёртка для серверов
+    /// из JSON и для редких протоколов: не отдельный протокол, поэтому пункта нет.
+    static let filterable: [ProfileKind] = importable.filter { $0 != .custom }
+}
+
 /// Профиль: то, из чего генерируется конфиг sing-box.
 /// `payload` — исходная share-ссылка либо JSON подписки (для wireturn).
 struct Profile: Codable, Identifiable, Hashable {

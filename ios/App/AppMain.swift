@@ -26,6 +26,27 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        Group {
+            if prefs.menuStyle == .side {
+                SideMenuRoot()
+                    .environmentObject(store)
+                    .environmentObject(engine)
+                    .environmentObject(prefs)
+                    .environmentObject(rules)
+                    .environmentObject(traffic)
+                    .environmentObject(updater)
+                    .environmentObject(router)
+                    .environmentObject(tunnel)
+                    .accentColor(Theme.accent)
+                    .id(prefs.accentID)
+                    .preferredColorScheme(prefs.appearance.scheme)
+            } else {
+                tabs
+            }
+        }
+    }
+
+    private var tabs: some View {
         TabView(selection: $router.tab) {
             ProfilesView()
                 .tabItem { Label("Серверы", systemImage: "square.stack.3d.up.fill") }
@@ -54,6 +75,10 @@ struct RootView: View {
             TrafficSampler.shared.attach(engine: engine)
         }
         .accentColor(Theme.accent)
+        // Смена акцента перерисовывает интерфейс: цвет берётся из статического Theme,
+        // и без нового `.id` открытые экраны остались бы в старом цвете.
+        .id(prefs.accentID)
+        .preferredColorScheme(prefs.appearance.scheme)
         .onOpenURL { url in
             // throne://import?url=<ссылка> — так профиль приходит из QR или другого приложения.
             guard url.scheme?.lowercased() == "throne" else { return }

@@ -8,11 +8,14 @@ struct SettingsView: View {
     @EnvironmentObject private var prefs: Prefs
     @EnvironmentObject private var updater: UpdateChecker
     @State private var showProtocols = false
+    /// Журнал, открытый из бокового меню: приходит уведомлением, а не переходом.
+    @State private var showLog = false
     /// Тест живёт вне экрана: показываем его ход в строке «Диагностики».
 
     var body: some View {
         NavigationView {
             List {
+                appearanceSection
                 coreSection
                 protocolsSection
                 subscriptionsSection
@@ -25,11 +28,82 @@ struct SettingsView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Настройки")
+            .background(
+                NavigationLink(destination: LogsView(channel: .core), isActive: $showLog) {
+                    EmptyView()
+                }
+                .hidden()
+            )
+            .onReceive(NotificationCenter.default.publisher(for: .throneOpenLog)) { _ in
+                showLog = true
+            }
         }
         .navigationViewStyle(.stack)
         // Лист висит на корне: у `.sheet`, приклеенного к Section внутри List, первый показ
         // закрывается сам — Section пересоздаётся вместе с модификатором.
         .overlay(Group { if showProtocols { protocolsSheet } })
+    }
+
+    // MARK: - Оформление
+
+    private var appearanceSection: some View {
+        Section {
+            Picker("Меню", selection: $prefs.menuStyle) {
+                ForEach(Prefs.MenuStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            .pickerStyle(.segmented)
+            Picker("Тема", selection: $prefs.appearance) {
+                ForEach(Prefs.Appearance.allCases) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Акцент").font(.caption).foregroundColor(.secondary)
+                HStack(spacing: 14) {
+                    ForEach(Theme.accents) { item in
+                        Button {
+                            prefs.accentID = item.id
+                        } label: {
+                            ZStack {
+                                Circle().fill(item.color).frame(width: 30, height: 30)
+                                if prefs.accentID == item.id {
+                                    Circle()
+                                        .stroke(Color.primary.opacity(0.55), lineWidth: 2)
+                                        .frame(width: 38, height: 38)
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(.white)
+                                }
+                            }
+                            .frame(width: 40, height: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.title)
+                    }
+                    // Свой цвет: любой, не только из палитры.
+                    ColorPicker("", selection: Binding(
+                        get: { Theme.color(hex: prefs.customAccentHex) },
+                        set: { prefs.customAccentHex = Theme.hex(from: $0); prefs.accentID = "custom" }
+                    ), supportsOpacity: false)
+                    .labelsHidden()
+                    .frame(width: 40, height: 40)
+                    .overlay(
+                        Circle()
+                            .stroke(Color.primary.opacity(prefs.accentID == "custom" ? 0.55 : 0.15),
+                                    lineWidth: prefs.accentID == "custom" ? 2 : 1)
+                            .frame(width: 38, height: 38)
+                            .allowsHitTesting(false)
+                    )
+                }
+            }
+        } header: {
+            Text("Оформление")
+        } footer: {
+            Text("Акцент красит кнопки, плашки пинга и выбранные пункты. Тема применяется сразу.")
+        }
     }
 
     // MARK: - Ядро
@@ -102,7 +176,7 @@ struct SettingsView: View {
     }
 
     private var protocolsSummary: String {
-        let total = ProfileKind.allCases.count
+        let total = ProfileKind.filterable.count
         let allowed = store.allowedKinds.count
         return allowed == total ? "Все" : String(allowed) + " из " + String(total)
     }
@@ -123,7 +197,7 @@ struct SettingsView: View {
 
                 ScrollView {
                     VStack(spacing: 7) {
-                        ForEach(ProfileKind.allCases, id: \.self) { kind in
+                        ForEach(ProfileKind.filterable, id: \.self) { kind in
                             Button {
                                 toggle(kind)
                             } label: {

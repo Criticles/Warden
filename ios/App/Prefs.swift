@@ -77,11 +77,54 @@ final class Prefs: ObservableObject {
         }
     }
 
+    enum MenuStyle: String, CaseIterable, Identifiable {
+        case tabs, side
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .tabs: return "Снизу"
+            case .side: return "Сбоку"
+            }
+        }
+    }
+
+    enum Appearance: String, CaseIterable, Identifiable {
+        case system, light, dark
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .system: return "Как в системе"
+            case .light: return "Светлая"
+            case .dark: return "Тёмная"
+            }
+        }
+
+        var scheme: ColorScheme? {
+            switch self {
+            case .system: return nil
+            case .light: return .light
+            case .dark: return .dark
+            }
+        }
+    }
+
     enum TUNStack: String, CaseIterable, Identifiable {
         case gvisor, system, mixed
 
         var id: String { rawValue }
         var title: String { rawValue }
+    }
+
+    /// Версия приложения — для подписи в боковом меню.
+    static var currentAppVersion: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "0"
+        let build = info?["CFBundleVersion"] as? String ?? "0"
+        return short + " (" + build + ")"
     }
 
     private let defaults = UserDefaults.standard
@@ -132,6 +175,31 @@ final class Prefs: ObservableObject {
     @Published var dnsServer: String {
         didSet { defaults.set(dnsServer, forKey: "prefs.dnsServer") }
     }
+    /// Где живёт навигация: нижняя панель в четыре кнопки или выезжающее боковое меню.
+    @Published var menuStyle: MenuStyle {
+        didSet { defaults.set(menuStyle.rawValue, forKey: "prefs.menuStyle") }
+    }
+    /// Оформление: акцент и светлая/тёмная тема.
+    @Published var accentID: String {
+        didSet {
+            defaults.set(accentID, forKey: "prefs.accent")
+            Theme.accentColor = accentID == "custom"
+                ? Theme.color(hex: customAccentHex)
+                : Theme.accent(named: accentID)
+        }
+    }
+    @Published var appearance: Appearance {
+        didSet { defaults.set(appearance.rawValue, forKey: "prefs.appearance") }
+    }
+    /// Свой акцент в виде «#RRGGBB». Применяется, когда `accentID == "custom"`.
+    @Published var customAccentHex: String {
+        didSet {
+            defaults.set(customAccentHex, forKey: "prefs.accentCustom")
+            if accentID == "custom" {
+                Theme.accentColor = Theme.color(hex: customAccentHex)
+            }
+        }
+    }
     @Published var tunStack: TUNStack {
         didSet { defaults.set(tunStack.rawValue, forKey: "prefs.tunStack") }
     }
@@ -176,6 +244,13 @@ final class Prefs: ObservableObject {
         autoFastest = defaults.object(forKey: "prefs.autoFastest") as? Bool ?? false
         autoEndpoint = defaults.object(forKey: "prefs.autoEndpoint") as? Bool ?? true
         finalAction = RuleAction(rawValue: defaults.string(forKey: "prefs.finalAction") ?? "") ?? .proxy
+        menuStyle = MenuStyle(rawValue: defaults.string(forKey: "prefs.menuStyle") ?? "") ?? .tabs
+        accentID = defaults.string(forKey: "prefs.accent") ?? "coral"
+        customAccentHex = defaults.string(forKey: "prefs.accentCustom") ?? "#F0575C"
+        Theme.accentColor = accentID == "custom"
+            ? Theme.color(hex: customAccentHex)
+            : Theme.accent(named: accentID)
+        appearance = Appearance(rawValue: defaults.string(forKey: "prefs.appearance") ?? "") ?? .system
         dnsMode = DNSMode(rawValue: defaults.string(forKey: "prefs.dnsMode") ?? "") ?? .system
         dnsServer = defaults.string(forKey: "prefs.dnsServer") ?? "https://1.1.1.1/dns-query"
         tunStack = TUNStack(rawValue: defaults.string(forKey: "prefs.tunStack") ?? "") ?? .gvisor

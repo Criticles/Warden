@@ -632,7 +632,9 @@ final class ProfileStore: ObservableObject {
 
         // Пользователь может выключить ненужные протоколы в настройках — тогда они
         // не попадают в список, а не просто прячутся в интерфейсе.
-        let allowed = parsed.filter { allowedKinds.contains($0.kind) }
+        let allowed = parsed.filter {
+            allowedKinds.contains($0.kind) && ProfileKind.importable.contains($0.kind)
+        }
         if allowed.count != parsed.count {
             log("  → отфильтровано по настройкам протоколов: \(parsed.count - allowed.count)")
         }
@@ -771,6 +773,14 @@ final class ProfileStore: ObservableObject {
             let key = dedupeKey(profile)
             importedKeys.insert(key)
             if let index = profiles.firstIndex(where: { dedupeKey($0) == key }) {
+                // Тип и бейдж обновляем: старые профили могли приехать как «JSON подписки»,
+                // а теперь у них настоящий протокол (Mieru, TUIC, AmneziaWG отдельно от WG).
+                // Имя не трогаем — пользователь мог переименовать сервер сам.
+                if profiles[index].kind != profile.kind || profiles[index].badge != profile.badge {
+                    profiles[index].kind = profile.kind
+                    profiles[index].badge = profile.badge
+                    save()
+                }
                 if markingSubscription, profiles[index].fromSubscription != true {
                     profiles[index].fromSubscription = true
                     save()
