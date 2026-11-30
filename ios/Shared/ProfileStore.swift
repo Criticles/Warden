@@ -507,6 +507,19 @@ final class ProfileStore: ObservableObject {
         }
 
 
+        // Дополнительные User-Agent: иногда панель отдаёт «своему» клиенту лишние
+        // серверы (например, AmneziaWG — только YPtun). Каждый UA — ещё один запрос.
+        for userAgent in Self.extraUserAgents {
+            do {
+                let extra = try await fetch(url, userAgent: userAgent).text
+                if extra.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") { continue }
+                log("  формат (" + userAgent + "): " + ProfileParser.describe(extra))
+                added += importParsed(ProfileParser.parse(text: extra), folderID: target.id)
+            } catch {
+                problems.append(userAgent + ": " + Self.describe(error))
+            }
+        }
+
         // Панель отдаёт AmneziaWG только клиенту YPtun (проверено: 3 ссылки вместо 2).
         do {
             let yptunList = try await fetch(url, userAgent: "YPtun/3.7.0").text
@@ -528,7 +541,8 @@ final class ProfileStore: ObservableObject {
         for format in ["wireturn"] {
             guard let turnableURL = Self.withQuery(url, [("format", format)]) else { continue }
             do {
-                let text = try await fetch(turnableURL, userAgent: Self.primaryUserAgent).text
+                // Формат Turnable панель отдаёт клиенту YPtun, а не Throne.
+                let text = try await fetch(turnableURL, userAgent: Self.turnableUserAgent).text
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") { continue }
                 log("  формат: \(ProfileParser.describe(text))")
                 added += importParsed(ProfileParser.parse(text: text), folderID: target.id)
@@ -681,6 +695,16 @@ final class ProfileStore: ObservableObject {
         let custom = UserDefaults.standard.string(forKey: "prefs.subscriptionUA") ?? ""
         let trimmed = custom.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Throne/1.1.0" : trimmed
+    }
+
+    /// Формат Turnable/WireTurn панель отдаёт клиенту YPtun.
+    static var turnableUserAgent: String { "YPtun/3.7.0" }
+
+    /// Дополнительные UA из настроек: каждый — отдельный запрос при импорте.
+    static var extraUserAgents: [String] {
+        (UserDefaults.standard.stringArray(forKey: "prefs.extraUAs") ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 
     /// Первым идёт User-Agent из настроек, дальше — запасные, без повторов.

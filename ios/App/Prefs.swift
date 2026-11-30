@@ -181,6 +181,11 @@ final class Prefs: ObservableObject {
     @Published var subscriptionUA: String {
         didSet { defaults.set(subscriptionUA, forKey: "prefs.subscriptionUA") }
     }
+    /// Дополнительные User-Agent: каждый даёт ещё один запрос подписки.
+    /// Нужны, когда панель отдаёт часть серверов только «своему» клиенту.
+    @Published var extraUAs: [String] {
+        didSet { defaults.set(extraUAs, forKey: "prefs.extraUAs") }
+    }
     /// Порт локального прокси. 0 — значение по умолчанию (7891).
     @Published var proxyPort: Int {
         didSet { defaults.set(proxyPort, forKey: "prefs.proxyPort") }
@@ -297,6 +302,7 @@ final class Prefs: ObservableObject {
         finalAction = RuleAction(rawValue: defaults.string(forKey: "prefs.finalAction") ?? "") ?? .proxy
         transportProbe = defaults.string(forKey: "prefs.transportProbe") ?? ""
         subscriptionUA = defaults.string(forKey: "prefs.subscriptionUA") ?? ""
+        extraUAs = defaults.stringArray(forKey: "prefs.extraUAs") ?? []
         proxyPort = defaults.object(forKey: "prefs.proxyPort") as? Int ?? 7891
         proxyRandomPort = defaults.object(forKey: "prefs.proxyRandomPort") as? Bool ?? false
         proxyAuth = defaults.object(forKey: "prefs.proxyAuth") as? Bool ?? false

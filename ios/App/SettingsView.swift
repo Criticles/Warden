@@ -12,6 +12,8 @@ struct SettingsView: View {
     @State private var showProtocols = false
     /// Журнал, открытый из бокового меню: приходит уведомлением, а не переходом.
     @State private var showLog = false
+    /// Поле для добавления дополнительного User-Agent.
+    @State private var newUA = ""
     /// Тест живёт вне экрана: показываем его ход в строке «Диагностики».
 
     var body: some View {
@@ -391,6 +393,34 @@ struct SettingsView: View {
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
                     .font(.system(.footnote, design: .monospaced))
+            }
+            // Дополнительные UA: каждый — ещё один запрос подписки.
+            if !prefs.extraUAs.isEmpty {
+                ForEach(prefs.extraUAs, id: \.self) { agent in
+                    HStack {
+                        Text(agent).font(.system(.footnote, design: .monospaced))
+                        Spacer()
+                        Button {
+                            prefs.extraUAs.removeAll { $0 == agent }
+                        } label: {
+                            Image(systemName: "minus.circle.fill").foregroundColor(.red)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            HStack {
+                TextField("Добавить User-Agent", text: $newUA)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .font(.system(.footnote, design: .monospaced))
+                Button("Добавить") {
+                    let value = newUA.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !value.isEmpty, !prefs.extraUAs.contains(value) else { return }
+                    prefs.extraUAs.append(value)
+                    newUA = ""
+                }
+                .disabled(newUA.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if store.subscriptions.isEmpty {
                 Text("подписок нет — добавьте ссылку на экране «Серверы»")
