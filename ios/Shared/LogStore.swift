@@ -45,11 +45,37 @@ final class LogStore: ObservableObject {
         return .app
     }
 
+    /// Последняя записанная строка и когда: одинаковые подряд не пишем —
+    /// ядро умеет выдавать одну и ту же ошибку сотнями строк в секунду.
+    private var lastLine = ""
+    private var lastLineAt = Date.distantPast
+    private var suppressed = 0
+
     func append(_ line: String, stamp: Bool = true) {
         // Флаги стран — пары regional indicator: в моноширинном шрифте они рисуются
         // квадратами, и журнал превращается в кашу. Название страны в строке и так есть.
         let clean = Self.withoutFlags(line)
-        let entry = stamp ? "[\(Self.formatter.string(from: Date()))] \(clean)" : clean
+        guard Self.isWorthKeeping(clean) else { return }
+        let now = Date()
+        if clean == lastLine, now.timeIntervalSince(lastLineAt) < 2 {
+            suppressed += 1
+            lastLineAt = now
+            return
+        }
+        if suppressed > 0 {
+            lastLine = clean
+            lastLineAt = now
+            let repeatCount = suppressed
+            suppressed = 0
+            enqueue("… предыдущая строка повторилась ещё " + String(repeatCount) + " раз", stamp: stamp)
+        }
+        lastLine = clean
+        lastLineAt = now
+        enqueue(clean, stamp: stamp)
+    }
+
+    private func enqueue(_ line: String, stamp: Bool) {
+        let entry = stamp ? "[\(Self.formatter.string(from: Date()))] \(line)" : line
         switch Self.channel(for: line) {
         case .core: pendingCore += entry + "\n"
         case .app: pendingApp += entry + "\n"
@@ -60,6 +86,17 @@ final class LogStore: ObservableObject {
             try? await Task.sleep(nanoseconds: 250_000_000)
             self.flush()
         }
+    }
+
+    /// Что вообще стоит показывать в журнале.
+    ///
+    /// Ядро пишет на уровне trace целые простыни (`XtlsPadding`, воркеры WireGuard,
+    /// `connection upload finished` на каждое соединение) — по такому журналу ничего
+    /// не найти. Оставляем INFO, WARN и ERROR: старт, соединения, ошибки.
+    private static func isWorthKeeping(_ line: String) -> Bool {
+        guard line.hasPrefix("core: ") else { return true }
+        if line.contains("TRACE[") || line.contains("DEBUG[") { return false }
+        return true
     }
 
     /// Выложить накопленное — одно обновление вместо сотни.
