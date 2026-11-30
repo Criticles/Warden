@@ -26,6 +26,16 @@ struct SettingsView: View {
                 subscriptionsSection
                 networkSection
                 coreSection
+                // При нижней панели шторки нет — «О приложении» открывается отсюда.
+                if prefs.menuStyle == .tabs {
+                    Section {
+                        NavigationLink {
+                            AboutView()
+                        } label: {
+                            Label("О приложении", systemImage: "info.circle")
+                        }
+                    }
+                }
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Настройки")
