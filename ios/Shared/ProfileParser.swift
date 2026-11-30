@@ -213,7 +213,7 @@ enum ProfileParser {
             "type": "mixed",
             "tag": "mixed-in",
             "listen": "127.0.0.1",
-            "listen_port": ConfigBuilder.listenPort,
+            "listen_port": ConfigBuilder.inboundPort,
         ]
 
         for outbound in outbounds {

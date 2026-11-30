@@ -5,6 +5,34 @@ import Foundation
 enum ConfigBuilder {
     /// Локальный SOCKS/HTTP, в который смотрит проверка трафика.
     static let listenPort = 7891
+    /// Порт локального прокси из настроек; 0 — встроенный 7891.
+    /// Случайный порт выбирается один раз за запуск и запоминается, иначе каждая
+    /// пересборка конфига открывала бы новый порт.
+    static var inboundPort: Int {
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: "prefs.proxyRandomPort") {
+            if let stored = defaults.object(forKey: "prefs.proxyPortRandom") as? Int,
+               (20_000...60_000).contains(stored) {
+                return stored
+            }
+            let port = Int.random(in: 20_000...60_000)
+            defaults.set(port, forKey: "prefs.proxyPortRandom")
+            return port
+        }
+        let stored = defaults.integer(forKey: "prefs.proxyPort")
+        return stored > 0 ? stored : listenPort
+    }
+
+    /// Пользователи входящего порта: пусто — авторизация выключена.
+    static var inboundUsers: [[String: String]] {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: "prefs.proxyAuth") else { return [] }
+        let login = defaults.string(forKey: "prefs.proxyLogin") ?? ""
+        let password = defaults.string(forKey: "prefs.proxyPassword") ?? ""
+        guard !login.isEmpty, !password.isEmpty else { return [] }
+        return [["username": login, "password": password]]
+    }
+
     /// Порт, который слушает Turnable-клиент в подписке wireturn (в wgConfig.endpoint).
     static let wireturnPort = 9000
     /// Локальный Clash API: через него замеряем задержку каждого сервера параллельно.
@@ -792,12 +820,19 @@ enum ConfigBuilder {
     }
 
     private static func inbound() -> [String: Any] {
-        [
+        var inbound: [String: Any] = [
             "type": "mixed",
             "tag": "mixed-in",
             "listen": "127.0.0.1",
-            "listen_port": listenPort,
+            "listen_port": inboundPort,
         ]
+        // Логин/пароль на локальный прокси: без них любой процесс на устройстве
+        // может молча использовать наш порт.
+        let users = inboundUsers
+        if !users.isEmpty {
+            inbound["users"] = users
+        }
+        return inbound
     }
 
     private static func directConfig(outbound: [String: Any]) throws -> [String: Any] {

@@ -25,6 +25,7 @@ struct SettingsView: View {
                 protocolsSection
                 subscriptionsSection
                 networkSection
+                proxySection
                 coreSection
                 // При нижней панели шторки нет — «О приложении» открывается отсюда.
                 if prefs.menuStyle == .tabs {
@@ -186,6 +187,42 @@ struct SettingsView: View {
             Text("Данные")
         } footer: {
             Text("Копия — один файл: серверы, папки, подписки, маршруты и настройки.")
+        }
+    }
+
+    // MARK: - Локальный прокси
+
+    /// Локальный прокси: порт, случайный порт и авторизация — как в Throne на ПК.
+    private var proxySection: some View {
+        Section {
+            HStack {
+                Text("Адрес")
+                Spacer()
+                Text("127.0.0.1").foregroundColor(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Порт").font(.caption).foregroundColor(.secondary)
+                TextField("7891", text: Binding(
+                    get: { prefs.proxyPort > 0 ? String(prefs.proxyPort) : "" },
+                    set: { prefs.proxyPort = min(Int($0.filter { $0.isNumber }.prefix(5)) ?? 0, 65535) }
+                ))
+                .keyboardType(.numberPad)
+                .font(.system(.footnote, design: .monospaced))
+            }
+            Toggle("Случайный порт", isOn: $prefs.proxyRandomPort)
+            Toggle("Включить авторизацию", isOn: $prefs.proxyAuth)
+            if prefs.proxyAuth {
+                TextField("Логин", text: $prefs.proxyLogin)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .font(.system(.footnote, design: .monospaced))
+                SecureField("Пароль", text: $prefs.proxyPassword)
+                    .font(.system(.footnote, design: .monospaced))
+            }
+        } header: {
+            Text("Локальный прокси")
+        } footer: {
+            Text("Без логина и пароля локальный порт может использовать любое приложение на устройстве. Изменения применяются после перезапуска подключения.")
         }
     }
 

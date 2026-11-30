@@ -175,6 +175,25 @@ final class Prefs: ObservableObject {
     @Published var dnsServer: String {
         didSet { defaults.set(dnsServer, forKey: "prefs.dnsServer") }
     }
+    /// Порт локального прокси. 0 — значение по умолчанию (7891).
+    @Published var proxyPort: Int {
+        didSet { defaults.set(proxyPort, forKey: "prefs.proxyPort") }
+    }
+    /// Выбирать свободный порт при каждом запуске, чтобы его нельзя было угадать.
+    @Published var proxyRandomPort: Bool {
+        didSet { defaults.set(proxyRandomPort, forKey: "prefs.proxyRandomPort") }
+    }
+    /// Логин и пароль на входящий порт: без них локальный прокси могут использовать
+    /// другие приложения на устройстве.
+    @Published var proxyAuth: Bool {
+        didSet { defaults.set(proxyAuth, forKey: "prefs.proxyAuth") }
+    }
+    @Published var proxyLogin: String {
+        didSet { defaults.set(proxyLogin, forKey: "prefs.proxyLogin") }
+    }
+    @Published var proxyPassword: String {
+        didSet { defaults.set(proxyPassword, forKey: "prefs.proxyPassword") }
+    }
     /// Сколько серверов проверять одновременно. 0 — все сразу (iPhone справляется),
     /// максимум 50: больше упирается в сокеты, а не в скорость.
     @Published var pingConcurrency: Int {
@@ -271,6 +290,11 @@ final class Prefs: ObservableObject {
         autoEndpoint = defaults.object(forKey: "prefs.autoEndpoint") as? Bool ?? true
         finalAction = RuleAction(rawValue: defaults.string(forKey: "prefs.finalAction") ?? "") ?? .proxy
         transportProbe = defaults.string(forKey: "prefs.transportProbe") ?? ""
+        proxyPort = defaults.object(forKey: "prefs.proxyPort") as? Int ?? 7891
+        proxyRandomPort = defaults.object(forKey: "prefs.proxyRandomPort") as? Bool ?? false
+        proxyAuth = defaults.object(forKey: "prefs.proxyAuth") as? Bool ?? false
+        proxyLogin = defaults.string(forKey: "prefs.proxyLogin") ?? ""
+        proxyPassword = defaults.string(forKey: "prefs.proxyPassword") ?? ""
         pingConcurrency = defaults.object(forKey: "prefs.pingConcurrency") as? Int ?? 0
         autoFailover = defaults.object(forKey: "prefs.autoFailover") as? Bool ?? false
         failoverProbes = defaults.object(forKey: "prefs.failoverProbes") as? Int ?? 3

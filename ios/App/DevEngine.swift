@@ -185,9 +185,9 @@ final class DevEngine: ObservableObject {
     @Published private(set) var speedRunning: UUID?
 
     /// Локальный прокси активного ядра: sing-box — 7891, Xray — 7892.
-    @Published private(set) var proxyPort: Int = ConfigBuilder.listenPort
+    @Published private(set) var proxyPort: Int = ConfigBuilder.inboundPort
 
-    var socksAddress: String { "127.0.0.1:\(ConfigBuilder.listenPort)" }
+    var socksAddress: String { "127.0.0.1:\(ConfigBuilder.inboundPort)" }
 
     /// Поднят ли транспорт Turnable (нужно для отчёта по профилям без wgConfig).
     var isTransportRunning: Bool { turnable.running }
@@ -418,7 +418,7 @@ final class DevEngine: ObservableObject {
         connectedSince = nil
         turnable.stop()
         stopXrayIfIdle()
-        proxyPort = ConfigBuilder.listenPort
+        proxyPort = ConfigBuilder.inboundPort
         guard let server else {
             running = false
             activeName = nil
