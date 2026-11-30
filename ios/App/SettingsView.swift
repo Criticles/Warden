@@ -594,6 +594,23 @@ extension SettingsView {
         return formatter
     }()
 
+    /// «до 14.12.2026» — срок подписки для строки в списке.
+    static func expiryText(_ subscription: Subscription) -> String {
+        guard let expire = subscription.expire else { return "" }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "dd.MM.yyyy"
+        return "до " + formatter.string(from: expire)
+    }
+
+    /// Цвет срока: просрочено — красный, меньше трёх дней — оранжевый.
+    static func expiryColor(_ subscription: Subscription) -> Color {
+        guard let expire = subscription.expire else { return .secondary }
+        let days = Calendar.current.dateComponents([.day], from: Date(), to: expire).day ?? 0
+        if days < 0 { return .red }
+        if days <= 3 { return .orange }
+        return .secondary
+    }
+
     /// Короткая подпись ссылки: хост и хвост пути, чтобы не растягивать строку.
     static func shortURL(_ raw: String) -> String {
         guard let url = URL(string: raw), let host = url.host else { return raw }
