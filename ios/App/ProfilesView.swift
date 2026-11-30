@@ -592,7 +592,7 @@ struct ProfilesView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .navigationBarLeading) {
-            Button("Изм") { sheet = .subscriptions }
+            Button("Группы") { sheet = .subscriptions }
         }
         ToolbarItem(placement: .navigationBarTrailing) {
             // Пункты меню рисуем через item(): у Label без явного цвета система при

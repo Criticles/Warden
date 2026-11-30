@@ -9,7 +9,6 @@ struct SettingsView: View {
     @EnvironmentObject private var updater: UpdateChecker
     @State private var showProtocols = false
     /// Тест живёт вне экрана: показываем его ход в строке «Диагностики».
-    @ObservedObject private var tester = TrafficTester.shared
 
     var body: some View {
         NavigationView {
@@ -21,7 +20,6 @@ struct SettingsView: View {
                 measurementSection
                 alertsSection
                 journalSection
-                diagnosticsSection
                 vpnSection
                 aboutSection
             }
@@ -378,36 +376,7 @@ struct SettingsView: View {
         } header: {
             Text("Системный VPN")
         } footer: {
-            Text("«Всегда держать подключение» включает режим «по требованию»: iOS сама поднимает туннель, если расширение упало, — как в Karing. Выключить VPN можно кнопкой в приложении. Автоподключение поднимает туннель при запуске приложения, если выбран сервер. В LiveContainer без entitlement расширение не запускается: для проверки используйте dev-режим на экране «Серверы».")
-        }
-    }
-
-    // MARK: - Диагностика
-
-    /// Прогон трафика через сервер: нужен, чтобы сверить счётчики приложения с ядром.
-    private var diagnosticsSection: some View {
-        Section {
-            NavigationLink {
-                TrafficTestView()
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "speedometer")
-                        .foregroundColor(Theme.accent)
-                        .frame(width: 22)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Тест трафика").font(.subheadline.weight(.medium))
-                        Text(tester.running
-                             ? "идёт: " + Format.size(tester.downloaded) + " из " + Format.size(tester.total)
-                             : "прокачать объём через сервер и сверить счётчики")
-                            .font(.caption2)
-                            .foregroundColor(tester.running ? Theme.accent : .secondary)
-                    }
-                }
-            }
-        } header: {
-            Text("Диагностика")
-        } footer: {
-            Text("Тест расходует трафик сервера — как обычная загрузка.")
+            Text("«Подключаться при запуске» поднимает туннель, когда открываешь приложение (в том числе после выгрузки из памяти), если выбран сервер. «Всегда держать подключение» включает режим «по требованию»: iOS сама поднимает туннель при появлении сети и восстанавливает после падения расширения. Выключить VPN можно только из приложения. В LiveContainer без entitlement расширение не запускается — там работает dev-режим на экране «Серверы».")
         }
     }
 
