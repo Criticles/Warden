@@ -389,7 +389,7 @@ struct SettingsView: View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
                 Text("User-Agent подписки").font(.caption).foregroundColor(.secondary)
-                TextField("Throne/1.1.0", text: $prefs.subscriptionUA)
+                TextField("Throne/1.3.2", text: $prefs.subscriptionUA)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
                     .font(.system(.footnote, design: .monospaced))

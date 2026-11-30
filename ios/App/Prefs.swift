@@ -175,7 +175,7 @@ final class Prefs: ObservableObject {
     @Published var dnsServer: String {
         didSet { defaults.set(dnsServer, forKey: "prefs.dnsServer") }
     }
-    /// Свой User-Agent для запросов подписки. Пусто — как Throne на ПК: «Throne/1.1.0».
+    /// Свой User-Agent для запросов подписки. Пусто — как Throne на ПК: «Throne/1.3.2».
     /// Панели отдают разный набор серверов в зависимости от клиента, поэтому строка
     /// задаётся вручную, как в настройках настольной версии.
     @Published var subscriptionUA: String {

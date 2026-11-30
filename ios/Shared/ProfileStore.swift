@@ -472,7 +472,12 @@ final class ProfileStore: ObservableObject {
         var problems: [String] = []
 
         do {
-            let first = try await fetch(url, userAgent: "v2rayNG/1.8.5")
+            // Основной UA — Throne, как настольный клиент. Если панель на него
+            // отдала HTML, повторяем запрос клиентом v2rayNG: base64-список умеют все.
+            var first = try await fetch(url, userAgent: Self.primaryUserAgent)
+            if first.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") {
+                first = try await fetch(url, userAgent: "v2rayNG/1.8.5")
+            }
             let list = first.text
             userinfo = first.response?.value(forHTTPHeaderField: "subscription-userinfo")
             // Панель сама называет подписку заголовком `profile-title` — это настоящее имя,
@@ -520,16 +525,9 @@ final class ProfileStore: ObservableObject {
             }
         }
 
-        // Панель отдаёт AmneziaWG только клиенту YPtun (проверено: 3 ссылки вместо 2).
-        do {
-            let yptunList = try await fetch(url, userAgent: "YPtun/3.7.0").text
-            if !yptunList.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") {
-                log("  формат: \(ProfileParser.describe(yptunList))")
-                added += importParsed(ProfileParser.parse(text: yptunList), folderID: target.id)
-            }
-        } catch {
-            problems.append("AWG: \(Self.describe(error))")
-        }
+        // Всё, кроме транспорта, берём с UA Throne — как настольный клиент.
+        // Отдельный запрос клиента YPtun остался только для Turnable/WireTurn:
+        // там панель отдаёт формат, которого больше никому не даёт.
 
         log("  -- Turnable: сначала wireturn (с WARP-обвязкой), затем turnable как дополнение")
 
@@ -694,7 +692,7 @@ final class ProfileStore: ObservableObject {
     static var primaryUserAgent: String {
         let custom = UserDefaults.standard.string(forKey: "prefs.subscriptionUA") ?? ""
         let trimmed = custom.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Throne/1.1.0" : trimmed
+        return trimmed.isEmpty ? "Throne/1.3.2" : trimmed
     }
 
     /// Формат Turnable/WireTurn панель отдаёт клиенту YPtun.
@@ -710,7 +708,7 @@ final class ProfileStore: ObservableObject {
     /// Первым идёт User-Agent из настроек, дальше — запасные, без повторов.
     static var userAgents: [String] {
         var seen: Set<String> = []
-        return [primaryUserAgent, "Throne/1.1.0"].filter { seen.insert($0).inserted }
+        return [primaryUserAgent, "Throne/1.3.2"].filter { seen.insert($0).inserted }
     }
 
     private func dedupeKey(_ profile: Profile) -> String {
