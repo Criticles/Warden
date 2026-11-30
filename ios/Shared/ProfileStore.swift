@@ -686,7 +686,7 @@ final class ProfileStore: ObservableObject {
     /// Первым идёт User-Agent из настроек, дальше — запасные, без повторов.
     static var userAgents: [String] {
         var seen: Set<String> = []
-        return [primaryUserAgent, "Throne/1.1.0", "Throne/0.1 (iOS)"].filter { seen.insert($0).inserted }
+        return [primaryUserAgent, "Throne/1.1.0"].filter { seen.insert($0).inserted }
     }
 
     private func dedupeKey(_ profile: Profile) -> String {
