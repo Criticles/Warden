@@ -82,11 +82,6 @@ enum Backup {
     }()
 }
 
-extension Notification.Name {
-    /// Копия восстановлена: хранилища перечитывают данные.
-    static let throneDidRestore = Notification.Name("throne.didRestore")
-}
-
 /// Экран «Резервная копия»: экспорт в файл и импорт из файла.
 struct BackupView: View {
     @EnvironmentObject private var router: AppRouter

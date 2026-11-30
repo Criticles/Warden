@@ -176,3 +176,8 @@ final class LogStore: ObservableObject {
         return formatter
     }()
 }
+
+extension Notification.Name {
+    /// Копия восстановлена: хранилища перечитывают данные.
+    static let throneDidRestore = Notification.Name("throne.didRestore")
+}
