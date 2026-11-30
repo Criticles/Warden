@@ -390,7 +390,8 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundColor(.secondary)
             }
-            ForEach(store.subscriptions, id: \.id) { subscription in
+            ForEach(Array(store.subscriptions.enumerated()), id: \.offset) { pair in
+                let subscription = pair.element
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text(subscription.name).font(.subheadline.weight(.medium))
