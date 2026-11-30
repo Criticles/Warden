@@ -200,7 +200,6 @@ struct ProfilesView: View {
                 serverSection
             }
             .listStyle(.plain)
-            .searchable(text: $query, prompt: "Сервер или протокол")
             .onReceive(NotificationCenter.default.publisher(for: .throneOpenGroups)) { _ in
                 sheet = .subscriptions
             }
@@ -208,6 +207,7 @@ struct ProfilesView: View {
                 Task { await checkWARPHealth() }
             }
             .navigationTitle("Серверы")
+            .searchable(text: $query, prompt: "Сервер или протокол")
             .toolbar { toolbarContent }
             .overlay(
                 Group {
@@ -630,7 +630,10 @@ struct ProfilesView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .navigationBarLeading) {
-            Button("Группы") { sheet = .subscriptions }
+            DrawerButton()
+        }
+        ToolbarItem(placement: .navigationBarLeading) {
+            Button("Изм") { sheet = .subscriptions }
         }
         ToolbarItem(placement: .navigationBarTrailing) {
             // Пункты меню рисуем через item(): у Label без явного цвета система при

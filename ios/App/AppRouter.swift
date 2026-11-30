@@ -13,6 +13,19 @@ struct RouteInsertPrefill: Identifiable, Equatable {
 final class AppRouter: ObservableObject {
     /// 0 — Серверы, 1 — Маршрут, 2 — Соединения, 3 — Настройки.
     @Published var tab = 0
+
+    /// Просьба открыть боковую шторку: кнопка в тулбаре любого экрана ставит true,
+    /// шторка это видит и выезжает. Свайп от кромки работает не всегда — кнопка надёжнее.
+    @Published var drawerOpen = false
+
+    /// Экраны, которые в боковом меню открываются целиком, а не вкладкой.
+    enum SidePage: String, Identifiable {
+        case groups, about
+
+        var id: String { rawValue }
+    }
+
+    @Published var sidePage: SidePage?
 }
 
 /// Добавление значения в выбранную папку выбранного профиля маршрутизации.

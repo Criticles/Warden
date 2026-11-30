@@ -8,6 +8,7 @@ import SwiftUI
 /// Экспорт отдаёт текущий канал в системный лист «Поделиться» — оттуда он уезжает в Файлы
 /// или мессенджер. Экспорт обоих сразу — пунктом «Экспорт обоих».
 struct LogsView: View {
+    @EnvironmentObject private var prefs: Prefs
     @ObservedObject private var logs = LogStore.shared
     @State private var channel: LogStore.Channel
     @State private var exportItem: ExportFile?
@@ -43,6 +44,7 @@ struct LogsView: View {
             }
             .navigationTitle(channel == .core ? "Журнал" : "Журнал Debug")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(prefs.menuStyle == .side)
             .safeAreaInset(edge: .top, spacing: 0) {
                 Picker("Канал", selection: $channel) {
                     ForEach(LogStore.Channel.allCases) { item in
@@ -55,6 +57,9 @@ struct LogsView: View {
                 .background(Color(uiColor: .secondarySystemBackground))
             }
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    DrawerButton()
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Button {

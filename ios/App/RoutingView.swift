@@ -20,6 +20,11 @@ struct RoutingView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Маршрут")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    DrawerButton()
+                }
+            }
         }
         .navigationViewStyle(.stack)
         .sheet(isPresented: $showGeoSheet) { geoSheet }

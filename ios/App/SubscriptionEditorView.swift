@@ -4,7 +4,11 @@ import SwiftUI
 /// даже если папка создана вручную и подписки в ней нет.
 struct SubscriptionEditorView: View {
     @EnvironmentObject private var store: ProfileStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.presentationMode) private var presentation
+    /// Открыт из бокового меню как отдельное окно: тогда слева кнопка шторки,
+    /// а «галочка» возвращает к серверам, а не закрывает лист.
+    var inDrawer: Bool = false
 
     @State private var addURL = ""
     @State private var addName = ""
@@ -106,10 +110,14 @@ struct SubscriptionEditorView: View {
                 Text("Папки и подписки").font(.headline)
             }
             ToolbarItem(placement: .navigationBarLeading) {
-                Button {
-                    presentation.wrappedValue.dismiss()
-                } label: {
-                    Image(systemName: "chevron.left")
+                if inDrawer {
+                    DrawerButton()
+                } else {
+                    Button {
+                        presentation.wrappedValue.dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
                 }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -121,7 +129,11 @@ struct SubscriptionEditorView: View {
             }
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
-                    presentation.wrappedValue.dismiss()
+                    if inDrawer {
+                        router.sidePage = nil
+                    } else {
+                        presentation.wrappedValue.dismiss()
+                    }
                 } label: {
                     Image(systemName: "checkmark")
                         .font(.system(size: 17, weight: .semibold))

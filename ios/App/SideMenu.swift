@@ -1,5 +1,23 @@
 import SwiftUI
 
+/// Кнопка «открыть шторку» для тулбара: показывается только в режиме бокового меню.
+struct DrawerButton: View {
+    @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var prefs: Prefs
+
+    var body: some View {
+        if prefs.menuStyle == .side {
+            Button {
+                router.drawerOpen = true
+            } label: {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            .accessibilityLabel("Меню")
+        }
+    }
+}
+
 /// Боковое меню вместо нижней панели: те же четыре раздела плюс журнал и настройки,
 /// но панель выезжает слева — как в настольном Throne.
 ///
@@ -11,7 +29,6 @@ struct SideMenuRoot: View {
     @State private var isOpen = false
     /// Сдвиг панели во время жеста: 0 — закрыта, 1 — открыта.
     @State private var drag: CGFloat = 0
-    @State private var about = false
 
     private static let panelWidth: CGFloat = 268
 
@@ -30,8 +47,11 @@ struct SideMenuRoot: View {
             }
 
         }
-        .sheet(isPresented: $about) {
-            AboutSheet()
+        .onChange(of: router.drawerOpen) { wants in
+            if wants { openPanel() }
+        }
+        .onChange(of: router.sidePage) { page in
+            if page != nil, isOpen { closePanel() }
         }
     }
 
@@ -41,6 +61,20 @@ struct SideMenuRoot: View {
 
     @ViewBuilder
     private var content: some View {
+        if let page = router.sidePage {
+            switch page {
+            case .groups:
+                SubscriptionEditorView(inDrawer: true)
+            case .about:
+                AboutView()
+            }
+        } else {
+            tabs
+        }
+    }
+
+    @ViewBuilder
+    private var tabs: some View {
         switch router.tab {
         case 1: RoutingView()
         case 2: ConnectionsView()
@@ -59,23 +93,20 @@ struct SideMenuRoot: View {
 
             item(0, "square.stack.3d.up.fill", "Серверы")
             item(nil, "square.grid.2x2", "Группы") {
-                // Группы — это лист внутри «Серверов», поэтому переключаем вкладку и просим открыть.
-                router.tab = 0
-                NotificationCenter.default.post(name: .throneOpenGroups, object: nil)
+                router.sidePage = .groups
             }
             item(1, "arrow.triangle.branch", "Маршруты")
             item(2, "arrow.left.arrow.right", "Соединения")
 
             Divider().background(Color.secondary.opacity(0.25)).padding(.vertical, 8)
 
-            item(nil, "text.alignleft", "Журнал") {
+            item(3, "text.alignleft", "Журнал") {
                 // Журнал живёт внутри настроек отдельной строкой, но отсюда открывается сразу.
-                router.tab = 3
                 NotificationCenter.default.post(name: .throneOpenLog, object: nil)
             }
             item(3, "gearshape.fill", "Настройки")
             item(nil, "info.circle", "О приложении") {
-                about = true
+                router.sidePage = .about
             }
 
             Spacer()
@@ -112,7 +143,10 @@ struct SideMenuRoot: View {
     private func item(_ tab: Int?, _ symbol: String, _ title: String,
                       action: (() -> Void)? = nil) -> some View {
         Button {
-            if let tab { router.tab = tab }
+            if let tab {
+                router.sidePage = nil
+                router.tab = tab
+            }
             action?()
             closePanel()
         } label: {
@@ -153,14 +187,13 @@ struct SideMenuRoot: View {
     }
 
     private func closePanel() {
+        router.drawerOpen = false
         withAnimation(.easeOut(duration: 0.18)) { isOpen = false; drag = 0 }
     }
 }
 
 /// «О приложении» из бокового меню: версия, сборка и версии ядер.
-struct AboutSheet: View {
-    @Environment(\.presentationMode) private var presentation
-
+struct AboutView: View {
     var body: some View {
         NavigationView {
             List {
@@ -200,8 +233,8 @@ struct AboutSheet: View {
             .navigationTitle("О приложении")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") { presentation.wrappedValue.dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    DrawerButton()
                 }
             }
         }

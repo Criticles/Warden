@@ -154,6 +154,9 @@ struct ConnectionsView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .navigationBarLeading) {
+            DrawerButton()
+        }
         ToolbarItem(placement: .navigationBarTrailing) {
             Menu {
                 Button {

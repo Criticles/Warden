@@ -28,6 +28,11 @@ struct SettingsView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Настройки")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    DrawerButton()
+                }
+            }
             .background(
                 NavigationLink(destination: LogsView(channel: .core), isActive: $showLog) {
                     EmptyView()

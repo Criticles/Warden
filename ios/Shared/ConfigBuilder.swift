@@ -32,10 +32,33 @@ enum ConfigBuilder {
     /// поэтому WireGuard-MTU приходится опускать ниже панельных 1280.
     static var wireturnMTU: Int?
 
+    /// Типы, у которых payload — всегда share-ссылка или wireturn-JSON, а не мини-конфиг.
+    private static let nativePayloadKinds: Set<ProfileKind> = [.chain, .wireturn, .turnable, .custom]
+
+    /// Профиль пришёл из JSON-подписки: внутри мини-конфиг, а не ссылка.
+    /// Тип такого профиля (mieru, wireguard, …) нужен только для фильтра — собирать его
+    /// надо как «JSON подписки», иначе парсер ссылки спотыкается и сервер «отваливается».
+    static func isMiniConfig(_ payload: String) -> Bool {
+        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("{")
+    }
+
     static func build(profile: Profile, plan: RoutePlan? = nil,
                       quickPlan: RoutePlan? = nil,
                       ruleSetPaths: [String: String] = [:]) throws -> String {
         var config: [String: Any]
+        // Мини-конфиг из JSON-подписки: тип профиля не совпадает с форматом payload,
+        // поэтому собираем его тем же путём, что и «JSON подписки».
+        if Self.isMiniConfig(profile.payload), !Self.nativePayloadKinds.contains(profile.kind) {
+            if let entry = Self.customEntry(payload: profile.payload, tag: "s0"),
+               let only = entry.endpoints.first ?? entry.outbounds.first {
+                config = entry.endpoints.isEmpty
+                    ? try directConfig(outbound: only)
+                    : endpointConfig(endpoint: only)
+            } else {
+                config = try customConfig(profile.payload)
+            }
+        } else {
         switch profile.kind {
         case .vless:
             let link = try VLESSLink.parse(profile.payload)
@@ -118,6 +141,7 @@ enum ConfigBuilder {
             } else {
                 config = try customConfig(profile.payload)
             }
+        }
         }
 
         // Маршрут применяем и в одиночном конфиге: здесь один сервер, его тег — `final`.
@@ -413,6 +437,22 @@ enum ConfigBuilder {
         for profile in profiles {
             let tag = "s\(tags.count)"
             var producedEndpoint = false
+            // Мини-конфиг из JSON: собираем как «JSON подписки» (см. isMiniConfig).
+            if Self.isMiniConfig(profile.payload), !Self.nativePayloadKinds.contains(profile.kind),
+               let entry = Self.customEntry(payload: profile.payload, tag: tag) {
+                endpoints.append(contentsOf: entry.endpoints)
+                outbounds.append(contentsOf: entry.outbounds)
+                producedEndpoint = !entry.endpoints.isEmpty
+                if !entry.outbounds.isEmpty || !entry.endpoints.isEmpty {
+                    probeable.append((profile.id, tag))
+                }
+                tags[profile.id] = tag
+                if profile.id == selected?.id {
+                    selectedTag = tag
+                    if producedEndpoint { selectedEndpointTag = tag }
+                }
+                continue
+            }
             switch profile.kind {
             case .vless:
                 guard let link = try? VLESSLink.parse(profile.payload) else { continue }
