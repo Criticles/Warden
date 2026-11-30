@@ -196,10 +196,6 @@ final class Prefs: ObservableObject {
     @Published var notifyTunnelDrop: Bool {
         didSet { defaults.set(notifyTunnelDrop, forKey: "prefs.notifyTunnelDrop") }
     }
-    /// Замок приложения: настройки, IP и «поделиться» требуют Face ID.
-    @Published var lockEnabled: Bool {
-        didSet { defaults.set(lockEnabled, forKey: "prefs.lockEnabled") }
-    }
     /// Ответ на вопрос «проверять транспортные серверы»: пусто — спрашивать,
     /// «yes»/«no» — выбор запомнен и вопрос больше не показывается.
     @Published var transportProbe: String {
@@ -280,7 +276,6 @@ final class Prefs: ObservableObject {
         failoverProbes = defaults.object(forKey: "prefs.failoverProbes") as? Int ?? 3
         failoverInterval = defaults.object(forKey: "prefs.failoverInterval") as? Int ?? 60
         notifyTunnelDrop = defaults.object(forKey: "prefs.notifyTunnelDrop") as? Bool ?? true
-        lockEnabled = defaults.object(forKey: "prefs.lockEnabled") as? Bool ?? false
         menuStyle = MenuStyle(rawValue: defaults.string(forKey: "prefs.menuStyle") ?? "") ?? .tabs
         let storedAccent = defaults.string(forKey: "prefs.accent") ?? "coral"
         let storedCustom = defaults.string(forKey: "prefs.accentCustom") ?? "#F0575C"

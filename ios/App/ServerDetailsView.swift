@@ -66,7 +66,7 @@ struct ServerDetailsView: View {
     }
 
     var body: some View {
-        content.lockedIfNeeded()
+        content
     }
 
     private var content: some View {

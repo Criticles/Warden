@@ -322,10 +322,17 @@ struct ProfilesView: View {
                     if let profile = store.selected {
                         ProtocolBadge(text: profile.badge ?? profile.kind.title)
                     }
-                    Text(connectionLine)
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                        .lineLimit(2)
+                    // IP замазан: нажатие открывает его целиком и так же закрывает обратно.
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.12)) { revealIP.toggle() }
+                    } label: {
+                        Text(connectionLine)
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .buttonStyle(.plain)
                     // Здесь — что происходит сейчас, а не накопленное: рядом кнопка питания.
                     Text("↓ " + Format.rate(sampler.currentDown) + " · ↑ " + Format.rate(sampler.currentUp)
                          + (engine.running ? " · " + Self.duration(engine.uptime) : ""))
@@ -359,7 +366,8 @@ struct ProfilesView: View {
         if let result = activeRow?.result, result.ok {
             let country = Probe.countryName(code: result.countryCode, fallback: result.country) ?? ""
             let millis = result.millis.map { String($0) + " мс" } ?? ""
-            let ip = result.ip ?? ""
+            let raw = result.ip ?? ""
+            let ip = raw.isEmpty ? "" : (revealIP ? raw : masked(raw))
             return [country, ip, millis].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         return "нет соединения"
@@ -1120,6 +1128,21 @@ struct ProfilesView: View {
         LogStore.shared.append("отказоустойчивость: «" + active.name
                                + "» не отвечает — переключаюсь на «" + next.name + "»")
         await connect(next)
+    }
+
+    /// Показывать выходной IP целиком: по умолчанию он замазан, чтобы не светить
+    /// адрес при показе экрана кому-то ещё. Нажатие на строку переключает.
+    @State private var revealIP = false
+
+    private func masked(_ ip: String) -> String {
+        let parts = ip.split(separator: ".").map(String.init)
+        guard parts.count == 4 else {
+            // IPv6: оставляем первые две группы, остальное прячем.
+            let groups = ip.split(separator: ":").map(String.init)
+            guard groups.count >= 2 else { return "••••" }
+            return groups.prefix(2).joined(separator: ":") + ":••••"
+        }
+        return parts[0] + "." + parts[1] + ".•••.•••"
     }
 
     private func toggle() async {
