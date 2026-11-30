@@ -385,6 +385,13 @@ struct SettingsView: View {
 
     private var subscriptionsSection: some View {
         Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("User-Agent подписки").font(.caption).foregroundColor(.secondary)
+                TextField("Throne/1.1.0", text: $prefs.subscriptionUA)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .font(.system(.footnote, design: .monospaced))
+            }
             if store.subscriptions.isEmpty {
                 Text("подписок нет — добавьте ссылку на экране «Серверы»")
                     .font(.footnote)

@@ -175,6 +175,12 @@ final class Prefs: ObservableObject {
     @Published var dnsServer: String {
         didSet { defaults.set(dnsServer, forKey: "prefs.dnsServer") }
     }
+    /// Свой User-Agent для запросов подписки. Пусто — как Throne на ПК: «Throne/1.1.0».
+    /// Панели отдают разный набор серверов в зависимости от клиента, поэтому строка
+    /// задаётся вручную, как в настройках настольной версии.
+    @Published var subscriptionUA: String {
+        didSet { defaults.set(subscriptionUA, forKey: "prefs.subscriptionUA") }
+    }
     /// Порт локального прокси. 0 — значение по умолчанию (7891).
     @Published var proxyPort: Int {
         didSet { defaults.set(proxyPort, forKey: "prefs.proxyPort") }
@@ -290,6 +296,7 @@ final class Prefs: ObservableObject {
         autoEndpoint = defaults.object(forKey: "prefs.autoEndpoint") as? Bool ?? true
         finalAction = RuleAction(rawValue: defaults.string(forKey: "prefs.finalAction") ?? "") ?? .proxy
         transportProbe = defaults.string(forKey: "prefs.transportProbe") ?? ""
+        subscriptionUA = defaults.string(forKey: "prefs.subscriptionUA") ?? ""
         proxyPort = defaults.object(forKey: "prefs.proxyPort") as? Int ?? 7891
         proxyRandomPort = defaults.object(forKey: "prefs.proxyRandomPort") as? Bool ?? false
         proxyAuth = defaults.object(forKey: "prefs.proxyAuth") as? Bool ?? false

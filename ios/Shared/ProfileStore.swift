@@ -488,10 +488,13 @@ final class ProfileStore: ObservableObject {
             problems.append("список: \(Self.describe(error))")
         }
 
+        // Пользовательский User-Agent из настроек; пусто — как настольный Throne.
+        // Некоторые панели отдают разный набор серверов в зависимости от клиента.
+
         // Панель ориентируется на User-Agent. Десктопный Throne шлёт «Throne/<версия>»,
         // поэтому пробуем его UA первым: с ним выдача совпадает с тем, что видно в Throne на ПК
         // (в частности, там появляется Mieru).
-        for userAgent in ["Throne/1.1.0", "Throne/0.1 (iOS)"] {
+        for userAgent in Self.userAgents {
             do {
                 let configText = try await fetch(url, userAgent: userAgent).text
                 guard configText.contains("\"outbounds\"") else { continue }
@@ -525,7 +528,7 @@ final class ProfileStore: ObservableObject {
         for format in ["wireturn"] {
             guard let turnableURL = Self.withQuery(url, [("format", format)]) else { continue }
             do {
-                let text = try await fetch(turnableURL, userAgent: "Throne/1.1.0").text
+                let text = try await fetch(turnableURL, userAgent: Self.primaryUserAgent).text
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") { continue }
                 log("  формат: \(ProfileParser.describe(text))")
                 added += importParsed(ProfileParser.parse(text: text), folderID: target.id)
@@ -673,6 +676,19 @@ final class ProfileStore: ObservableObject {
     ///
     /// Папка входит в ключ: одну и ту же подписку можно добавить второй раз в другую папку
     /// (даже с тем же названием), и серверы там будут свои.
+    /// Свой User-Agent из настроек; пусто — как настольный Throne.
+    static var primaryUserAgent: String {
+        let custom = UserDefaults.standard.string(forKey: "prefs.subscriptionUA") ?? ""
+        let trimmed = custom.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Throne/1.1.0" : trimmed
+    }
+
+    /// Первым идёт User-Agent из настроек, дальше — запасные, без повторов.
+    static var userAgents: [String] {
+        var seen: Set<String> = []
+        return [primaryUserAgent, "Throne/1.1.0", "Throne/0.1 (iOS)"].filter { seen.insert($0).inserted }
+    }
+
     private func dedupeKey(_ profile: Profile) -> String {
         let folder = profile.folderID?.uuidString ?? "-"
         switch profile.kind {
