@@ -7,6 +7,9 @@ struct ServerDetailsView: View {
     @EnvironmentObject private var store: ProfileStore
     @EnvironmentObject private var rules: RuleStore
     @Environment(\.presentationMode) private var presentation
+    /// Сколько строк показывать до раскрытия.
+    private static let collapsedRows = 4
+    @State private var expanded = false
 
     @StateObject private var stats = TrafficStatsStore.shared
 
@@ -43,6 +46,23 @@ struct ServerDetailsView: View {
         let up = Format.size(traffic.up)
         let down = Format.size(traffic.down)
         return "↑ " + up + " · ↓ " + down
+    }
+
+    private var visibleRows: [(String, String)] {
+        let rows = ServerInfo.rows(for: profile)
+        guard !expanded, rows.count > Self.collapsedRows else { return rows }
+        return Array(rows.prefix(Self.collapsedRows))
+    }
+
+    private func rowView(_ row: (String, String)) -> some View {
+        HStack {
+            Text(row.0)
+            Spacer()
+            Text(row.1)
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.trailing)
+        }
     }
 
     var body: some View {
@@ -120,14 +140,26 @@ struct ServerDetailsView: View {
                 }
 
                 Section {
-                    ForEach(ServerInfo.rows(for: profile), id: \.0) { row in
-                        HStack {
-                            Text(row.0)
-                            Spacer()
-                            Text(row.1)
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                                .multilineTextAlignment(.trailing)
+                    // В свёрнутом виде — только первые строки: по ним видно, что за сервер.
+                    // Остальное по кнопке, иначе карточка у AWG/Hysteria занимает весь экран.
+                    ForEach(Array(visibleRows.enumerated()), id: \.offset) { pair in
+                        rowView(pair.element)
+                    }
+                    if ServerInfo.rows(for: profile).count > Self.collapsedRows {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
+                        } label: {
+                            HStack {
+                                Text(expanded ? "Свернуть" : "Показать все параметры")
+                                    .font(.subheadline)
+                                Spacer()
+                                Text(expanded ? "" : "+\(ServerInfo.rows(for: profile).count - Self.collapsedRows)")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(.secondary)
+                            }
                         }
                     }
                 } header: {
