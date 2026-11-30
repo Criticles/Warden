@@ -548,3 +548,21 @@ struct SettingsView: View {
     // MARK: - О приложении
 
 }
+
+extension SettingsView {
+    /// Дата без времени: в списке подписок важна именно дата обновления.
+    static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    /// Короткая подпись ссылки: хост и хвост пути, чтобы не растягивать строку.
+    static func shortURL(_ raw: String) -> String {
+        guard let url = URL(string: raw), let host = url.host else { return raw }
+        let tail = url.path
+        guard !tail.isEmpty else { return host }
+        return host + "/…" + String(tail.suffix(6))
+    }
+}

@@ -46,7 +46,7 @@ final class DevPlatform: NSObject, LibboxPlatformInterfaceProtocol, LibboxComman
 
     func startDefaultInterfaceMonitor(_ listener: LibboxInterfaceUpdateListenerProtocol?) throws {
         guard let listener else { return }
-        closeDefaultInterfaceMonitor(listener)
+        try? closeDefaultInterfaceMonitor(listener)
         let monitor = Network.NWPathMonitor()
         pathMonitor = monitor
         let semaphore = DispatchSemaphore(value: 0)
