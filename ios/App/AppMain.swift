@@ -117,14 +117,36 @@ extension RootView {
     /// это ожидаемо и в лог просто попадёт ошибка.
     private func autoConnectIfNeeded() async {
         guard prefs.autoConnect, !tunnel.isConnected, let profile = store.selected else { return }
-        guard let config = try? ConfigBuilder.systemConfig(
+        guard let config = tunnelConfig(for: profile) else { return }
+        TunnelLog.write("autoConnect: \(profile.name)")
+        await tunnel.toggle(config: config)
+    }
+
+    /// Конфиг системного туннеля: выбранный сервер плюс приоритетные — в одном ядре
+    /// с селектором `proxy`. Тогда расширение сможет переключиться само, без перезапуска.
+    private func tunnelConfig(for profile: Profile) -> String? {
+        var pool = [profile]
+        for id in PriorityStore.shared.order where pool.count < 12 {
+            guard let next = store.profiles.first(where: { $0.id == id }),
+                  next.id != profile.id,
+                  ConfigBuilder.poolableKinds.contains(next.kind) else { continue }
+            pool.append(next)
+        }
+        if let built = try? ConfigBuilder.tunnelConfig(profiles: pool, selected: profile,
+                                                       plan: rules.plan,
+                                                       quickPlan: rules.quickPlan,
+                                                       ruleSetPaths: rules.ruleSetPaths(),
+                                                       chainEntries: store.chainEntries()) {
+            TunnelLog.write("config: пул \(pool.count) серверов, селектор \(built.selector)")
+            return built.json
+        }
+        // Xray, Turnable или цепочка в пул не входят — собираем одиночный конфиг, как раньше.
+        return try? ConfigBuilder.systemConfig(
             profile: profile,
             plan: rules.plan,
             quickPlan: rules.quickPlan,
             ruleSetPaths: rules.ruleSetPaths()
-        ) else { return }
-        TunnelLog.write("autoConnect: \(profile.name)")
-        await tunnel.toggle(config: config)
+        )
     }
 
     /// Напоминания о конце подписки: одно уведомление на подписку, за 3 дня.

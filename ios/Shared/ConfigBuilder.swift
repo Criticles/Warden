@@ -273,6 +273,97 @@ enum ConfigBuilder {
         return (pre, post, final, skipPlan)
     }
 
+    /// Что sing-box может держать в одном конфиге. Остальное — свои ядра (Xray, Turnable)
+    /// или цепочка, которую собирает отдельный сборщик.
+    static let poolableKinds: Set<ProfileKind> = [.vless, .vmess, .trojan, .shadowsocks, .tuic,
+                                                  .hysteria2, .mieru, .masterdns,
+                                                  .wireguard, .amneziawg, .custom]
+
+    /// Конфиг системного VPN с пулом серверов и селектором `proxy`.
+    ///
+    /// Зачем: сторож живёт в расширении. Ему нужен весь пул внутри одного ядра, чтобы
+    /// переключиться без перезапуска туннеля — Clash API выбирает другой тег в селекторе,
+    /// и трафик сразу идёт через него. Поэтому в конфиге остаётся `clash_api`, а пробные
+    /// входы и их правила убираются: пинг идёт через `/proxies/<tag>/delay`.
+    static func tunnelConfig(profiles: [Profile], selected: Profile,
+                             plan: RoutePlan? = nil, quickPlan: RoutePlan? = nil,
+                             ruleSetPaths: [String: String] = [:],
+                             chainEntries: [UUID: UUID] = [:]) throws -> (json: String, tags: [UUID: String], selector: String) {
+        let built = try buildLive(profiles: profiles, selected: selected, plan: plan,
+                                  quickPlan: quickPlan, ruleSetPaths: ruleSetPaths,
+                                  chainEntries: chainEntries)
+        guard let data = built.json.data(using: .utf8),
+              var config = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { throw BuildError.encodingFailed }
+
+        let defaults = UserDefaults.standard
+        let storedMTU = defaults.integer(forKey: "prefs.tunMTU")
+        let mtu = storedMTU == 0 ? 9000 : storedMTU
+        let stack = defaults.string(forKey: "prefs.tunStack") ?? "gvisor"
+        let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? true
+        var addresses = ["172.19.0.1/30"]
+        if ipv6 { addresses.append("fdfe:dcba:9876::1/126") }
+        config["inbounds"] = [[
+            "type": "tun",
+            "tag": "tun-in",
+            "address": addresses,
+            "mtu": mtu,
+            "auto_route": true,
+            "strict_route": false,
+            "stack": stack,
+        ]]
+
+        // Пробные входы в туннеле не нужны: задержку спрашивает сам Clash API.
+        var outbounds = (config["outbounds"] as? [[String: Any]] ?? []).filter { entry in
+            let tag = entry["tag"] as? String ?? ""
+            return !tag.hasPrefix("probe-")
+        }
+        var route = config["route"] as? [String: Any] ?? [:]
+        let rules = (route["rules"] as? [[String: Any]] ?? []).filter { rule in
+            guard let inbound = rule["inbound"] as? [String] else { return true }
+            return !inbound.contains { $0.hasPrefix("probe-") }
+        }
+        route["rules"] = rules
+
+        // Селектор: порядок — как в списке серверов, выбранный по умолчанию.
+        // WireGuard-эндпоинты тоже кладутся в селектор — sing-box это разрешает.
+        let members = profiles.compactMap { built.tags[$0.id] }
+        guard !members.isEmpty else { throw BuildError.unsupported("пул серверов пуст") }
+        let selector = "proxy"
+        let selectedTag = built.tags[selected.id]
+        outbounds.append([
+            "type": "selector",
+            "tag": selector,
+            "outbounds": members,
+            "default": selectedTag ?? members[0],
+            "interrupt_exist_connections": false,
+        ])
+        config["outbounds"] = outbounds
+
+        // `final` на селектор ставим только если он смотрел на выбранный сервер:
+        // маршрут профиля мог сознательно отправить остальное в direct/reject.
+        let currentFinal = route["final"] as? String
+        if currentFinal == nil || currentFinal == selectedTag {
+            route["final"] = selector
+            // DNS, привязанный к WireGuard-эндпоинту, переводим на селектор:
+            // иначе после переключения резолв останется в мёртвом туннеле.
+            if let selectedTag, var dns = config["dns"] as? [String: Any],
+               var servers = dns["servers"] as? [[String: Any]] {
+                for index in servers.indices where (servers[index]["detour"] as? String) == selectedTag {
+                    servers[index]["detour"] = selector
+                }
+                dns["servers"] = servers
+                config["dns"] = dns
+            }
+        }
+        config["route"] = route
+
+        guard let out = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
+              let text = String(data: out, encoding: .utf8)
+        else { throw BuildError.encodingFailed }
+        return (text, built.tags, selector)
+    }
+
     /// Конфиг для системного VPN: тот же маршрут, но вход — `tun`, а не `mixed`.
     /// MTU, стек и IPv6 берём из «Настроек» — раньше они лежали в UserDefaults
     /// и на расширение не влияли: там запускался фиксированный P0-конфиг.
