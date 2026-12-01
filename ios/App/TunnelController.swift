@@ -113,6 +113,52 @@ final class TunnelController: ObservableObject {
         return manager
     }
 
+    /// Команда расширению: пинг, переключение выхода, снимок трафика. Ответ — разобранный JSON.
+    ///
+    /// До loopback расширения из приложения не достучаться (свой сетевой стек), поэтому
+    /// всё, что нужно от живого ядра, запрашивается сообщением через системный канал.
+    func send(_ command: [String: Any], timeout: TimeInterval = 10) async -> [String: Any]? {
+        guard let session = manager?.connection as? NETunnelProviderSession,
+              let data = try? JSONSerialization.data(withJSONObject: command) else { return nil }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<[String: Any]?, Never>) in
+            let lock = NSLock()
+            var finished = false
+            func finish(_ value: [String: Any]?) {
+                lock.lock()
+                defer { lock.unlock() }
+                guard !finished else { return }
+                finished = true
+                continuation.resume(returning: value)
+            }
+            do {
+                try session.sendProviderMessage(data) { reply in
+                    guard let reply,
+                          let object = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any]
+                    else { finish(nil); return }
+                    finish(object)
+                }
+            } catch {
+                finish(nil)
+            }
+            // Расширение могло не ответить: не держим экран в ожидании.
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(nil) }
+        }
+    }
+
+    /// Пинг сервера через расширение: задержка в миллисекундах или nil.
+    func ping(tag: String, url: String, timeoutMS: Int) async -> Int? {
+        let reply = await send(["cmd": "ping", "tag": tag, "url": url, "timeout": timeoutMS])
+        guard let delay = reply?["delay"] as? Int, delay > 0 else { return nil }
+        return delay
+    }
+
+    /// Переключить выход в селекторе расширения — без перезапуска туннеля.
+    @discardableResult
+    func switchServer(tag: String) async -> Bool {
+        let reply = await send(["cmd": "switch", "tag": tag])
+        return reply?["ok"] as? Bool ?? false
+    }
+
     /// Туннель упал сам (не мы его выключили) — предупреждаем пользователя.
     private var wasConnected = false
     private var userStopped = false
@@ -144,6 +190,7 @@ final class TunnelController: ObservableObject {
         @unknown default: statusText = "Неизвестный статус"
         }
         let connected = connection.status == .connected
+        LinkState.shared.tunnelConnected = connected
         if wasConnected, !connected, !userStopped {
             notifyDrop()
         }

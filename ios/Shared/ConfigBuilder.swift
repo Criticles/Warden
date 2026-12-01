@@ -288,7 +288,7 @@ enum ConfigBuilder {
     static func tunnelConfig(profiles: [Profile], selected: Profile,
                              plan: RoutePlan? = nil, quickPlan: RoutePlan? = nil,
                              ruleSetPaths: [String: String] = [:],
-                             chainEntries: [UUID: UUID] = [:]) throws -> (json: String, tags: [UUID: String], selector: String) {
+                             chainEntries: [UUID: UUID] = [:]) throws -> (json: String, tags: [UUID: String], selector: String, probePorts: [UUID: Int]) {
         let built = try buildLive(profiles: profiles, selected: selected, plan: plan,
                                   quickPlan: quickPlan, ruleSetPaths: ruleSetPaths,
                                   chainEntries: chainEntries)
@@ -303,7 +303,11 @@ enum ConfigBuilder {
         let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? true
         var addresses = ["172.19.0.1/30"]
         if ipv6 { addresses.append("fdfe:dcba:9876::1/126") }
-        config["inbounds"] = [[
+
+        // Первый вход (mixed для приложения) меняем на tun, пробные входы оставляем:
+        // через них расширение пингует каждый сервер изнутри туннеля.
+        var inbounds = config["inbounds"] as? [[String: Any]] ?? []
+        let tun: [String: Any] = [
             "type": "tun",
             "tag": "tun-in",
             "address": addresses,
@@ -311,19 +315,16 @@ enum ConfigBuilder {
             "auto_route": true,
             "strict_route": false,
             "stack": stack,
-        ]]
+        ]
+        if inbounds.isEmpty {
+            inbounds = [tun]
+        } else {
+            inbounds[0] = tun
+        }
+        config["inbounds"] = inbounds
 
-        // Пробные входы в туннеле не нужны: задержку спрашивает сам Clash API.
-        var outbounds = (config["outbounds"] as? [[String: Any]] ?? []).filter { entry in
-            let tag = entry["tag"] as? String ?? ""
-            return !tag.hasPrefix("probe-")
-        }
+        var outbounds = config["outbounds"] as? [[String: Any]] ?? []
         var route = config["route"] as? [String: Any] ?? [:]
-        let rules = (route["rules"] as? [[String: Any]] ?? []).filter { rule in
-            guard let inbound = rule["inbound"] as? [String] else { return true }
-            return !inbound.contains { $0.hasPrefix("probe-") }
-        }
-        route["rules"] = rules
 
         // Селектор: порядок — как в списке серверов, выбранный по умолчанию.
         // WireGuard-эндпоинты тоже кладутся в селектор — sing-box это разрешает.
@@ -361,7 +362,7 @@ enum ConfigBuilder {
         guard let out = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
               let text = String(data: out, encoding: .utf8)
         else { throw BuildError.encodingFailed }
-        return (text, built.tags, selector)
+        return (text, built.tags, selector, built.probePorts)
     }
 
     /// Конфиг для системного VPN: тот же маршрут, но вход — `tun`, а не `mixed`.

@@ -8,6 +8,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var commandServer: LibboxCommandServer?
     /// Пульс расширения: по нему видно, когда туннель «уснул» и убила ли его система.
     private var heartbeat: DispatchSourceTimer?
+    /// Снимок трафика для приложения: пишем в App Group каждые две секунды.
+    private var statsTimer: DispatchSourceTimer?
     private var startedAt = Date()
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
@@ -18,6 +20,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             try startService(config: config)
             startedAt = Date()
             startHeartbeat()
+            startStats()
             TunnelLog.write("startTunnel: service started, libbox \(LibboxVersion()), память \(Self.footprintMB) МБ")
             completionHandler(nil)
         } catch {
@@ -29,6 +32,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         heartbeat?.cancel()
         heartbeat = nil
+        statsTimer?.cancel()
+        statsTimer = nil
+        TunnelStats.clear()
         let lived = Int(Date().timeIntervalSince(startedAt))
         TunnelLog.write("stopTunnel: reason \(reason.rawValue), жил \(lived) с, память \(Self.footprintMB) МБ")
         commandServer?.close()
@@ -41,10 +47,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let request = String(data: messageData, encoding: .utf8) ?? ""
         if request == "log" {
             completionHandler?(Data(TunnelLog.read().utf8))
-        } else if request == "version" {
+            return
+        }
+        if request == "version" {
             completionHandler?(Data(LibboxVersion().utf8))
-        } else {
+            return
+        }
+        // Команды приложения: пинг, переключение сервера, снимок трафика.
+        guard let object = (try? JSONSerialization.jsonObject(with: messageData)) as? [String: Any],
+              let command = object["cmd"] as? String else {
             completionHandler?(nil)
+            return
+        }
+        Task {
+            let reply = await self.perform(command, object)
+            completionHandler?(reply)
         }
     }
 
@@ -78,6 +95,103 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     // MARK: - Ядро
+
+    /// Раз в две секунды собираем снимок для приложения: итоги, соединения, выбранный сервер.
+    private func startStats() {
+        statsTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "throne.stats"))
+        timer.schedule(deadline: .now() + 2, repeating: 2, leeway: .milliseconds(500))
+        timer.setEventHandler { [weak self] in
+            Task { await self?.refreshStats() }
+        }
+        timer.resume()
+        statsTimer = timer
+    }
+
+    private func refreshStats() async {
+        let snapshot = await ClashApi.snapshot()
+        var stats = TunnelStats()
+        stats.at = Date()
+        stats.downTotal = snapshot.totals.download
+        stats.upTotal = snapshot.totals.upload
+        stats.connections = snapshot.list.map { item in
+            var conn = TunnelStats.Conn()
+            conn.id = item.id
+            conn.host = item.host
+            conn.ip = item.ip
+            conn.port = item.port
+            conn.source = item.source
+            conn.network = item.network
+            conn.proto = item.proto
+            conn.process = item.process
+            conn.rule = item.rule
+            conn.rulePayload = item.rulePayload
+            conn.chain = item.chain
+            conn.upload = item.upload
+            conn.download = item.download
+            conn.start = item.start
+            return conn
+        }
+        if let meta = TunnelMeta.read() {
+            stats.tagNames = meta.names
+            stats.selectedTag = meta.tags[meta.selectedID] ?? ""
+        }
+        if let now = await ClashApi.selected(in: stats.selector) {
+            stats.selectedTag = now
+        }
+        TunnelStats.write(stats)
+    }
+
+    /// Команды приложения: пинг одного сервера, пинг всех, переключение выхода, снимок.
+    private func perform(_ command: String, _ object: [String: Any]) async -> Data? {
+        let target = object["url"] as? String ?? "https://1.1.1.1/cdn-cgi/trace"
+        let timeout = object["timeout"] as? Int ?? 3000
+        switch command {
+        case "ping":
+            let tag = object["tag"] as? String ?? ""
+            let delay = await ClashApi.delay(tag: tag, url: target, timeout: timeout)
+            return Self.json(["delay": delay ?? -1])
+        case "pingAll":
+            let tags = object["tags"] as? [String] ?? []
+            var result: [String: Int] = [:]
+            for tag in tags {
+                if let delay = await ClashApi.delay(tag: tag, url: target, timeout: timeout) {
+                    result[tag] = delay
+                }
+            }
+            return Self.json(["delays": result])
+        case "switch":
+            let tag = object["tag"] as? String ?? ""
+            let selector = object["selector"] as? String ?? "proxy"
+            let ok = await ClashApi.select(tag: tag, in: selector)
+            return Self.json(["ok": ok])
+        case "probe":
+            // Полная проба через пробный вход этого сервера: задержка, выходной IP и страна.
+            let tag = object["tag"] as? String ?? ""
+            guard let port = TunnelMeta.read()?.ports[tag] else {
+                return Self.json(["ok": false, "error": "нет пробного входа"])
+            }
+            let seconds = max(2.0, Double(timeout) / 1000)
+            let result = await Probe.timed(port: port, timeout: seconds)
+            var reply: [String: Any] = ["ok": result?.ok == true]
+            reply["millis"] = result?.millis ?? 0
+            reply["ip"] = result?.ip ?? ""
+            reply["country"] = result?.country ?? ""
+            reply["countryCode"] = result?.countryCode ?? ""
+            reply["error"] = result?.error ?? ""
+            return Self.json(reply)
+        case "stats":
+            await refreshStats()
+            guard let url = TunnelStats.url, let data = try? Data(contentsOf: url) else { return nil }
+            return data
+        default:
+            return nil
+        }
+    }
+
+    private static func json(_ object: [String: Any]) -> Data? {
+        try? JSONSerialization.data(withJSONObject: object)
+    }
 
     private func setupCore() throws {
         let container = Shared.containerURL ?? FileManager.default.temporaryDirectory

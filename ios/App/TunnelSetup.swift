@@ -1,0 +1,43 @@
+import Foundation
+
+/// Сборка конфига системного туннеля и меты для расширения.
+///
+/// Пул — выбранный сервер плюс приоритетные (до двенадцати): расширение переключается
+/// между ними через селектор, не перезапуская ядро. Мета нужна, чтобы расширение знало
+/// имена тегов и порты пробных входов, а приложение после перезапуска — какой сервер в работе.
+@MainActor
+enum TunnelSetup {
+    /// Готовый конфиг для `NETunnelProviderProtocol`. nil — собрать не удалось
+    /// (Xray, Turnable или цепочка в пул не входят).
+    static func prepare(selected profile: Profile, store: ProfileStore, rules: RuleStore) -> String? {
+        var pool = [profile]
+        for id in PriorityStore.shared.order where pool.count < 12 {
+            guard let next = store.profiles.first(where: { $0.id == id }),
+                  next.id != profile.id,
+                  ConfigBuilder.poolableKinds.contains(next.kind) else { continue }
+            pool.append(next)
+        }
+        guard let built = try? ConfigBuilder.tunnelConfig(profiles: pool, selected: profile,
+                                                          plan: rules.plan,
+                                                          quickPlan: rules.quickPlan,
+                                                          ruleSetPaths: rules.ruleSetPaths(),
+                                                          chainEntries: store.chainEntries())
+        else { return nil }
+
+        var meta = TunnelMeta()
+        meta.selectedID = profile.id.uuidString
+        meta.tags = built.tags.reduce(into: [String: String]()) { result, pair in
+            result[pair.key.uuidString] = pair.value
+        }
+        for item in pool {
+            if let tag = built.tags[item.id] { meta.names[tag] = item.name }
+        }
+        // Пробные входы ищутся расширением по тегу сегмента, не по идентификатору профиля.
+        meta.ports = built.probePorts.reduce(into: [String: Int]()) { result, pair in
+            if let tag = built.tags[pair.key] { result[tag] = pair.value }
+        }
+        TunnelMeta.write(meta)
+        TunnelLog.write("туннель: пул \(pool.count) серверов, селектор \(built.selector)")
+        return built.json
+    }
+}

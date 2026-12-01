@@ -231,6 +231,13 @@ final class DevEngine: ObservableObject {
                ruleSetPaths: [String: String] = [:],
                chainEntries: [UUID: UUID] = [:],
                probing: Bool = false) {
+        // Пока поднят системный туннель, своё ядро не запускаем: два ядра подерутся
+        // за порты, а трафик приложения уже идёт через расширение.
+        guard !LinkState.shared.tunnelConnected else {
+            lastError = "включён системный VPN — сначала отключите его"
+            append("старт: отклонён — трафик несёт системный туннель")
+            return
+        }
         if let plan { routePlan = plan }
         routeQuickPlan = quickPlan
         if !ruleSetPaths.isEmpty { routeRuleSetPaths = ruleSetPaths }
@@ -773,6 +780,48 @@ final class DevEngine: ObservableObject {
         // Ни трафика, ни пинга: сервер не работает — строка в списке должна это показать.
         setBulk(profile, result: ProbeResult(ok: false, error: "не отвечает на пинг"))
         append("скорость: \(profile.name) → ни трафика, ни пинга — сервер не работает")
+    }
+
+    /// Проба, выполненная расширением: пишем в ту же строку, что и свои замеры.
+    func applyProbe(_ result: ProbeResult, for profile: Profile) {
+        setBulk(profile, result: result)
+    }
+
+    /// Отметить начало пробы из расширения: в строке появится кружок, как у своих серий.
+    func markProbing(_ profile: Profile) {
+        if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
+            bulk[index].result = nil
+            bulk[index].done = false
+        } else {
+            bulk.append(BulkRow(id: profile.id, name: profile.name,
+                                badge: profile.badge ?? profile.kind.title,
+                                result: nil, note: nil, done: false))
+        }
+    }
+
+    /// Замер скорости при поднятом туннеле: трафик приложения уже идёт через него,
+    /// поэтому качаем напрямую, без своего ядра и без выбора сервера.
+    func measureTunnelSpeed(profile: Profile, megabytes: Int) async {
+        guard speedRunning == nil else { return }
+        speedRunning = profile.id
+        defer { speedRunning = nil }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 120
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: configuration)
+        guard let base = Self.speedMirrors.first,
+              let url = URL(string: base + (base.contains("?") ? "&" : "?") + "bytes=" + String(megabytes * 1_000_000))
+        else { return }
+        let clock = Date()
+        guard let (data, _) = try? await session.data(from: url), data.count > 100_000 else {
+            append("скорость: \(profile.name) → загрузка через туннель не удалась")
+            return
+        }
+        let seconds = max(Date().timeIntervalSince(clock), 0.001)
+        let mbps = Double(data.count) * 8 / seconds / 1_000_000
+        speed[profile.id] = SpeedResult(downMbps: mbps, upMbps: 0,
+                                        bytes: Int64(data.count), seconds: seconds)
+        append("скорость: \(profile.name) → ↓ " + String(format: "%.1f", mbps) + " Мбит/с через туннель")
     }
 
     /// Записать результат пробы в строку списка, создав её при необходимости.

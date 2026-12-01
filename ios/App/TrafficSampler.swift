@@ -1,8 +1,9 @@
 import Foundation
 
 /// Сбор статистики трафика вне экранов: тикает всё время, пока приложение живо.
-/// Раньше этим занимался экран «Соединения», поэтому при закрытой вкладке данные
-/// не копились, а цифры в «Серверах» и «Соединениях» расходились (там был websocket).
+///
+/// Источников два: ядро внутри приложения (Clash API на loopback) и системный туннель
+/// (его Clash API живёт в процессе расширения, поэтому приложение читает снимок из App Group).
 @MainActor
 final class TrafficSampler: ObservableObject {
     static let shared = TrafficSampler()
@@ -17,6 +18,7 @@ final class TrafficSampler: ObservableObject {
     @Published private(set) var currentUp: Double = 0
 
     private weak var engine: DevEngine?
+    private weak var tunnel: TunnelController?
     private var task: Task<Void, Never>?
 
     private var coreDown: Int64 = 0
@@ -26,9 +28,13 @@ final class TrafficSampler: ObservableObject {
     private var prevDown: Int64 = 0
     private var prevUp: Int64 = 0
     private var prevAt: Date?
+    /// Откуда берём цифры: «tunnel», «engine» или пусто. При смене источника счётчики
+    /// ядра начинаются с нуля, а накопленное остаётся в базе.
+    private var source = ""
 
-    func attach(engine: DevEngine) {
+    func attach(engine: DevEngine, tunnel: TunnelController? = nil) {
         self.engine = engine
+        if let tunnel { self.tunnel = tunnel }
         guard task == nil else { return }
         task = Task { [weak self] in
             while !Task.isCancelled {
@@ -39,22 +45,50 @@ final class TrafficSampler: ObservableObject {
     }
 
     private func tick() async {
-        guard let engine else { return }
-        let running = engine.running
-        let snapshot = running
-            ? await ClashApi.snapshot()
-            : (list: [ClashApi.Connection](), totals: ClashApi.Totals())
+        let tunnelStats = tunnel?.isConnected == true ? TunnelStats.read() : nil
+        let engineRunning = engine?.running == true
+
+        var running = false
+        var down: Int64 = 0
+        var up: Int64 = 0
+        var activeName: String?
+        var nowSource = ""
+
+        if let tunnelStats {
+            running = true
+            nowSource = "tunnel"
+            down = tunnelStats.downTotal
+            up = tunnelStats.upTotal
+            activeName = tunnelStats.tagNames[tunnelStats.selectedTag] ?? tunnelStats.selectedTag
+        } else if engineRunning {
+            let clash = await ClashApi.snapshot()
+            running = true
+            nowSource = "engine"
+            down = clash.totals.download
+            up = clash.totals.upload
+            activeName = engine?.activeName
+        }
+
         let now = Date()
 
+        if nowSource != source {
+            // Источник сменился (включили туннель или вернулись на ядро в приложении):
+            // чужие счётчики не смешиваем, накопленное уходит в базу.
+            baseDown = sessionDown
+            baseUp = sessionUp
+            coreDown = 0
+            coreUp = 0
+            source = nowSource
+        }
+
         if running {
-            let totals = snapshot.totals
-            if totals.download < coreDown || totals.upload < coreUp {
+            if down < coreDown || up < coreUp {
                 // Ядро перезапустилось (замеры пинга пересобирают конфиг): накопленное не теряем.
                 baseDown += coreDown
                 baseUp += coreUp
             }
-            coreDown = totals.download
-            coreUp = totals.upload
+            coreDown = down
+            coreUp = up
             sessionDown = baseDown + coreDown
             sessionUp = baseUp + coreUp
         }
@@ -67,13 +101,13 @@ final class TrafficSampler: ObservableObject {
             // Первая точка: скорость неизвестна, ставим ноль — иначе всплеск на старте.
             append(at: now, down: 0, up: 0, bytesDown: 0, bytesUp: 0)
         } else if elapsed > 0.5, elapsed < 10 {
-            let down = Double(deltaDown) / elapsed
-            let up = Double(deltaUp) / elapsed
-            currentDown = down
-            currentUp = up
-            append(at: now, down: down, up: up, bytesDown: deltaDown, bytesUp: deltaUp)
+            let downRate = Double(deltaDown) / elapsed
+            let upRate = Double(deltaUp) / elapsed
+            currentDown = downRate
+            currentUp = upRate
+            append(at: now, down: downRate, up: upRate, bytesDown: deltaDown, bytesUp: deltaUp)
             // Учёт «за всё время» по профилю — здесь же, без отдельного websocket.
-            if running, let name = engine.activeName, deltaDown + deltaUp > 0 {
+            if running, let name = activeName, !name.isEmpty, deltaDown + deltaUp > 0 {
                 TrafficStatsStore.shared.record(profile: name, up: deltaUp, down: deltaDown)
             }
         } else if elapsed >= 10 {

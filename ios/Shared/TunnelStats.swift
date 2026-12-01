@@ -1,0 +1,81 @@
+import Foundation
+
+/// Что расширение отдаёт приложению: итоги трафика, активные соединения и выбранный сервер.
+///
+/// Зачем файл, а не запрос: Clash API живёт внутри процесса расширения, и из приложения
+/// до его loopback не достучаться — свой сетевой стек. Поэтому расширение раз в пару
+/// секунд пишет снимок в App Group, а приложение его читает.
+struct TunnelStats: Codable {
+    struct Conn: Codable {
+        var id: String = ""
+        var host: String = ""
+        var ip: String = ""
+        var port: Int = 0
+        var source: String = ""
+        var network: String = ""
+        var proto: String = ""
+        var process: String = ""
+        var rule: String = ""
+        var rulePayload: String = ""
+        var chain: [String] = []
+        var upload: Int = 0
+        var download: Int = 0
+        var start: Date?
+    }
+
+    var at = Date()
+    var downTotal: Int64 = 0
+    var upTotal: Int64 = 0
+    /// Тег селектора, через который идёт трафик, и выбранный в нём сервер.
+    var selector = "proxy"
+    var selectedTag = ""
+    /// Тег → имя сервера, чтобы «Соединения» не показывали s0/s1.
+    var tagNames: [String: String] = [:]
+    var connections: [Conn] = []
+
+    static let fileName = "tunnel-stats.json"
+
+    static var url: URL? { Shared.containerURL?.appendingPathComponent(fileName) }
+
+    static func write(_ value: TunnelStats) {
+        guard let url, let data = try? JSONEncoder().encode(value) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static func read() -> TunnelStats? {
+        guard let url, let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(TunnelStats.self, from: data)
+    }
+
+    static func clear() {
+        guard let url else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
+/// Что приложение оставляет расширению: выбранный профиль и имена тегов.
+/// Без этого после перезапуска приложения (а туннель живёт «по требованию»)
+/// интерфейс не знал бы, какой сервер сейчас в работе.
+struct TunnelMeta: Codable {
+    var selectedID = ""
+    /// Идентификатор профиля → тег в конфиге.
+    var tags: [String: String] = [:]
+    /// Тег → имя сервера.
+    var names: [String: String] = [:]
+    /// Тег → порт пробного входа в конфиге расширения. Через него меряется задержка.
+    var ports: [String: Int] = [:]
+
+    static let fileName = "tunnel-meta.json"
+
+    static var url: URL? { Shared.containerURL?.appendingPathComponent(fileName) }
+
+    static func write(_ value: TunnelMeta) {
+        guard let url, let data = try? JSONEncoder().encode(value) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static func read() -> TunnelMeta? {
+        guard let url, let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(TunnelMeta.self, from: data)
+    }
+}

@@ -4,7 +4,9 @@ import SwiftUI
 /// Всё, что можно обновить, обновляется здесь же.
 struct ServerDetailsView: View {
     @EnvironmentObject private var engine: DevEngine
+    @EnvironmentObject private var tunnel: TunnelController
     @EnvironmentObject private var store: ProfileStore
+    @EnvironmentObject private var prefs: Prefs
     @EnvironmentObject private var rules: RuleStore
     @Environment(\.presentationMode) private var presentation
     /// Сколько строк показывать до раскрытия.
@@ -125,11 +127,27 @@ struct ServerDetailsView: View {
                         .buttonStyle(.plain)
 
                         PlaqueButton(title: "Пинг", icon: "waveform.path.ecg") {
-                            engine.runCheck(profile: profile)
+                            if tunnel.isConnected {
+                                Task {
+                                    let seconds = prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5
+                                    engine.markProbing(profile)
+                                    let result = await TunnelPinger.probe(profile: profile,
+                                                                          tunnel: tunnel,
+                                                                          timeoutSec: seconds)
+                                    engine.applyProbe(result, for: profile)
+                                }
+                            } else {
+                                engine.runCheck(profile: profile)
+                            }
                         }
                         .disabled(engine.bulkRunning)
                         PlaqueButton(title: "Скорость", icon: "speedometer") {
-                            engine.runSpeedAll(profiles: [profile])
+                            if tunnel.isConnected {
+                                let megabytes = prefs.speedMegabytes > 0 ? prefs.speedMegabytes : 10
+                                Task { await engine.measureTunnelSpeed(profile: profile, megabytes: megabytes) }
+                            } else {
+                                engine.runSpeedAll(profiles: [profile])
+                            }
                         }
                         .disabled(engine.speedRunning != nil || engine.bulkRunning)
                         Spacer()

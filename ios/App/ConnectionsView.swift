@@ -5,10 +5,15 @@ import SwiftUI
 /// нажатие открывает адрес, а из него можно сразу добавить правило в профиль маршрутизации.
 struct ConnectionsView: View {
     @EnvironmentObject private var engine: DevEngine
+    @EnvironmentObject private var tunnel: TunnelController
     @EnvironmentObject private var rules: RuleStore
     @EnvironmentObject private var router: AppRouter
 
     @State private var connections: [ClashApi.Connection] = []
+    /// Когда трафик идёт через системный туннель, теги и выбранный сервер приходят
+    /// из его снимка: Clash API расширения приложению недоступен.
+    @State private var tunnelSelectedTag = ""
+    @State private var tunnelTagNames: [String: String] = [:]
     @State private var query = ""
     @State private var networkFilter = 0        // 0 — все, 1 — tcp, 2 — udp
     @State private var ruleFilter = ""          // "" — все
@@ -449,6 +454,15 @@ struct ConnectionsView: View {
         return (attr, value)
     }
 
+    /// Соединение из снимка расширения — тот же тип, что приходит из Clash API.
+    private static func clashConnection(_ item: TunnelStats.Conn) -> ClashApi.Connection {
+        ClashApi.Connection(id: item.id, host: item.host, ip: item.ip, port: item.port,
+                            source: item.source, network: item.network, proto: item.proto,
+                            process: item.process, rule: item.rule, rulePayload: item.rulePayload,
+                            chain: item.chain, upload: item.upload, download: item.download,
+                            start: item.start)
+    }
+
     /// Выход: активный сервер — proxy, напрямую — direct, конкретный сервер — его имя.
     private func exitName(_ item: ClashApi.Connection) -> String {
         // Для замера пинга выход не показываем: строка целиком про служебное соединение.
@@ -456,8 +470,8 @@ struct ConnectionsView: View {
         let tag = item.outbound
         if tag.isEmpty { return "—" }
         if tag == "direct" || tag == "reject" { return tag }
-        if tag == engine.selectedTag { return "proxy" }
-        return engine.tagNames[tag] ?? tag
+        if tag == engine.selectedTag || tag == tunnelSelectedTag { return "proxy" }
+        return tunnelTagNames[tag] ?? engine.tagNames[tag] ?? tag
     }
 
     private func ruleText(_ item: ClashApi.Connection) -> String {
@@ -517,12 +531,22 @@ struct ConnectionsView: View {
         Task {
             // Ядро выключено — опроса нет, но сэмплы продолжаем писать: график
             // должен идти по времени, а не замирать на последней точке.
-            let snapshot = engine.running
-                ? await ClashApi.snapshot()
-                : (list: [ClashApi.Connection](), totals: ClashApi.Totals())
+            // Источник — туннель (его снимок из App Group), иначе ядро в приложении.
+            let tunnelStats = tunnel.isConnected ? TunnelStats.read() : nil
+            let snapshot: (list: [ClashApi.Connection], totals: ClashApi.Totals)
+            if let tunnelStats {
+                snapshot = (tunnelStats.connections.map(Self.clashConnection),
+                            ClashApi.Totals(download: tunnelStats.downTotal, upload: tunnelStats.upTotal))
+            } else if engine.running {
+                snapshot = await ClashApi.snapshot()
+            } else {
+                snapshot = ([ClashApi.Connection](), ClashApi.Totals())
+            }
             let list = snapshot.list
             await MainActor.run {
                 guard !paused else { return }
+                tunnelSelectedTag = tunnelStats?.selectedTag ?? ""
+                tunnelTagNames = tunnelStats?.tagNames ?? [:]
                 // Соединения, закрывшиеся с прошлого опроса, держим ещё пять секунд: на паузе
                 // видно и то, что только что оборвалось, — иначе строка исчезает до нажатия.
                 let now = Date()

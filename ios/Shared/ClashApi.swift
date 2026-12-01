@@ -48,6 +48,29 @@ enum ClashApi {
         return nil
     }
 
+    /// Выбрать выход в селекторе: `PUT /proxies/<selector>` с именем тега.
+    /// Так расширение переключает сервер, не перезапуская ядро и не рвя туннель.
+    static func select(tag: String, in selector: String) async -> Bool {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/proxies/\(selector)") else { return false }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["name": tag])
+        guard let (_, response) = try? await session.data(for: request) else { return false }
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return code == 200 || code == 204
+    }
+
+    /// Какой тег сейчас выбран в селекторе.
+    static func selected(in selector: String) async -> String? {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/proxies/\(selector)") else { return nil }
+        guard let (data, response) = try? await session.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return nil }
+        return object["now"] as? String
+    }
+
     /// Активное соединение: как в списке настольного клиента — адрес, откуда, протокол,
     /// по какому правилу и через какой сервер, объём и время начала.
     struct Connection: Identifiable {

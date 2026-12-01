@@ -350,7 +350,7 @@ struct ProfilesView: View {
                         .foregroundColor(.secondary)
                 }
                 Spacer(minLength: 0)
-                PowerButton(on: engine.running, busy: engine.bulkRunning) {
+                PowerButton(on: engine.running || tunnel.isConnected, busy: engine.bulkRunning) {
                     Task { await toggle() }
                 }
                 .disabled(engine.bulkRunning)
@@ -559,7 +559,7 @@ struct ProfilesView: View {
                   speed: engine.speed[profile.id],
                   busy: engine.bulkRunning || engine.speedRunning != nil,
                   nameSize: nameFontSize,
-                  onPing: { engine.runCheck(profile: profile) })
+                  onPing: { ping(profile) })
             // Строка во всю ширину телефона: без отступов карточки, как в настройках iOS.
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
@@ -594,7 +594,7 @@ struct ProfilesView: View {
                 Button { Task { await connect(profile) } } label: {
                     Label("Подключиться", systemImage: "power")
                 }
-                Button { engine.runCheck(profile: profile) } label: {
+                Button { ping(profile) } label: {
                     Label("Пинг", systemImage: "waveform.path.ecg")
                 }
                 Button { engine.runSpeedAll(profiles: [profile]) } label: {
@@ -1038,8 +1038,53 @@ struct ProfilesView: View {
         }
     }
 
+    /// Системный туннель: поднимаем его или переключаем выход, если он уже работает.
+    private func startTunnel(for profile: Profile) async -> Bool {
+        if tunnel.isConnected, let tag = TunnelMeta.read()?.tags[profile.id.uuidString] {
+            if await tunnel.switchServer(tag: tag) { return true }
+        }
+        guard let config = TunnelSetup.prepare(selected: profile, store: store, rules: rules) else {
+            return false
+        }
+        await tunnel.toggle(config: config)
+        // iOS поднимает расширение не мгновенно: ждём статус до шести секунд.
+        for _ in 0..<12 {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if tunnel.isConnected { return true }
+        }
+        return tunnel.isConnected
+    }
+
+    /// Пинг через расширение: у каждого сервера свой пробный вход внутри туннеля,
+    /// поэтому замер идёт именно через этот сервер, а не через активный.
+    private func tunnelPing(_ profile: Profile) async {
+        guard TunnelMeta.read()?.tags[profile.id.uuidString] != nil else { return }
+        engine.markProbing(profile)
+        let seconds = prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5
+        let result = await TunnelPinger.probe(profile: profile, tunnel: tunnel, timeoutSec: seconds)
+        engine.applyProbe(result, for: profile)
+    }
+
+    /// Один пинг: через туннель, если он поднят, иначе своим ядром.
+    private func ping(_ profile: Profile) {
+        if tunnel.isConnected {
+            Task { await tunnelPing(profile) }
+        } else {
+            engine.runCheck(profile: profile)
+        }
+    }
+
     private func connect(_ profile: Profile) async {
         store.select(profile.id)
+        // Основной путь — системный туннель: только он живёт, когда приложение в фоне.
+        if await startTunnel(for: profile) {
+            probeLine = "определяю выход…"
+            await tunnelPing(profile)
+            probeLine = ""
+            return
+        }
+        // Туннель не поднялся (нет entitlement — например, сборка в LiveContainer):
+        // работаем ядром внутри приложения, как раньше.
         engine.start(profile: profile, pool: store.profiles, plan: rules.plan,
                      quickPlan: rules.quickPlan,
                      ruleSetPaths: rules.ruleSetPaths(),
@@ -1189,6 +1234,11 @@ struct ProfilesView: View {
             probeLine = ""
             return
         }
+        if tunnel.isConnected {
+            await tunnel.toggle()
+            probeLine = ""
+            return
+        }
         guard let profile = store.selected else {
             probeLine = "сначала выберите сервер"
             return
@@ -1233,6 +1283,10 @@ struct ProfilesView: View {
 
     private func startSeries(_ targets: [Profile]) {
         guard !targets.isEmpty else { return }
+        if tunnel.isConnected {
+            Task { await tunnelSeries(targets) }
+            return
+        }
         engine.runCheckAll(profiles: targets) { [engine, store, prefs] in
             guard prefs.autoFastest else { return }
             var best: (id: UUID, millis: Int)?
@@ -1245,8 +1299,30 @@ struct ProfilesView: View {
     }
 
     /// Тест скорости по всем серверам папки — по очереди, каждый требует своего туннеля.
+    /// При поднятом системном туннеле мерим только активный сервер: приложение и так
+    /// ходит через него, а переключать выход под замер — значит рвать трафик.
     private func speedAll() {
+        if tunnel.isConnected {
+            guard let profile = store.selected else { return }
+            let megabytes = prefs.speedMegabytes > 0 ? prefs.speedMegabytes : 10
+            Task { await engine.measureTunnelSpeed(profile: profile, megabytes: megabytes) }
+            return
+        }
         engine.runSpeedAll(profiles: visible)
+    }
+
+    /// Серия пингов через расширение: последовательно, чтобы не забить канал.
+    private func tunnelSeries(_ targets: [Profile]) async {
+        for profile in targets {
+            await tunnelPing(profile)
+        }
+        guard prefs.autoFastest else { return }
+        var best: (id: UUID, millis: Int)?
+        for row in engine.bulk {
+            guard row.result?.ok == true, let millis = row.result?.millis else { continue }
+            if best == nil || millis < best!.millis { best = (row.id, millis) }
+        }
+        if let best { store.select(best.id) }
     }
 
     private func shareLink(_ profile: Profile) -> String? {
