@@ -13,6 +13,9 @@ struct LogsView: View {
     @State private var channel: LogStore.Channel
     @State private var exportItem: ExportFile?
     @State private var follow = true
+    /// Сколько строк журнала расширения уже перенесли: файл дописывается,
+    /// поэтому каждый раз берём только хвост.
+    private static var mergedTunnelLines = 0
 
     init(channel: LogStore.Channel = .core) {
         _channel = State(initialValue: channel)
@@ -39,6 +42,7 @@ struct LogsView: View {
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
             .onAppear {
+                mergeTunnelLog()
                 logs.flush()
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
@@ -100,6 +104,18 @@ struct LogsView: View {
     }
 
     private var tail: String { logs.tail(600, channel: channel) }
+
+    /// Журнал расширения лежит отдельным файлом в App Group. Дописываем его хвост
+    /// в канал «Ядра» с пометкой, чтобы он не терялся: из расширения к нам ничего не приходит.
+    private func mergeTunnelLog() {
+        let lines = TunnelLog.read().split(separator: "\n").map(String.init)
+        if lines.count < Self.mergedTunnelLines { Self.mergedTunnelLines = 0 }
+        guard lines.count > Self.mergedTunnelLines else { return }
+        for line in lines[Self.mergedTunnelLines...] {
+            LogStore.shared.append("туннель: " + line, stamp: false)
+        }
+        Self.mergedTunnelLines = lines.count
+    }
 
     private func export(_ channel: LogStore.Channel) {
         // На диске история длиннее, чем в памяти: экспортируем файл, а если его нет — сессию.

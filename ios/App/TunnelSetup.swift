@@ -63,4 +63,16 @@ enum TunnelSetup {
         meta.failoverInterval = max(10, prefs.failoverInterval)
         TunnelMeta.write(meta)
     }
+
+    /// Пользователь поменял порядок приоритета — обновляем список тегов у расширения.
+    static func syncPriority(order: [UUID]) {
+        guard var meta = TunnelMeta.read() else { return }
+        var ordered: [String] = []
+        for id in order {
+            if let tag = meta.tags[id.uuidString], !ordered.contains(tag) { ordered.append(tag) }
+        }
+        for tag in meta.priority where !ordered.contains(tag) { ordered.append(tag) }
+        meta.priority = ordered
+        TunnelMeta.write(meta)
+    }
 }

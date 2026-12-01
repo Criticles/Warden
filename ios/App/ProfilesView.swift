@@ -1048,12 +1048,14 @@ struct ProfilesView: View {
             return false
         }
         await tunnel.toggle(config: config)
-        // iOS поднимает расширение не мгновенно: ждём статус до шести секунд.
-        for _ in 0..<12 {
+        // iOS поднимает расширение не мгновенно, а первый раз ещё спрашивает разрешение:
+        // ждём до двадцати секунд и считаем «подключается» успехом — падать в dev-движок
+        // посреди системного запроса нельзя.
+        for _ in 0..<40 {
             try? await Task.sleep(nanoseconds: 500_000_000)
             if tunnel.isConnected { return true }
         }
-        return tunnel.isConnected
+        return tunnel.isConnected || tunnel.isConnecting
     }
 
     /// Пинг через расширение: у каждого сервера свой пробный вход внутри туннеля,
@@ -1230,11 +1232,8 @@ struct ProfilesView: View {
     }
 
     private func toggle() async {
-        if engine.running {
-            engine.stop()
-            probeLine = ""
-            return
-        }
+        // Ядро в приложении и туннель не живут вместе: гасим одно, поднимаем другое.
+        if engine.running { engine.stop() }
         if tunnel.isConnected {
             await tunnel.toggle()
             probeLine = ""

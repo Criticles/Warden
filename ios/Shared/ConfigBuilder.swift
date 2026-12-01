@@ -304,8 +304,9 @@ enum ConfigBuilder {
         var addresses = ["172.19.0.1/30"]
         if ipv6 { addresses.append("fdfe:dcba:9876::1/126") }
 
-        // Первый вход (mixed для приложения) меняем на tun, пробные входы оставляем:
-        // через них расширение пингует каждый сервер изнутри туннеля.
+        // Первый вход (mixed для приложения) меняем на tun, остальные оставляем:
+        // пробные входы нужны расширению для пингов, а mixed — локальному прокси,
+        // который продолжает работать при поднятом туннеле.
         var inbounds = config["inbounds"] as? [[String: Any]] ?? []
         let tun: [String: Any] = [
             "type": "tun",
@@ -316,11 +317,9 @@ enum ConfigBuilder {
             "strict_route": false,
             "stack": stack,
         ]
-        if inbounds.isEmpty {
-            inbounds = [tun]
-        } else {
-            inbounds[0] = tun
-        }
+        let mixed = inbounds.first ?? [:]
+        let rest = Array(inbounds.dropFirst())
+        inbounds = mixed.isEmpty ? [tun] + rest : [tun, mixed] + rest
         config["inbounds"] = inbounds
 
         var outbounds = config["outbounds"] as? [[String: Any]] ?? []
