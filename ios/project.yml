@@ -106,13 +106,16 @@ targets:
     platform: iOS
     sources:
       - path: App
+        excludes:
+          - Info.plist
+          - InfoLC.plist
       - path: Shared
       - path: RuleSets
     dependencies:
       - framework: Frameworks/Libbox.xcframework
         embed: false
     info:
-      path: App/InfoLC.plist
+      path: Support/InfoLC.plist
       properties:
         CFBundleDisplayName: Throne LC
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
