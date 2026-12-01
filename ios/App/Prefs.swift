@@ -186,6 +186,10 @@ final class Prefs: ObservableObject {
     @Published var extraUAs: [String] {
         didSet { defaults.set(extraUAs, forKey: "prefs.extraUAs") }
     }
+    /// Значок приложения: «primary» (чёрный) или «AppIconWhite» (белый).
+    @Published var appIcon: String {
+        didSet { defaults.set(appIcon, forKey: "prefs.appIcon") }
+    }
     /// Порт локального прокси. 0 — значение по умолчанию (7891).
     @Published var proxyPort: Int {
         didSet { defaults.set(proxyPort, forKey: "prefs.proxyPort") }
@@ -303,6 +307,7 @@ final class Prefs: ObservableObject {
         transportProbe = defaults.string(forKey: "prefs.transportProbe") ?? ""
         subscriptionUA = defaults.string(forKey: "prefs.subscriptionUA") ?? ""
         extraUAs = defaults.stringArray(forKey: "prefs.extraUAs") ?? []
+        appIcon = defaults.string(forKey: "prefs.appIcon") ?? AppIconSwitcher.primary
         proxyPort = defaults.object(forKey: "prefs.proxyPort") as? Int ?? 7891
         proxyRandomPort = defaults.object(forKey: "prefs.proxyRandomPort") as? Bool ?? false
         proxyAuth = defaults.object(forKey: "prefs.proxyAuth") as? Bool ?? false

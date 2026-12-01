@@ -1,0 +1,122 @@
+{
+  "images": [
+    {
+      "size": "20x20",
+      "scale": "2x",
+      "idiom": "iphone",
+      "filename": "white-40.png"
+    },
+    {
+      "size": "20x20",
+      "scale": "3x",
+      "idiom": "iphone",
+      "filename": "white-60.png"
+    },
+    {
+      "size": "29x29",
+      "scale": "2x",
+      "idiom": "iphone",
+      "filename": "white-58.png"
+    },
+    {
+      "size": "29x29",
+      "scale": "3x",
+      "idiom": "iphone",
+      "filename": "white-87.png"
+    },
+    {
+      "size": "40x40",
+      "scale": "2x",
+      "idiom": "iphone",
+      "filename": "white-80.png"
+    },
+    {
+      "size": "40x40",
+      "scale": "3x",
+      "idiom": "iphone",
+      "filename": "white-120.png"
+    },
+    {
+      "size": "60x60",
+      "scale": "2x",
+      "idiom": "iphone",
+      "filename": "white-120.png"
+    },
+    {
+      "size": "60x60",
+      "scale": "3x",
+      "idiom": "iphone",
+      "filename": "white-180.png"
+    },
+    {
+      "size": "20x20",
+      "scale": "1x",
+      "idiom": "ipad",
+      "filename": "white-20.png"
+    },
+    {
+      "size": "20x20",
+      "scale": "2x",
+      "idiom": "ipad",
+      "filename": "white-40.png"
+    },
+    {
+      "size": "29x29",
+      "scale": "1x",
+      "idiom": "ipad",
+      "filename": "white-29.png"
+    },
+    {
+      "size": "29x29",
+      "scale": "2x",
+      "idiom": "ipad",
+      "filename": "white-58.png"
+    },
+    {
+      "size": "40x40",
+      "scale": "1x",
+      "idiom": "ipad",
+      "filename": "white-40.png"
+    },
+    {
+      "size": "40x40",
+      "scale": "2x",
+      "idiom": "ipad",
+      "filename": "white-80.png"
+    },
+    {
+      "size": "76x76",
+      "scale": "1x",
+      "idiom": "ipad",
+      "filename": "white-76.png"
+    },
+    {
+      "size": "76x76",
+      "scale": "2x",
+      "idiom": "ipad",
+      "filename": "white-152.png"
+    },
+    {
+      "size": "83.5x83.5",
+      "scale": "1x",
+      "idiom": "ipad",
+      "filename": "white-84.png"
+    },
+    {
+      "size": "83.5x83.5",
+      "scale": "2x",
+      "idiom": "ipad",
+      "filename": "white-167.png"
+    },
+    {
+      "size": "1024x1024",
+      "scale": "1x",
+      "idiom": "ios-marketing",
+      "filename": "white-1024.png"
+    }
+  ],
+  "info": {
+    "version": 1,
+    "author": "xcode"
+  }
+}

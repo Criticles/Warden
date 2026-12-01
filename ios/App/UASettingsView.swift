@@ -61,7 +61,7 @@ struct UASettingsView: View {
                 HStack {
                     Text("WireTurn / Turnable")
                     Spacer()
-                    Text("?format=wireturn").font(.caption).foregroundColor(.secondary)
+                    Text("YPtun/3.7.0 · встроенный").font(.caption).foregroundColor(.secondary)
                 }
                 HStack {
                     Text("Остальные протоколы")
@@ -71,7 +71,7 @@ struct UASettingsView: View {
             } header: {
                 Text("Где применяется")
             } footer: {
-                Text("Порядок: основной UA, затем дополнительные по списку. Серверы, которых панель больше не отдаёт, удаляются при обновлении подписки.")
+                Text("Для WireTurn панели отдают серверы только клиенту YPtun, поэтому в запросах с ?format=wireturn используется встроенный YPtun/3.7.0 — он зашит в приложении и в списке выше не меняется. Остальные запросы идут с основным UA, затем с дополнительными по списку. Серверы, которых панель больше не отдаёт, удаляются при обновлении подписки.")
             }
         }
         .navigationTitle("User-Agent")

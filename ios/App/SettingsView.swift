@@ -246,11 +246,42 @@ struct SettingsView: View {
                     )
                 }
             }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Значок").font(.caption).foregroundColor(.secondary)
+                HStack(spacing: 18) {
+                    iconChoice(AppIconSwitcher.primary, image: "IconPreviewBlack", title: "Чёрный")
+                    iconChoice(AppIconSwitcher.white, image: "IconPreviewWhite", title: "Белый")
+                }
+            }
         } header: {
             Text("Оформление")
         } footer: {
-            Text("Акцент красит кнопки, плашки пинга и выбранные пункты. Тема применяется сразу. Выходной IP на главном показывается замазанным — нажмите на строку, чтобы увидеть.")
+            Text("Акцент красит кнопки, плашки пинга и выбранные пункты. Тема применяется сразу. Значок меняется сразу, но iOS покажет своё подтверждение — это системное окно, убрать его нельзя. Прозрачного значка нет: iOS заливает прозрачность чёрным.")
         }
+    }
+
+    /// Один вариант значка: картинка, подпись и акцентная рамка у выбранного.
+    private func iconChoice(_ id: String, image: String, title: String) -> some View {
+        Button {
+            prefs.appIcon = id
+            AppIconSwitcher.apply(id)
+        } label: {
+            VStack(spacing: 6) {
+                Image(image)
+                    .resizable()
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                Text(title)
+                    .font(.caption2)
+                    .foregroundColor(prefs.appIcon == id ? Theme.accent : .secondary)
+            }
+            .padding(5)
+            .overlay(
+                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .stroke(prefs.appIcon == id ? Theme.accent : Color.clear, lineWidth: 2)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Ядро и данные
