@@ -48,7 +48,7 @@ struct FolderChoiceSheet: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Color.black.opacity(0.45)
+            Color.black.opacity(0.22)
                 .ignoresSafeArea()
                 .onTapGesture { onCancel() }
 

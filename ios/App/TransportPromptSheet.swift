@@ -52,15 +52,22 @@ struct TransportPromptSheet: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Color.black.opacity(0.45)
+            // Затемнение мягкое: экран должен оставаться узнаваемым, а не превращаться
+            // в чёрное пятно на весь телефон.
+            Color.black.opacity(0.22)
                 .ignoresSafeArea()
                 .onTapGesture { onDecline() }
 
             VStack(spacing: 0) {
+                Capsule()
+                    .fill(Color(uiColor: .tertiaryLabel))
+                    .frame(width: 36, height: 5)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
                 Text(title)
                     .font(.headline)
                     .multilineTextAlignment(.center)
-                    .padding(.top, 16)
+                    .padding(.top, 6)
                     .padding(.horizontal, 8)
                 Text(message)
                     .font(.footnote)
@@ -116,7 +123,7 @@ struct TransportPromptSheet: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 20)
             .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(Color(uiColor: .secondarySystemGroupedBackground))
             )
             .padding(.horizontal, 8)

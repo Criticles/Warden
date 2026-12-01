@@ -15,7 +15,7 @@ struct ProfilesView: View {
     /// Один лист на экран: iOS 15 держит только последний `.sheet` из цепочки, остальные
     /// молча не открываются.
     private enum Sheet: Identifiable {
-        case add, scanner, subscriptions, log, newFolder, chain, warp, transportAsk, transportMove
+        case add, scanner, subscriptions, log, newFolder, chain, warp
         case qr(Profile), note(Profile), details(Profile), rename(Profile)
 
         var id: String {
@@ -27,8 +27,6 @@ struct ProfilesView: View {
             case .newFolder: return "newFolder"
             case .chain: return "chain"
             case .warp: return "warp"
-            case .transportAsk: return "transportAsk"
-            case .transportMove: return "transportMove"
             case .qr(let profile): return "qr-\(profile.id.uuidString)"
             case .note(let profile): return "note-\(profile.id.uuidString)"
             case .details(let profile): return "details-\(profile.id.uuidString)"
@@ -52,6 +50,10 @@ struct ProfilesView: View {
     @State private var createFolder = true
     @State private var noteText = ""
     @State private var renameText = ""
+    /// Панель про транспорт рисуем поверх списка, а не отдельным окном: полноэкранный
+    /// sheet превращал весь экран в тёмное пятно, и было непонятно, что происходит.
+    @State private var transportAskShown = false
+    @State private var transportMoveShown = false
     /// Сколько проб подряд не ответило и когда проверяли в прошлый раз.
     @State private var failStreak = 0
     @State private var failoverCheckedAt = Date.distantPast
@@ -254,6 +256,38 @@ struct ProfilesView: View {
                             }
                         )
                     }
+                    if transportAskShown {
+                        TransportPromptSheet(mode: .ask, count: transportCount,
+                                             remember: $transportRemember,
+                                             onConfirm: {
+                            if transportRemember { prefs.transportProbe = "yes" }
+                            let targets = pendingSeries
+                            withAnimation(.easeOut(duration: 0.15)) { transportAskShown = false }
+                            startSeries(targets)
+                        },
+                                             onDecline: {
+                            if transportRemember { prefs.transportProbe = "no" }
+                            let targets = pendingSeries.filter { !Self.isTransport($0) }
+                            pendingSeries = []
+                            withAnimation(.easeOut(duration: 0.15)) { transportAskShown = false }
+                            startSeries(targets)
+                            // Транспорт остался за бортом — предлагаем убрать его в отдельную папку.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                withAnimation(.easeOut(duration: 0.2)) { transportMoveShown = true }
+                            }
+                        })
+                    }
+                    if transportMoveShown {
+                        TransportPromptSheet(mode: .move, count: transportCount,
+                                             remember: .constant(false),
+                                             onConfirm: {
+                            moveTransportToFolder()
+                            withAnimation(.easeOut(duration: 0.15)) { transportMoveShown = false }
+                        },
+                                             onDecline: {
+                            withAnimation(.easeOut(duration: 0.15)) { transportMoveShown = false }
+                        })
+                    }
                 }
             )
             .sheet(item: $sheet) { item in
@@ -280,34 +314,6 @@ struct ProfilesView: View {
                     ServerDetailsView(profile: profile)
                 case .rename(let profile):
                     renameSheet(for: profile)
-                case .transportAsk:
-                    TransportPromptSheet(mode: .ask, count: transportCount,
-                                         remember: $transportRemember,
-                                         onConfirm: {
-                        if transportRemember { prefs.transportProbe = "yes" }
-                        let targets = pendingSeries
-                        sheet = nil
-                        startSeries(targets)
-                    },
-                                         onDecline: {
-                        if transportRemember { prefs.transportProbe = "no" }
-                        let targets = pendingSeries.filter { !Self.isTransport($0) }
-                        pendingSeries = []
-                        sheet = nil
-                        startSeries(targets)
-                        // Транспорт остался за бортом — предлагаем убрать его в отдельную папку.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                            sheet = .transportMove
-                        }
-                    })
-                case .transportMove:
-                    TransportPromptSheet(mode: .move, count: transportCount,
-                                         remember: .constant(false),
-                                         onConfirm: {
-                        moveTransportToFolder()
-                        sheet = nil
-                    },
-                                         onDecline: { sheet = nil })
                 }
             }
         }
@@ -1204,11 +1210,11 @@ struct ProfilesView: View {
         case "no":
             // Ответ уже запомнен: транспорт не проверяем, но папку предлагаем один раз за серию.
             startSeries(targets.filter { !Self.isTransport($0) })
-            sheet = .transportMove
+            withAnimation(.easeOut(duration: 0.2)) { transportMoveShown = true }
         default:
             pendingSeries = targets
             transportRemember = false
-            sheet = .transportAsk
+            withAnimation(.easeOut(duration: 0.2)) { transportAskShown = true }
         }
     }
 

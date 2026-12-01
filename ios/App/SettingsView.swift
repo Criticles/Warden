@@ -318,7 +318,7 @@ struct SettingsView: View {
     /// можно отметить несколько, внизу «Готово».
     private var protocolsSheet: some View {
         ZStack(alignment: .bottom) {
-            Color.black.opacity(0.45)
+            Color.black.opacity(0.22)
                 .ignoresSafeArea()
                 .onTapGesture { closeProtocols() }
 
