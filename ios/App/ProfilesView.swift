@@ -1041,6 +1041,10 @@ struct ProfilesView: View {
 
     /// Системный туннель: поднимаем его или переключаем выход, если он уже работает.
     private func startTunnel(for profile: Profile) async -> Bool {
+        #if CONTAINER
+        // Сборка для LiveContainer: прав на туннель нет, всегда работаем ядром в приложении.
+        return false
+        #else
         if tunnel.isConnected, let tag = TunnelMeta.read()?.tags[profile.id.uuidString] {
             if await tunnel.switchServer(tag: tag) { return true }
         }
@@ -1057,6 +1061,7 @@ struct ProfilesView: View {
             if tunnel.isConnected { return true }
         }
         return tunnel.isConnected || tunnel.isConnecting
+        #endif
     }
 
     /// WARP в системном туннеле: эндпоинты «протухают», поэтому переписываем профиль

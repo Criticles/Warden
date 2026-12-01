@@ -97,6 +97,59 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.criticles.throne
         PRODUCT_NAME: Throne
 
+  # Тот же код, но отдельное приложение для LiveContainer: без расширения и без прав
+  # на туннель. Так оно ставится на бесплатный аккаунт и запускается в контейнере,
+  # а трафик идёт ядром внутри приложения. Отдельный bundle id — чтобы обе сборки
+  # могли стоять на телефоне одновременно и не перетирали данные друг друга.
+  ThroneLC:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Shared
+      - path: RuleSets
+    dependencies:
+      - framework: Frameworks/Libbox.xcframework
+        embed: false
+    info:
+      path: App/InfoLC.plist
+      properties:
+        CFBundleDisplayName: Throne LC
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleIcons:
+          CFBundlePrimaryIcon:
+            CFBundleIconFiles:
+              - AppIcon
+            CFBundleIconName: AppIcon
+          CFBundleAlternateIcons:
+            AppIconWhite:
+              CFBundleIconFiles:
+                - AppIconWhite
+              UIPrerenderedIcon: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        ITSAppUsesNonExemptEncryption: false
+        # Схема своя: с «throne» два приложения конфликтовали бы за ссылки.
+        NSCameraUsageDescription: "Камера нужна, чтобы импортировать подписку или сервер по QR-коду."
+        CFBundleURLTypes:
+          - CFBundleURLName: com.criticles.throne.lc
+            CFBundleURLSchemes:
+              - thronelc
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            ip-api.com:
+              NSExceptionAllowsInsecureHTTPLoads: true
+            cp.cloudflare.com:
+              NSExceptionAllowsInsecureHTTPLoads: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.criticles.throne.lc
+        PRODUCT_NAME: ThroneLC
+        # CONTAINER отключает в коде всё, что требует Network Extension и App Group.
+        OTHER_SWIFT_FLAGS: "$(inherited) -DCONTAINER"
+
   PacketTunnel:
     type: app-extension
     platform: iOS

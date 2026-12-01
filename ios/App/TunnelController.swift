@@ -33,6 +33,11 @@ final class TunnelController: ObservableObject {
     }
 
     func reload() async {
+        #if CONTAINER
+        // В сборке для LiveContainer прав на сетевой туннель нет вообще:
+        // не трогаем NETunnelProviderManager, чтобы не ловить системные ошибки.
+        return
+        #else
         do {
             let managers = try await NETunnelProviderManager.loadAllFromPreferences()
             manager = managers.first
@@ -40,6 +45,7 @@ final class TunnelController: ObservableObject {
         } catch {
             statusText = "Ошибка загрузки профиля: \(error.localizedDescription)"
         }
+        #endif
     }
 
     /// `config` — готовый конфиг sing-box. Без него поднимаем P0-заглушку

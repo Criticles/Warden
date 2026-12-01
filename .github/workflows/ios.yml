@@ -192,6 +192,48 @@ jobs:
           (cd build && zip -qry Throne-unsigned.ipa Payload)
           ls -lh build/Throne-unsigned.ipa
 
+      - name: Сборка ThroneLC (для LiveContainer, без туннеля)
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Throne.xcodeproj \
+            -scheme ThroneLC \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > build/xcodebuild-lc.log 2>&1 || STATUS=$?
+          STATUS=${STATUS:-0}
+          grep -E "error:|Undefined symbols|referenced from|\*\* BUILD" build/xcodebuild-lc.log | head -60 || true
+          if [ "$STATUS" -ne 0 ]; then
+            echo "::error::xcodebuild (ThroneLC) failed with exit code $STATUS"
+            exit "$STATUS"
+          fi
+          test -d "build/dd/Build/Products/Release-iphoneos/ThroneLC.app"
+
+      - name: Упаковать ThroneLC
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          rm -rf build/lc build/ThroneLC-unsigned.ipa
+          mkdir -p build/lc/Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/ThroneLC.app build/lc/Payload/
+          SHA="$(git rev-parse --short HEAD)"
+          PLIST="build/lc/Payload/ThroneLC.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Delete :ThroneBuild" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :ThroneBuild string $SHA" "$PLIST"
+          (cd build/lc && zip -qry ../ThroneLC-unsigned.ipa Payload)
+          ls -lh build/ThroneLC-unsigned.ipa
+
+      - name: Артефакт ThroneLC
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThroneLC-unsigned
+          path: ios/build/ThroneLC-unsigned.ipa
+
       - name: Сборка под симулятор (для предпросмотра в браузере)
         working-directory: ios
         run: |+
