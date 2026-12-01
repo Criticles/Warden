@@ -210,7 +210,7 @@ struct PriorityView: View {
                         Text(String(prefs.failoverProbes)).foregroundColor(.secondary)
                     }
                 }
-                Stepper(value: $prefs.failoverInterval, in: 15...300, step: 15) {
+                Stepper(value: $prefs.failoverInterval, in: 10...300, step: 10) {
                     HStack {
                         Text("Проверять каждые")
                         Spacer()

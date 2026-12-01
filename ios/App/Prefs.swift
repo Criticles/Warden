@@ -311,7 +311,7 @@ final class Prefs: ObservableObject {
         pingConcurrency = defaults.object(forKey: "prefs.pingConcurrency") as? Int ?? 0
         autoFailover = defaults.object(forKey: "prefs.autoFailover") as? Bool ?? false
         failoverProbes = defaults.object(forKey: "prefs.failoverProbes") as? Int ?? 3
-        failoverInterval = defaults.object(forKey: "prefs.failoverInterval") as? Int ?? 60
+        failoverInterval = defaults.object(forKey: "prefs.failoverInterval") as? Int ?? 10
         notifyTunnelDrop = defaults.object(forKey: "prefs.notifyTunnelDrop") as? Bool ?? true
         menuStyle = MenuStyle(rawValue: defaults.string(forKey: "prefs.menuStyle") ?? "") ?? .tabs
         let storedAccent = defaults.string(forKey: "prefs.accent") ?? "coral"

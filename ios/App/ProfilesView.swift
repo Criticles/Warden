@@ -57,6 +57,8 @@ struct ProfilesView: View {
     @State private var failoverCheckedAt = Date.distantPast
     /// Счётчики ядра на прошлой проверке: по разнице видно, ушёл трафик и вернулось ли что-то.
     @State private var failoverTraffic: (up: Int64, down: Int64)?
+    /// Запись «трафик идёт в одну сторону» — один раз на эпизод, чтобы не забивать журнал.
+    @State private var failoverNoteLogged = false
     /// Сколько транспортных профилей в текущей серии и запомнить ли ответ.
     @State private var transportCount = 0
     @State private var transportRemember = false
@@ -1110,7 +1112,7 @@ struct ProfilesView: View {
             failStreak = 0
             return
         }
-        let interval = TimeInterval(max(15, prefs.failoverInterval))
+        let interval = TimeInterval(max(10, prefs.failoverInterval))
         guard Date().timeIntervalSince(failoverCheckedAt) >= interval else { return }
         failoverCheckedAt = Date()
 
@@ -1124,29 +1126,35 @@ struct ProfilesView: View {
         let received = down - previous.down
         // Ядро перезапускалось и счётчики обнулились — сравнивать нечего.
         if sent < 0 || received < 0 { return }
-        // Обратка идёт — сервер работает, поводов для пинга нет.
-        if received > 0 {
+        // Тишина: ни запросов, ни ответов — это не обрыв, проверять нечего.
+        if sent + received < 16_384 { return }
+        // Трафик идёт в обе стороны — сервер работает.
+        if sent > 0 && received > 0 {
             failStreak = 0
+            failoverNoteLogged = false
             return
         }
-        // Ничего не уходило: судить не о чем, это не обрыв.
-        guard sent >= 16_384 else { return }
 
         let seconds = Double(prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5)
-        // Ушло, а обратно — ни байта. Проверяем, работает ли сервер вообще.
+        // Трафик идёт только в одну сторону: проверяем, работает ли сервер вообще.
         let ping = await Probe.timed(port: engine.proxyPort,
                                       timeout: max(3, seconds),
                                       addressOnly: ConfigBuilder.isEndpointProfile(active))
         if ping?.ok == true {
-            // Сервер отвечает, но обратки нет: не переключаемся, только пишем в журнал.
-            LogStore.shared.append("отказоустойчивость: «" + active.name
-                                   + "» трафик уходит, обратки нет, но сервер отвечает на пинг")
+            // Сервер отвечает — переключаться не на что, но в журнал пишем один раз.
+            if !failoverNoteLogged {
+                LogStore.shared.append("отказоустойчивость: «" + active.name
+                                       + "» трафик идёт в одну сторону, но сервер отвечает на пинг")
+                failoverNoteLogged = true
+            }
             failStreak = 0
             return
         }
         failStreak += 1
         guard failStreak >= max(1, prefs.failoverProbes) else { return }
         failStreak = 0
+        failoverNoteLogged = false
+        failoverTraffic = nil
         guard let nextID = PriorityStore.shared.next(after: active.id),
               let next = store.profiles.first(where: { $0.id == nextID }) else { return }
         LogStore.shared.append("отказоустойчивость: «" + active.name
