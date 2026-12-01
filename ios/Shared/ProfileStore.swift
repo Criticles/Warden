@@ -43,9 +43,12 @@ final class ProfileStore: ObservableObject {
         let kinds = stored.compactMap { ProfileKind(rawValue: $0) }
         // Список уже сохранён у тех, кто когда-то трогал настройку: без объединения
         // новые протоколы (VMess/Trojan/SS/TUIC) у них молча не импортировались бы.
+        // Обрезаем по импортируемым: цепочек и Turnable из подписки не бывает, а в счётчике
+        // настроек они давали «15 из 12» вместо двенадцати протоколов.
         allowedKinds = kinds.isEmpty
-            ? Set(ProfileKind.allCases)
+            ? Set(ProfileKind.importable)
             : Set(kinds).union([.vmess, .trojan, .shadowsocks, .tuic, .masterdns])
+                .intersection(Set(ProfileKind.importable))
         load()
         // Импорт резервной копии подменяет данные в UserDefaults — перечитываем их.
         NotificationCenter.default.addObserver(forName: .throneDidRestore, object: nil,

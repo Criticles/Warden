@@ -1113,10 +1113,21 @@ struct ProfilesView: View {
         failoverCheckedAt = Date()
 
         let seconds = Double(prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5)
-        let result = await Probe.timed(port: engine.proxyPort,
-                                       timeout: max(3, seconds),
-                                       addressOnly: ConfigBuilder.isEndpointProfile(active))
-        if result?.ok == true {
+        // Ступень 1: реальный трафик через сервер. Туннель может быть «поднят» и при этом мёртв —
+        // пинг показывает только задержку до узла, а не то, что через него проходит трафик.
+        let passed = await engine.trafficProbe(bytes: 262_144, timeout: max(4, seconds))
+        if passed > 0 {
+            failStreak = 0
+            return
+        }
+        // Ступень 2: трафика нет — пингуем, чтобы понять, жив ли сервер вообще.
+        let ping = await Probe.timed(port: engine.proxyPort,
+                                      timeout: max(3, seconds),
+                                      addressOnly: ConfigBuilder.isEndpointProfile(active))
+        if ping?.ok == true {
+            // Сервер отвечает, но не пропускает трафик: не переключаемся, только пишем в журнал.
+            LogStore.shared.append("отказоустойчивость: «" + active.name
+                                   + "» отвечает на пинг, но трафик не идёт")
             failStreak = 0
             return
         }
@@ -1247,10 +1258,6 @@ struct ServerRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 18))
-                .foregroundColor(selected ? Theme.accent : Color(uiColor: .tertiaryLabel))
-
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     // Длинное название переносится на вторую строку, а не обрезается.
@@ -1259,6 +1266,9 @@ struct ServerRow: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                        // Выбранный сервер помечается цветом имени и полоской слева:
+                        // кружок в строке убран.
+                        .foregroundColor(selected ? Theme.accent : Color.primary)
                 }
 
                 HStack(spacing: 6) {
@@ -1301,6 +1311,16 @@ struct ServerRow: View {
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 16)
+        // Полоска выбранного сервера вместо кружка: во всю высоту строки, у самого края.
+        .overlay(alignment: .leading) {
+            if selected {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(Theme.accent)
+                    .frame(width: 3)
+                    .padding(.vertical, 7)
+            }
+        }
+        .background(selected ? Theme.accent.opacity(0.08) : Color.clear)
     }
 
     @ViewBuilder

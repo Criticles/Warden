@@ -744,7 +744,8 @@ final class DevEngine: ObservableObject {
         let megabytes = Self.speedMegabytes
 
         guard let download = await Self.download(megabytes: megabytes, port: port) else {
-            append("скорость: \(profile.name) → скачивание не удалось")
+            // Ноль трафика — ещё не приговор серверу: пинг отделяет «мёртв» от «живой, но не пропускает».
+            await reportNoTraffic(profile: profile, port: port)
             if !wasActive { stop() }
             return
         }
@@ -757,6 +758,56 @@ final class DevEngine: ObservableObject {
         let up = upload.map { String(format: "%.1f", $0.mbps) } ?? "—"
         append("скорость: \(profile.name) → ↓ \(down) Мбит/с · ↑ \(up) Мбит/с")
         if !wasActive { stop() }
+    }
+
+    /// Замер не дал ни байта: пинг отделяет «сервер мёртв» от «сервер жив, но трафик не идёт».
+    private func reportNoTraffic(profile: Profile, port: Int) async {
+        let seconds = max(3.0, Double(Self.probeTimeoutMS) / 1_000)
+        let result = await Probe.timed(port: port,
+                                       timeout: seconds,
+                                       addressOnly: ConfigBuilder.isEndpointProfile(profile))
+        if result?.ok == true {
+            // Живой, но не пропускает: показываем честные нули вместо пустой строки.
+            speed[profile.id] = SpeedResult(downMbps: 0, upMbps: 0, bytes: 0, seconds: 0)
+            append("скорость: \(profile.name) → трафик 0, но сервер отвечает на пинг")
+            return
+        }
+        // Ни трафика, ни пинга: сервер не работает — строка в списке должна это показать.
+        setBulk(profile, result: ProbeResult(ok: false, error: "не отвечает на пинг"))
+        append("скорость: \(profile.name) → ни трафика, ни пинга — сервер не работает")
+    }
+
+    /// Записать результат пробы в строку списка, создав её при необходимости.
+    private func setBulk(_ profile: Profile, result: ProbeResult) {
+        if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
+            bulk[index].result = result
+            bulk[index].done = true
+        } else {
+            bulk.append(BulkRow(id: profile.id, name: profile.name,
+                                badge: profile.badge ?? profile.kind.title,
+                                result: result, note: nil, done: true))
+        }
+    }
+
+    /// Сколько байт реально проходит через активный сервер: короткая загрузка без записи результата.
+    /// 0 — туннель поднят, но трафик через сервер не идёт (так бывает с WG-эндпоинтами и WARP).
+    func trafficProbe(bytes: Int = 262_144, timeout: Double = 8) async -> Int {
+        guard running else { return 0 }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.connectionProxyDictionary = Probe.proxySettings(port: proxyPort)
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        for mirror in Self.speedMirrors {
+            let candidate = mirror.contains("%d")
+                ? mirror.replacingOccurrences(of: "%d", with: String(bytes))
+                : mirror + (mirror.contains("?") ? "&" : "?") + "bytes=" + String(bytes)
+            guard let url = URL(string: candidate) else { continue }
+            if let (data, _) = try? await session.data(from: url) { return data.count }
+        }
+        return 0
     }
 
     private struct Leg {

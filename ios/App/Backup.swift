@@ -86,6 +86,7 @@ enum Backup {
 /// Экран «Резервная копия»: экспорт в файл и импорт из файла.
 struct BackupView: View {
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var store: ProfileStore
     @State private var exportItem: ExportFile?
     @State private var importing = false
     @State private var status = ""
@@ -117,6 +118,19 @@ struct BackupView: View {
                 Section {
                     Text(status).font(.footnote).foregroundColor(.secondary)
                 }
+            }
+
+            Section {
+                Button(role: .destructive) {
+                    store.removeAll()
+                    status = "все серверы удалены"
+                } label: {
+                    Text("Удалить все серверы")
+                }
+            } header: {
+                Text("Данные")
+            } footer: {
+                Text("Удаляются серверы, папки и подписки. Профили маршрутизации и настройки остаются.")
             }
         }
         .navigationTitle("Резервная копия")
