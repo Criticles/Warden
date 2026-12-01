@@ -224,6 +224,8 @@ struct PriorityView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .onChange(of: prefs.failoverProbes) { _ in TunnelSetup.syncFailover(prefs: prefs) }
+        .onChange(of: prefs.failoverInterval) { _ in TunnelSetup.syncFailover(prefs: prefs) }
         .navigationTitle("Приоритет серверов")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

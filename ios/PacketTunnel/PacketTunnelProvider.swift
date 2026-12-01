@@ -1,5 +1,6 @@
 import Libbox
 import NetworkExtension
+import UserNotifications
 
 /// Системный VPN. Вся работа с ядром — здесь: setup libbox, command server, запуск сервиса.
 /// Настройки туннеля (адреса, маршруты, DNS) собирает PlatformInterface по запросу самого ядра.
@@ -10,6 +11,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var heartbeat: DispatchSourceTimer?
     /// Снимок трафика для приложения: пишем в App Group каждые две секунды.
     private var statsTimer: DispatchSourceTimer?
+    /// Сторож обрыва: живёт в расширении, поэтому работает и с погашенным экраном.
+    private var watchdogTask: Task<Void, Never>?
+    /// Мёртвые серверы и счётчик «ожил подряд» — для уведомления о возврате.
+    private static var deadSince: [String: Date] = [:]
+    private static var aliveStreak: [String: Int] = [:]
+    private static let deadLock = NSLock()
+    private var recoveryTask: Task<Void, Never>?
     private var startedAt = Date()
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
@@ -21,6 +29,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             startedAt = Date()
             startHeartbeat()
             startStats()
+            startWatchdog()
+            startRecovery()
             TunnelLog.write("startTunnel: service started, libbox \(LibboxVersion()), память \(Self.footprintMB) МБ")
             completionHandler(nil)
         } catch {
@@ -34,6 +44,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         heartbeat = nil
         statsTimer?.cancel()
         statsTimer = nil
+        watchdogTask?.cancel()
+        watchdogTask = nil
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        Self.deadLock.lock()
+        Self.deadSince.removeAll()
+        Self.aliveStreak.removeAll()
+        Self.deadLock.unlock()
         TunnelStats.clear()
         let lived = Int(Date().timeIntervalSince(startedAt))
         TunnelLog.write("stopTunnel: reason \(reason.rawValue), жил \(lived) с, память \(Self.footprintMB) МБ")
@@ -140,6 +158,147 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             stats.selectedTag = now
         }
         TunnelStats.write(stats)
+    }
+
+    /// Сторож обрыва. Логика та же, что была в приложении, но живёт в процессе расширения:
+    /// работает с погашенным экраном и не зависит от того, открыт ли экран «Серверы».
+    private func startWatchdog() {
+        watchdogTask?.cancel()
+        watchdogTask = Task {
+            var streak = 0
+            var previous: (up: Int64, down: Int64)?
+            var checkedAt = Date.distantPast
+            var noteLogged = false
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let meta = TunnelMeta.read(), meta.failoverEnabled else { continue }
+                let interval = TimeInterval(max(10, meta.failoverInterval))
+                guard Date().timeIntervalSince(checkedAt) >= interval else { continue }
+                checkedAt = Date()
+
+                let snapshot = await ClashApi.snapshot()
+                let up = snapshot.totals.upload
+                let down = snapshot.totals.download
+                let last = previous
+                previous = (up, down)
+                guard let last else { continue }
+                let sent = up - last.up
+                let received = down - last.down
+                if sent < 0 || received < 0 { continue }
+                // Ничего не шло — судить не о чем: тишина не обрыв.
+                if sent + received < 16_384 { continue }
+                if sent > 0 && received > 0 {
+                    streak = 0
+                    noteLogged = false
+                    continue
+                }
+                guard let current = await ClashApi.selected(in: "proxy") else { continue }
+                if await Self.isAlive(tag: current, meta: meta) {
+                    if !noteLogged {
+                        TunnelLog.write("сторож: " + current + " — трафик в одну сторону, сервер отвечает")
+                        noteLogged = true
+                    }
+                    streak = 0
+                    continue
+                }
+                streak += 1
+                guard streak >= max(1, meta.failoverProbes) else { continue }
+                streak = 0
+                guard let next = Self.nextTag(after: current, in: meta.priority) else { continue }
+                if await ClashApi.select(tag: next, in: "proxy") {
+                    TunnelLog.write("сторож: " + current + " не отвечает — переключился на " + next)
+                    Self.markDead(current)
+                    noteLogged = false
+                }
+            }
+        }
+    }
+
+    /// Сервер отвечает? Сначала полная проба через его вход, иначе задержка через Clash API.
+    private static func isAlive(tag: String, meta: TunnelMeta) async -> Bool {
+        if let port = meta.ports[tag] {
+            let result = await Probe.timed(port: port, timeout: 5)
+            return result?.ok == true
+        }
+        let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace", timeout: 4000)
+        return delay != nil
+    }
+
+    /// Следующий сервер в порядке приоритета, по кругу.
+    private static func nextTag(after tag: String, in order: [String]) -> String? {
+        guard order.count > 1 else { return nil }
+        guard let index = order.firstIndex(of: tag) else { return order.first }
+        let next = order[(index + 1) % order.count]
+        return next == tag ? nil : next
+    }
+
+    // MARK: - Возврат сервера
+
+    private static func markDead(_ tag: String) {
+        deadLock.lock()
+        deadSince[tag] = Date()
+        aliveStreak[tag] = 0
+        deadLock.unlock()
+    }
+
+    /// Раз в полминуты проверяем, не ожили ли серверы, с которых ушёл сторож.
+    /// Уведомляем, только если сервер молчал не меньше десяти минут и ответил дважды подряд.
+    private func startRecovery() {
+        recoveryTask?.cancel()
+        recoveryTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                guard let meta = TunnelMeta.read() else { continue }
+                Self.deadLock.lock()
+                let pending = Self.deadSince
+                Self.deadLock.unlock()
+                guard !pending.isEmpty else { continue }
+                for (tag, since) in pending {
+                    guard Date().timeIntervalSince(since) >= 600 else { continue }
+                    let alive = await Self.isAlive(tag: tag, meta: meta)
+                    var returned = false
+                    Self.deadLock.lock()
+                    if alive {
+                        let streak = (Self.aliveStreak[tag] ?? 0) + 1
+                        Self.aliveStreak[tag] = streak
+                        if streak >= 2 {
+                            Self.deadSince.removeValue(forKey: tag)
+                            Self.aliveStreak.removeValue(forKey: tag)
+                            returned = true
+                        }
+                    } else {
+                        Self.aliveStreak[tag] = 0
+                    }
+                    Self.deadLock.unlock()
+                    if returned {
+                        Self.notifyReturn(name: meta.names[tag] ?? tag, tag: tag)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Баннер «сервер вернулся». Из расширения система может его не показать —
+    /// тогда событие останется в App Group и попадёт в журнал приложения.
+    private static func notifyReturn(name: String, tag: String) {
+        TunnelLog.write("возврат: " + name + " снова отвечает")
+        let content = UNMutableNotificationContent()
+        content.title = "Throne"
+        content.body = "«" + name + "» снова отвечает"
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: "throne.return." + tag + "." + UUID().uuidString,
+                                            content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error {
+                TunnelLog.write("уведомление: не показалось — " + error.localizedDescription)
+            }
+        }
+        var event = TunnelEvent()
+        event.at = Date()
+        event.title = "Сервер вернулся"
+        event.body = name
+        event.tag = tag
+        TunnelEventsStore.append(event)
     }
 
     /// Команды приложения: пинг одного сервера, пинг всех, переключение выхода, снимок.

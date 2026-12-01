@@ -72,7 +72,7 @@ struct RootView: View {
         .task {
             // Сбор статистики трафика стартует вместе с приложением: иначе при
             // закрытой вкладке «Соединения» ничего не копилось.
-            TrafficSampler.shared.attach(engine: engine, tunnel: tunnel)
+            TrafficSampler.shared.attach(engine: engine, tunnel: tunnel, store: store)
         }
         .accentColor(Theme.accent)
         // Смена акцента перерисовывает интерфейс: цвет берётся из статического Theme,
@@ -103,6 +103,14 @@ struct RootView: View {
             // Значок применяем при запуске: iOS хранит выбор сам, поэтому при совпадении
             // вызова не будет и системное окно не появится.
             AppIconSwitcher.apply(prefs.appIcon)
+            // Сторож в расширении уведомляет о возврате сервера — разрешение нужно заранее.
+            if prefs.autoFailover { _ = await SubscriptionAlerts.requestPermission() }
+            // События расширения: баннер из расширения система может не показать,
+            // поэтому дописываем их в журнал и чистим очередь.
+            for event in TunnelEventsStore.read() {
+                LogStore.shared.append("туннель: " + event.title + " — " + event.body)
+            }
+            TunnelEventsStore.clear()
             // Автообновление подписок и наборов правил: фоновых задач iOS не даёт,
             // поэтому проверяем при запуске — и пока приложение открыто, по таймеру.
             await store.autoUpdateIfNeeded()
@@ -120,7 +128,7 @@ extension RootView {
     /// это ожидаемо и в лог просто попадёт ошибка.
     private func autoConnectIfNeeded() async {
         guard prefs.autoConnect, !tunnel.isConnected, let profile = store.selected else { return }
-        guard let config = TunnelSetup.prepare(selected: profile, store: store, rules: rules) else { return }
+        guard let config = TunnelSetup.prepare(selected: profile, store: store, rules: rules, prefs: prefs) else { return }
         TunnelLog.write("autoConnect: \(profile.name)")
         await tunnel.toggle(config: config)
     }

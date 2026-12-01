@@ -9,7 +9,8 @@ import Foundation
 enum TunnelSetup {
     /// Готовый конфиг для `NETunnelProviderProtocol`. nil — собрать не удалось
     /// (Xray, Turnable или цепочка в пул не входят).
-    static func prepare(selected profile: Profile, store: ProfileStore, rules: RuleStore) -> String? {
+    static func prepare(selected profile: Profile, store: ProfileStore, rules: RuleStore,
+                        prefs: Prefs) -> String? {
         var pool = [profile]
         for id in PriorityStore.shared.order where pool.count < 12 {
             guard let next = store.profiles.first(where: { $0.id == id }),
@@ -36,8 +37,30 @@ enum TunnelSetup {
         meta.ports = built.probePorts.reduce(into: [String: Int]()) { result, pair in
             if let tag = built.tags[pair.key] { result[tag] = pair.value }
         }
+        // Порядок переключения: приоритет пользователя, затем остальные серверы пула.
+        var ordered: [String] = []
+        for id in PriorityStore.shared.order {
+            if let tag = built.tags[id], !ordered.contains(tag) { ordered.append(tag) }
+        }
+        for item in pool {
+            if let tag = built.tags[item.id], !ordered.contains(tag) { ordered.append(tag) }
+        }
+        meta.priority = ordered
+        meta.failoverEnabled = prefs.autoFailover
+        meta.failoverProbes = max(1, prefs.failoverProbes)
+        meta.failoverInterval = max(10, prefs.failoverInterval)
         TunnelMeta.write(meta)
         TunnelLog.write("туннель: пул \(pool.count) серверов, селектор \(built.selector)")
         return built.json
+    }
+
+    /// Настройки сторожа меняются на ходу: туннель уже поднят, а правило новое.
+    /// Переписываем мету, не трогая сам конфиг.
+    static func syncFailover(prefs: Prefs) {
+        guard var meta = TunnelMeta.read() else { return }
+        meta.failoverEnabled = prefs.autoFailover
+        meta.failoverProbes = max(1, prefs.failoverProbes)
+        meta.failoverInterval = max(10, prefs.failoverInterval)
+        TunnelMeta.write(meta)
     }
 }

@@ -19,7 +19,11 @@ final class TrafficSampler: ObservableObject {
 
     private weak var engine: DevEngine?
     private weak var tunnel: TunnelController?
+    private weak var store: ProfileStore?
     private var task: Task<Void, Never>?
+    /// Тег, который в прошлый раз был выбран в туннеле: по его смене понимаем,
+    /// что сервер переключил сторож, и подтягиваем выбор в интерфейс.
+    private var lastTunnelTag = ""
 
     private var coreDown: Int64 = 0
     private var coreUp: Int64 = 0
@@ -32,9 +36,10 @@ final class TrafficSampler: ObservableObject {
     /// ядра начинаются с нуля, а накопленное остаётся в базе.
     private var source = ""
 
-    func attach(engine: DevEngine, tunnel: TunnelController? = nil) {
+    func attach(engine: DevEngine, tunnel: TunnelController? = nil, store: ProfileStore? = nil) {
         self.engine = engine
         if let tunnel { self.tunnel = tunnel }
+        if let store { self.store = store }
         guard task == nil else { return }
         task = Task { [weak self] in
             while !Task.isCancelled {
@@ -60,6 +65,16 @@ final class TrafficSampler: ObservableObject {
             down = tunnelStats.downTotal
             up = tunnelStats.upTotal
             activeName = tunnelStats.tagNames[tunnelStats.selectedTag] ?? tunnelStats.selectedTag
+
+            // Сторож в расширении мог переключить сервер: подтягиваем выбор в интерфейс.
+            if tunnelStats.selectedTag != lastTunnelTag {
+                lastTunnelTag = tunnelStats.selectedTag
+                if let store, let meta = TunnelMeta.read(),
+                   let pair = meta.tags.first(where: { $0.value == tunnelStats.selectedTag }),
+                   let id = UUID(uuidString: pair.key), store.selectedID != id {
+                    store.select(id)
+                }
+            }
         } else if engineRunning {
             let clash = await ClashApi.snapshot()
             running = true

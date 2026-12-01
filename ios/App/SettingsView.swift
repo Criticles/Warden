@@ -49,6 +49,9 @@ struct SettingsView: View {
             .onReceive(NotificationCenter.default.publisher(for: .throneOpenLog)) { _ in
                 showLog = true
             }
+            .onChange(of: prefs.autoFailover) { _ in
+                TunnelSetup.syncFailover(prefs: prefs)
+            }
         }
         .navigationViewStyle(.stack)
         // Лист висит на корне: у `.sheet`, приклеенного к Section внутри List, первый показ

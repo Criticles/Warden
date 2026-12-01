@@ -1043,7 +1043,8 @@ struct ProfilesView: View {
         if tunnel.isConnected, let tag = TunnelMeta.read()?.tags[profile.id.uuidString] {
             if await tunnel.switchServer(tag: tag) { return true }
         }
-        guard let config = TunnelSetup.prepare(selected: profile, store: store, rules: rules) else {
+        guard let config = TunnelSetup.prepare(selected: profile, store: store, rules: rules,
+                                               prefs: prefs) else {
             return false
         }
         await tunnel.toggle(config: config)

@@ -53,6 +53,42 @@ struct TunnelStats: Codable {
     }
 }
 
+/// События расширения для приложения: сейчас это возврат сервера после обрыва.
+/// Баннер из расширения система может не показать, поэтому событие всё равно
+/// сохраняем — приложение допишет его в журнал при следующем открытии.
+struct TunnelEvent: Codable, Identifiable {
+    var id = UUID()
+    var at = Date()
+    var title = ""
+    var body = ""
+    var tag = ""
+}
+
+enum TunnelEventsStore {
+    static let fileName = "tunnel-events.json"
+
+    static var url: URL? { Shared.containerURL?.appendingPathComponent(fileName) }
+
+    static func read() -> [TunnelEvent] {
+        guard let url, let data = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([TunnelEvent].self, from: data)) ?? []
+    }
+
+    static func append(_ event: TunnelEvent) {
+        guard let url else { return }
+        var list = read()
+        list.append(event)
+        if list.count > 50 { list = Array(list.suffix(50)) }
+        guard let data = try? JSONEncoder().encode(list) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static func clear() {
+        guard let url else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
 /// Что приложение оставляет расширению: выбранный профиль и имена тегов.
 /// Без этого после перезапуска приложения (а туннель живёт «по требованию»)
 /// интерфейс не знал бы, какой сервер сейчас в работе.
@@ -64,6 +100,12 @@ struct TunnelMeta: Codable {
     var names: [String: String] = [:]
     /// Тег → порт пробного входа в конфиге расширения. Через него меряется задержка.
     var ports: [String: Int] = [:]
+    /// Сторож обрыва живёт в расширении: настройки и порядок переключения передаём ему.
+    var failoverEnabled = false
+    var failoverProbes = 3
+    var failoverInterval = 10
+    /// Теги серверов в порядке приоритета: первый — самый желанный.
+    var priority: [String] = []
 
     static let fileName = "tunnel-meta.json"
 
