@@ -6,6 +6,7 @@ struct ProfilesView: View {
     @EnvironmentObject private var engine: DevEngine
     @EnvironmentObject private var prefs: Prefs
     @EnvironmentObject private var rules: RuleStore
+    @EnvironmentObject private var tunnel: TunnelController
     /// Скорости «на данный момент» — из общего сборщика, те же, что в «Соединениях».
     @ObservedObject private var sampler = TrafficSampler.shared
 
