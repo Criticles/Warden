@@ -529,7 +529,7 @@ final class ProfileStore: ObservableObject {
         }
 
         // Всё, кроме транспорта, берём с UA Throne — как настольный клиент.
-        // Отдельный запрос клиента YPtun остался только для Turnable/WireTurn:
+        // Отдельный запрос клиента WireTurn остался только для Turnable/WireTurn:
         // там панель отдаёт формат, которого больше никому не даёт.
 
         log("  -- Turnable: сначала wireturn (с WARP-обвязкой), затем turnable как дополнение")
@@ -541,19 +541,22 @@ final class ProfileStore: ObservableObject {
         // Движка Turnable в сборке нет, но ключи обязаны быть в списке — с пометкой.
         for format in ["wireturn"] {
             guard let turnableURL = Self.withQuery(url, [("format", format)]) else { continue }
-            do {
-                // Формат Turnable панель отдаёт клиенту YPtun, а не Throne.
-                let text = try await fetch(turnableURL, userAgent: Self.turnableUserAgent).text
-                if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") { continue }
-                log("  формат: \(ProfileParser.describe(text))")
-                added += importParsed(ProfileParser.parse(text: text), folderID: target.id)
-                // Не break: запрашиваем оба формата. wireturn идёт первым, поэтому дедуп по имени
-                // оставляет именно его (в нём есть WG-обвязка), а turnable добавит только те узлы,
-                // которых в wireturn нет — если такие вообще найдутся.
-            } catch {
-                if (error as NSError).code != 422 {
-                    // 422 = у этого пользователя нет узлов в этом формате, это не ошибка.
-                    problems.append("\(format): \(Self.describe(error))")
+            // Сначала клиент WireTurn (как в Android-приложении). Если панель его не знает
+            // и ответила страницей — повторяем запрос клиентом YPtun. 422 значит «узлов нет»,
+            // второй запрос его не изменит.
+            for userAgent in [Self.turnableUserAgent, Self.legacyTurnableUserAgent] {
+                do {
+                    let text = try await fetch(turnableURL, userAgent: userAgent).text
+                    if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") { continue }
+                    log("  формат (\(userAgent)): \(ProfileParser.describe(text))")
+                    added += importParsed(ProfileParser.parse(text: text), folderID: target.id)
+                    break
+                } catch {
+                    if (error as NSError).code == 422 {
+                        // У этого пользователя нет узлов в этом формате — это не ошибка.
+                        break
+                    }
+                    problems.append("\(format) (\(userAgent)): \(Self.describe(error))")
                 }
             }
         }
@@ -698,8 +701,12 @@ final class ProfileStore: ObservableObject {
         return trimmed.isEmpty ? "Throne/1.3.2" : trimmed
     }
 
-    /// Формат Turnable/WireTurn панель отдаёт клиенту YPtun.
-    static var turnableUserAgent: String { "YPtun/3.7.0" }
+    /// Формат Turnable/WireTurn панель отдаёт «своему» клиенту. Основной UA — как у
+    /// WireTurn для Android (`User-Agent: WireTurn/<версия>`), версия — текущий релиз.
+    static var turnableUserAgent: String { "WireTurn/9.15.4" }
+
+    /// Запасной клиент: часть панелей знает только YPtun и отдаёт формат лишь ему.
+    static var legacyTurnableUserAgent: String { "YPtun/3.7.0" }
 
     /// Дополнительные UA из настроек: каждый — отдельный запрос при импорте.
     static var extraUserAgents: [String] {

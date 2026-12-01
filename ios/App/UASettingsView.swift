@@ -61,7 +61,7 @@ struct UASettingsView: View {
                 HStack {
                     Text("WireTurn / Turnable")
                     Spacer()
-                    Text("YPtun/3.7.0 · встроенный").font(.caption).foregroundColor(.secondary)
+                    Text("WireTurn/9.15.4 · встроенный").font(.caption).foregroundColor(.secondary)
                 }
                 HStack {
                     Text("Остальные протоколы")
@@ -71,7 +71,7 @@ struct UASettingsView: View {
             } header: {
                 Text("Где применяется")
             } footer: {
-                Text("Для WireTurn панели отдают серверы только клиенту YPtun — этот UA встроен и не меняется. Остальные запросы идут с основным UA и дополнительными по списку.")
+                Text("Для WireTurn панели отдают серверы клиенту WireTurn — этот UA встроен и не меняется. Если панель его не знает, приложение повторяет запрос клиентом YPtun/3.7.0. Остальные запросы идут с основным UA и дополнительными по списку.")
             }
         }
         .navigationTitle("User-Agent")
