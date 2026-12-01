@@ -174,7 +174,7 @@ struct RoutingView: View {
         } header: {
             Text("Xray")
         } footer: {
-            Text("Какие VLESS-серверы отдавать ядру Xray вместо sing-box: XHTTP он умеет, sing-box — нет.")
+            Text("Серверы с XHTTP работают через ядро Xray: основной движок этот транспорт не поддерживает. Выключено — такие серверы не подключаются.")
         }
     }
 
