@@ -51,18 +51,22 @@ struct WARPSheet: View {
                     Text("Пока WARP включён, приложение проверяет связь каждые 45 секунд. Три неудачи подряд — переход на следующий адрес из списка.")
                 }
 
-                Section {
-                    // Создаёт профиль сразу, но в «Все»: папку назначает «Сохранить».
-                    Button {
-                        Task { await create(assignFolder: false) }
-                    } label: {
-                        HStack {
-                            Text(created == nil ? "Создать WARP" : "Создать ещё один WARP")
-                            Spacer()
-                            if busy { ProgressView() }
+                // Повторное создание убрано: второй WARP из этого окна не нужен,
+                // а случайное нажатие плодило лишние серверы.
+                if created == nil {
+                    Section {
+                        // Создаёт профиль сразу, но в «Все»: папку назначает «Сохранить».
+                        Button {
+                            Task { await create(assignFolder: false) }
+                        } label: {
+                            HStack {
+                                Text("Создать WARP")
+                                Spacer()
+                                if busy { ProgressView() }
+                            }
                         }
+                        .disabled(busy)
                     }
-                    .disabled(busy)
                 }
 
                 Section {

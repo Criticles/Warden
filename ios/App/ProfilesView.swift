@@ -1255,6 +1255,26 @@ struct ProfilesView: View {
     }
 }
 
+/// Полоска выбранного сервера: прямой край слева, скругление справа.
+struct SelectionBar: Shape {
+    var cornerRadius: CGFloat = 2.5
+
+    func path(in rect: CGRect) -> Path {
+        let radius = min(cornerRadius, rect.width, rect.height / 2)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + radius),
+                          control: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
+                          control: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
 /// Строка списка из трёх строк: название, бейдж протокола, флаг страны и выходной IP.
 /// Справа — «Пинг»: после замера на его месте цифра (нажатие повторяет тест),
 /// после теста скорости она поднимается, а под ней появляется скорость.
@@ -1329,13 +1349,13 @@ struct ServerRow: View {
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 16)
-        // Полоска выбранного сервера вместо кружка: у самого края, текст не сдвигается.
+        // Полоска выбранного сервера: во всю высоту строки, слева прямой край,
+        // справа скруглённый. Текст не сдвигается — полоска рисуется поверх.
         .overlay(alignment: .leading) {
             if selected {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                SelectionBar(cornerRadius: 2.5)
                     .fill(Theme.accent)
                     .frame(width: 3)
-                    .padding(.vertical, 7)
             }
         }
     }
