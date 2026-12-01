@@ -789,27 +789,6 @@ final class DevEngine: ObservableObject {
         }
     }
 
-    /// Сколько байт реально проходит через активный сервер: короткая загрузка без записи результата.
-    /// 0 — туннель поднят, но трафик через сервер не идёт (так бывает с WG-эндпоинтами и WARP).
-    func trafficProbe(bytes: Int = 262_144, timeout: Double = 8) async -> Int {
-        guard running else { return 0 }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = timeout
-        configuration.timeoutIntervalForResource = timeout
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.connectionProxyDictionary = Probe.proxySettings(port: proxyPort)
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-        for mirror in Self.speedMirrors {
-            let candidate = mirror.contains("%d")
-                ? mirror.replacingOccurrences(of: "%d", with: String(bytes))
-                : mirror + (mirror.contains("?") ? "&" : "?") + "bytes=" + String(bytes)
-            guard let url = URL(string: candidate) else { continue }
-            if let (data, _) = try? await session.data(from: url) { return data.count }
-        }
-        return 0
-    }
-
     private struct Leg {
         let mbps: Double
         let bytes: Int64

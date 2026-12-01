@@ -55,6 +55,8 @@ struct ProfilesView: View {
     /// Сколько проб подряд не ответило и когда проверяли в прошлый раз.
     @State private var failStreak = 0
     @State private var failoverCheckedAt = Date.distantPast
+    /// Счётчики ядра на прошлой проверке: по разнице видно, ушёл трафик и вернулось ли что-то.
+    @State private var failoverTraffic: (up: Int64, down: Int64)?
     /// Сколько транспортных профилей в текущей серии и запомнить ли ответ.
     @State private var transportCount = 0
     @State private var transportRemember = false
@@ -1112,22 +1114,33 @@ struct ProfilesView: View {
         guard Date().timeIntervalSince(failoverCheckedAt) >= interval else { return }
         failoverCheckedAt = Date()
 
-        let seconds = Double(prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5)
-        // Ступень 1: реальный трафик через сервер. Туннель может быть «поднят» и при этом мёртв —
-        // пинг показывает только задержку до узла, а не то, что через него проходит трафик.
-        let passed = await engine.trafficProbe(bytes: 262_144, timeout: max(4, seconds))
-        if passed > 0 {
+        // Судим по реальному трафику: сколько ушло через сервер и сколько вернулось.
+        let up = sampler.sessionUp
+        let down = sampler.sessionDown
+        let previous = failoverTraffic
+        failoverTraffic = (up, down)
+        guard let previous else { return }
+        let sent = up - previous.up
+        let received = down - previous.down
+        // Ядро перезапускалось и счётчики обнулились — сравнивать нечего.
+        if sent < 0 || received < 0 { return }
+        // Обратка идёт — сервер работает, поводов для пинга нет.
+        if received > 0 {
             failStreak = 0
             return
         }
-        // Ступень 2: трафика нет — пингуем, чтобы понять, жив ли сервер вообще.
+        // Ничего не уходило: судить не о чем, это не обрыв.
+        guard sent >= 16_384 else { return }
+
+        let seconds = Double(prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5)
+        // Ушло, а обратно — ни байта. Проверяем, работает ли сервер вообще.
         let ping = await Probe.timed(port: engine.proxyPort,
                                       timeout: max(3, seconds),
                                       addressOnly: ConfigBuilder.isEndpointProfile(active))
         if ping?.ok == true {
-            // Сервер отвечает, но не пропускает трафик: не переключаемся, только пишем в журнал.
+            // Сервер отвечает, но обратки нет: не переключаемся, только пишем в журнал.
             LogStore.shared.append("отказоустойчивость: «" + active.name
-                                   + "» отвечает на пинг, но трафик не идёт")
+                                   + "» трафик уходит, обратки нет, но сервер отвечает на пинг")
             failStreak = 0
             return
         }
@@ -1266,9 +1279,6 @@ struct ServerRow: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
-                        // Выбранный сервер помечается цветом имени и полоской слева:
-                        // кружок в строке убран.
-                        .foregroundColor(selected ? Theme.accent : Color.primary)
                 }
 
                 HStack(spacing: 6) {
@@ -1311,7 +1321,7 @@ struct ServerRow: View {
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 16)
-        // Полоска выбранного сервера вместо кружка: во всю высоту строки, у самого края.
+        // Полоска выбранного сервера вместо кружка: у самого края, текст не сдвигается.
         .overlay(alignment: .leading) {
             if selected {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
@@ -1320,7 +1330,6 @@ struct ServerRow: View {
                     .padding(.vertical, 7)
             }
         }
-        .background(selected ? Theme.accent.opacity(0.08) : Color.clear)
     }
 
     @ViewBuilder
