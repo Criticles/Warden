@@ -824,6 +824,19 @@ final class DevEngine: ObservableObject {
         append("скорость: \(profile.name) → ↓ " + String(format: "%.1f", mbps) + " Мбит/с через туннель")
     }
 
+    /// Скорость, замеренная расширением через пробный вход сервера: выход не переключался.
+    func setSpeed(_ profile: Profile, mbps: Double, bytes: Int, seconds: Double) {
+        speed[profile.id] = SpeedResult(downMbps: mbps, upMbps: 0,
+                                        bytes: Int64(bytes), seconds: seconds)
+        append("скорость: \(profile.name) → ↓ " + String(format: "%.1f", mbps) + " Мбит/с через туннель")
+    }
+
+    /// Адрес замера для расширения: тот же, что у приложения, чтобы цифры сравнивались.
+    static func speedURL(megabytes: Int) -> String? {
+        guard let base = speedMirrors.first else { return nil }
+        return base + (base.contains("?") ? "&" : "?") + "bytes=" + String(megabytes * 1_000_000)
+    }
+
     /// Записать результат пробы в строку списка, создав её при необходимости.
     private func setBulk(_ profile: Profile, result: ProbeResult) {
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {

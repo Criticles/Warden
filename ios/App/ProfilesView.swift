@@ -1058,6 +1058,36 @@ struct ProfilesView: View {
         return tunnel.isConnected || tunnel.isConnecting
     }
 
+    /// WARP в системном туннеле: эндпоинты «протухают», поэтому переписываем профиль
+    /// на следующий и перезапускаем туннель, пока какой-нибудь не ответит.
+    private func tunnelWARP(_ profile: Profile) async -> Profile? {
+        var current = profile
+        for _ in 0..<4 {
+            await tunnelPing(current)
+            if engine.bulk.first(where: { $0.id == current.id })?.result?.ok == true { return current }
+            guard let account = WARPCreator.account(from: current.payload) else { return nil }
+            let start = WARPCreator.endpointIndex(in: current.payload)
+            let endpoint = WARPCreator.endpoints[(start + 1) % WARPCreator.endpoints.count]
+            store.updateWARP(profile: current,
+                             payload: WARPCreator.payload(account: account, endpoint: endpoint),
+                             endpoint: endpoint)
+            guard let updated = store.profiles.first(where: { $0.id == profile.id }) else { return nil }
+            current = updated
+            // Новый эндпоинт — это другой конфиг, значит туннель перезапускаем.
+            await tunnel.toggle()
+            guard let config = TunnelSetup.prepare(selected: updated, store: store,
+                                                   rules: rules, prefs: prefs) else { return nil }
+            await tunnel.toggle(config: config)
+            var up = false
+            for _ in 0..<40 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                if tunnel.isConnected { up = true; break }
+            }
+            if !up { return nil }
+        }
+        return nil
+    }
+
     /// Пинг через расширение: у каждого сервера свой пробный вход внутри туннеля,
     /// поэтому замер идёт именно через этот сервер, а не через активный.
     private func tunnelPing(_ profile: Profile) async {
@@ -1082,7 +1112,15 @@ struct ProfilesView: View {
         // Основной путь — системный туннель: только он живёт, когда приложение в фоне.
         if await startTunnel(for: profile) {
             probeLine = "определяю выход…"
-            await tunnelPing(profile)
+            // WARP: эндпоинты Cloudflare «протухают» — в туннеле перебираем их перезапуском.
+            if WARPCreator.isWARP(profile), prefs.autoEndpoint {
+                if await tunnelWARP(profile) == nil {
+                    probeLine = "ни один эндпоинт WARP не ответил"
+                    return
+                }
+            } else {
+                await tunnelPing(profile)
+            }
             probeLine = ""
             return
         }
@@ -1312,7 +1350,24 @@ struct ProfilesView: View {
         if tunnel.isConnected {
             guard let profile = store.selected else { return }
             let megabytes = prefs.speedMegabytes > 0 ? prefs.speedMegabytes : 10
-            Task { await engine.measureTunnelSpeed(profile: profile, megabytes: megabytes) }
+            let others = visible.filter { $0.id != profile.id }
+            Task {
+                // Активный сервер — загрузкой через системный туннель.
+                await engine.measureTunnelSpeed(profile: profile, megabytes: megabytes)
+                guard !others.isEmpty, let url = DevEngine.speedURL(megabytes: megabytes) else { return }
+                // Остальные — своим пробным входом: выход не переключаем, трафик не рвём.
+                for item in others {
+                    guard let tag = TunnelMeta.read()?.tags[item.id.uuidString] else { continue }
+                    let reply = await tunnel.send(["cmd": "speed", "tag": tag,
+                                                   "url": url, "timeout": 120_000],
+                                                  timeout: 135)
+                    guard let reply, reply["ok"] as? Bool == true else { continue }
+                    engine.setSpeed(item,
+                                    mbps: (reply["mbps"] as? NSNumber)?.doubleValue ?? 0,
+                                    bytes: (reply["bytes"] as? NSNumber)?.intValue ?? 0,
+                                    seconds: (reply["seconds"] as? NSNumber)?.doubleValue ?? 0)
+                }
+            }
             return
         }
         engine.runSpeedAll(profiles: visible)

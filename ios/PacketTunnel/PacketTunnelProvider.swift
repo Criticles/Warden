@@ -339,6 +339,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             reply["countryCode"] = result?.countryCode ?? ""
             reply["error"] = result?.error ?? ""
             return Self.json(reply)
+        case "speed":
+            // Замер скорости через пробный вход конкретного сервера: выход не переключаем.
+            let tag = object["tag"] as? String ?? ""
+            guard let port = TunnelMeta.read()?.ports[tag] else {
+                return Self.json(["ok": false, "error": "нет пробного входа"])
+            }
+            let url = object["url"] as? String ?? "https://speed.cloudflare.com/__down?bytes=10000000"
+            let limit = max(10.0, Double(timeout) / 1000)
+            let measured = await Self.measureSpeed(port: port, url: url, limit: limit)
+            var reply: [String: Any] = ["ok": measured != nil]
+            reply["mbps"] = measured?.mbps ?? 0
+            reply["bytes"] = measured?.bytes ?? 0
+            reply["seconds"] = measured?.seconds ?? 0
+            return Self.json(reply)
         case "stats":
             await refreshStats()
             guard let url = TunnelStats.url, let data = try? Data(contentsOf: url) else { return nil }
@@ -346,6 +360,24 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         default:
             return nil
         }
+    }
+
+    /// Скачивание через локальный вход: меряем, сколько пришло за отведённое время.
+    private static func measureSpeed(port: Int, url: String,
+                                     limit: Double) async -> (mbps: Double, bytes: Int, seconds: Double)? {
+        guard let target = URL(string: url) else { return nil }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = Probe.proxySettings(port: port)
+        configuration.timeoutIntervalForRequest = limit
+        configuration.timeoutIntervalForResource = limit
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: configuration)
+        let clock = Date()
+        guard let (data, response) = try? await session.data(from: target),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              data.count > 50_000 else { return nil }
+        let seconds = max(Date().timeIntervalSince(clock), 0.05)
+        return (Double(data.count) * 8 / seconds / 1_000_000, data.count, seconds)
     }
 
     private static func json(_ object: [String: Any]) -> Data? {
