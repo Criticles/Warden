@@ -1086,8 +1086,11 @@ struct ProfilesView: View {
             probeLine = ""
             return
         }
-        // Туннель не поднялся (нет entitlement — например, сборка в LiveContainer):
-        // работаем ядром внутри приложения, как раньше.
+        // Туннель не поднялся (нет права на сетевой туннель — например, бесплатная подпись):
+        // работаем ядром внутри приложения и говорим об этом прямо, чтобы не гадать.
+        if !tunnel.statusText.isEmpty {
+            LogStore.shared.append("туннель недоступен: " + tunnel.statusText)
+        }
         engine.start(profile: profile, pool: store.profiles, plan: rules.plan,
                      quickPlan: rules.quickPlan,
                      ruleSetPaths: rules.ruleSetPaths(),
@@ -1119,6 +1122,10 @@ struct ProfilesView: View {
 
         // Соединение, которое не поднялось, не оставляем «висящим» в статусе.
         if working == nil, engine.running { engine.stop() }
+        // В локальном режиме пишем это в статус: иначе непонятно, почему VPN не поднялся.
+        if engine.running, probeLine.isEmpty, !tunnel.isConnected {
+            probeLine = "локальный режим: системный VPN недоступен"
+        }
     }
 
     /// Раз в 45 секунд смотрим, живёт ли WARP. Три неудачи подряд — переезжаем на другой эндпоинт.
