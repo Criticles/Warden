@@ -81,7 +81,7 @@ docs/                       заметки: сборка/подпись, экр�
 |---|---|
 | UA `v2rayNG/1.8.5` | base64-список ссылок (vless, hysteria2) |
 | UA `Throne/1.1.0` | смешанный ответ: ссылки + JSON-конфиг sing-box (появляются Mieru и WG) |
-| UA `YPtun/3.7.0` | base64-список с `amneziawg://` |
+| UA `WireTurn/9.15.4` | base64-список с `amneziawg://` |
 | `?format=wireturn` | массив `{kernelConfig, wgConfig} `— профили WireTurn |
 
 Дедупликация идёт по «личности сервера» (протокол + хост + порт), поэтому один и тот же
