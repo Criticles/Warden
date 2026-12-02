@@ -58,8 +58,10 @@
 
 ```bash
 git add -A && git commit -m "..." && git push origin main
+gh workflow run iOS --ref main   # пуш не всегда создаёт прогон: запускаем руками
 gh run list -L 1
 gh run download <run_id> -n Throne-unsigned -D dist/run_<sha>
+gh run download <run_id> -n ThroneLC-unsigned -D dist/run_<sha>
 ```
 
 Компиляция только в CI (`macos-15`, ~5–12 минут): локального Xcode нет. Синтаксис Swift
