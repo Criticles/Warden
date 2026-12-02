@@ -27,3 +27,8 @@ Pods/
 # macOS / Windows
 .DS_Store
 Thumbs.db
+
+# Ключи и запросы сертификатов — только локально
+signing/
+*.key
+*.certSigningRequest
