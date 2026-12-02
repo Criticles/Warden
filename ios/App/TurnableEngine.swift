@@ -21,9 +21,10 @@ final class TurnableEngine: NSObject, LibboxLibboxLogSinkProtocol {
     }
 
     /// Каталог и неинтерактивный режим (капчи без браузера). Вызывать до старта.
-    static func prepare(basePath: URL) throws {
+    /// `debug` — подробный журнал транспорта, тумблер в настройках «Ядра».
+    static func prepare(basePath: URL, debug: Bool = false) throws {
         var error: NSError?
-        let ok = LibboxTurnableSetup(basePath.path, &error)
+        let ok = LibboxTurnableSetup(basePath.path, debug, &error)
         try raise(ok, error)
         TunnelLog.write("turnable: биндинг в ядре \(LibboxVersion())")
     }

@@ -120,7 +120,11 @@ final class TrafficMonitor: ObservableObject {
         let saved = UserDefaults.standard
         self.lastUpTotal = Int64(saved.double(forKey: Self.lastUpKey))
         self.lastDownTotal = Int64(saved.double(forKey: Self.lastDownKey))
-        guard let url = URL(string: "ws://127.0.0.1:\(ClashApi.port)/traffic") else { return }
+        // Clash API закрыт секретом: для вебсокета он передаётся параметром, заголовки
+        // URLSessionWebSocketTask на старте соединения не гарантированы.
+        guard let url = URL(string: "ws://127.0.0.1:\(ClashApi.port)/traffic?\(ClashSecret.queryToken)") else {
+            return
+        }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [:]
         let session = URLSession(configuration: configuration)

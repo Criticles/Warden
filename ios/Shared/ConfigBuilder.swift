@@ -829,6 +829,9 @@ enum ConfigBuilder {
             "experimental": [
                 "clash_api": [
                     "external_controller": "127.0.0.1:\(clashPort)",
+                    // Без секрета любой процесс на телефоне может читать соединения и
+                    // переключать outbound через loopback.
+                    "secret": ClashSecret.value,
                 ],
             ],
         ]
@@ -907,7 +910,12 @@ enum ConfigBuilder {
     /// Clash API нужен не только для параллельного пинга: живой трафик и список соединений
     /// тоже берутся из него, поэтому он включён в любом dev-конфиге.
     private static func clashAPI() -> [String: Any] {
-        ["clash_api": ["external_controller": "127.0.0.1:\(clashPort)"]]
+        [
+            "clash_api": [
+                "external_controller": "127.0.0.1:\(clashPort)",
+                "secret": ClashSecret.value,
+            ],
+        ]
     }
 
     private static func inbound() -> [String: Any] {
@@ -1495,6 +1503,9 @@ enum ConfigBuilder {
         if clash["external_controller"] == nil {
             clash["external_controller"] = "127.0.0.1:\(clashPort)"
         }
+        // Секрет задаём всегда, даже если он был в пользовательском конфиге: клиент ходит
+        // к API только со своим значением, чужое привело бы к 401 на всех запросах.
+        clash["secret"] = ClashSecret.value
         experimental["clash_api"] = clash
         config["experimental"] = experimental
         return config

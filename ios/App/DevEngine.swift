@@ -1005,7 +1005,8 @@ final class DevEngine: ObservableObject {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("libbox-temp", isDirectory: true)
 
         // Транспорт Turnable готовим один раз: каталог + неинтерактивный режим (капчи без браузера).
-        try? TurnableEngine.prepare(basePath: base)
+        try? TurnableEngine.prepare(basePath: base,
+                                   debug: UserDefaults.standard.bool(forKey: "prefs.coreDebug"))
 
         // В приложении лимит памяти расширения не нужен: LibboxSetMemoryLimit из API убран,
         // а SetupOptions памяти не касается — ведём себя как обычный клиент.

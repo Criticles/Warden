@@ -313,6 +313,9 @@ struct SettingsView: View {
             } label: {
                 Label("Лицензии и исходники", systemImage: "doc.text")
             }
+            Toggle(isOn: $prefs.coreDebug) {
+                Label("Подробный журнал транспорта", systemImage: "ladybug")
+            }
         } header: {
             Text("Ядро и данные")
         } footer: {

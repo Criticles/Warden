@@ -226,6 +226,11 @@ final class Prefs: ObservableObject {
     @Published var failoverInterval: Int {
         didSet { defaults.set(failoverInterval, forKey: "prefs.failoverInterval") }
     }
+    /// Подробный журнал транспорта Turnable: профили, ответы VK, отпечаток браузера.
+    /// По умолчанию выключен — в отладке видно лишнее (в том числе параметры конфигурации).
+    @Published var coreDebug: Bool {
+        didSet { defaults.set(coreDebug, forKey: "prefs.coreDebug") }
+    }
     /// Уведомлять, если системный туннель упал сам.
     @Published var notifyTunnelDrop: Bool {
         didSet { defaults.set(notifyTunnelDrop, forKey: "prefs.notifyTunnelDrop") }
@@ -316,6 +321,7 @@ final class Prefs: ObservableObject {
         pingConcurrency = defaults.object(forKey: "prefs.pingConcurrency") as? Int ?? 0
         autoFailover = defaults.object(forKey: "prefs.autoFailover") as? Bool ?? false
         failoverProbes = defaults.object(forKey: "prefs.failoverProbes") as? Int ?? 3
+        coreDebug = defaults.object(forKey: "prefs.coreDebug") as? Bool ?? false
         failoverInterval = defaults.object(forKey: "prefs.failoverInterval") as? Int ?? 10
         notifyTunnelDrop = defaults.object(forKey: "prefs.notifyTunnelDrop") as? Bool ?? true
         menuStyle = MenuStyle(rawValue: defaults.string(forKey: "prefs.menuStyle") ?? "") ?? .tabs

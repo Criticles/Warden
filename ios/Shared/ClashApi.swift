@@ -14,15 +14,30 @@ enum ClashApi {
         return URLSession(configuration: configuration)
     }()
 
-    /// Отвечает ли Clash API: ядро поднимает его вместе с сервисом, но не мгновенно.
-    static func version() async -> String? {
-        guard let url = URL(string: "http://127.0.0.1:\(port)/version") else { return nil }
-        guard let (data, response) = try? await session.data(from: url),
+    /// Запрос к Clash API с секретом: без него ядро отвечает 401.
+    private static func request(_ url: URL, method: String = "GET") -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        for (key, value) in ClashSecret.authorization {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        return request
+    }
+
+    /// Ответ Clash API: только 200 и разобранный JSON, иначе nil.
+    private static func json(_ req: URLRequest) async -> [String: Any]? {
+        guard let (data, response) = try? await session.data(for: req),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let parsed = try? JSONSerialization.jsonObject(with: data),
               let object = parsed as? [String: Any]
         else { return nil }
-        return object["version"] as? String
+        return object
+    }
+
+    /// Отвечает ли Clash API: ядро поднимает его вместе с сервисом, но не мгновенно.
+    static func version() async -> String? {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/version") else { return nil }
+        return await json(request(url))?["version"] as? String
     }
 
     /// Задержка outbound по тегу: ядро само делает запрос по указанному url через этот сервер.
@@ -37,14 +52,11 @@ enum ClashApi {
             URLQueryItem(name: "url", value: target),
             URLQueryItem(name: "timeout", value: String(timeout)),
         ]
-        guard let url = components.url else { return nil }
-        guard let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let parsed = try? JSONSerialization.jsonObject(with: data),
-              let object = parsed as? [String: Any]
+        guard let url = components.url,
+              let answer = await json(request(url))
         else { return nil }
-        if let delay = object["delay"] as? Int, delay > 0 { return delay }
-        if let delay = object["delay"] as? Double, delay > 0 { return Int(delay) }
+        if let delay = answer["delay"] as? Int, delay > 0 { return delay }
+        if let delay = answer["delay"] as? Double, delay > 0 { return Int(delay) }
         return nil
     }
 
@@ -52,11 +64,10 @@ enum ClashApi {
     /// Так расширение переключает сервер, не перезапуская ядро и не рвя туннель.
     static func select(tag: String, in selector: String) async -> Bool {
         guard let url = URL(string: "http://127.0.0.1:\(port)/proxies/\(selector)") else { return false }
-        var request = URLRequest(url: url)
-        request.httpMethod = "PUT"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["name": tag])
-        guard let (_, response) = try? await session.data(for: request) else { return false }
+        var req = request(url, method: "PUT")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["name": tag])
+        guard let (_, response) = try? await session.data(for: req) else { return false }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         return code == 200 || code == 204
     }
@@ -64,11 +75,7 @@ enum ClashApi {
     /// Какой тег сейчас выбран в селекторе.
     static func selected(in selector: String) async -> String? {
         guard let url = URL(string: "http://127.0.0.1:\(port)/proxies/\(selector)") else { return nil }
-        guard let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        else { return nil }
-        return object["now"] as? String
+        return await json(request(url))?["now"] as? String
     }
 
     /// Активное соединение: как в списке настольного клиента — адрес, откуда, протокол,
@@ -126,15 +133,12 @@ enum ClashApi {
         guard let url = URL(string: "http://127.0.0.1:\(port)/connections") else {
             return ([], Totals())
         }
-        guard let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let parsed = try? JSONSerialization.jsonObject(with: data),
-              let object = parsed as? [String: Any],
-              let list = object["connections"] as? [[String: Any]]
+        guard let answer = await json(request(url)),
+              let list = answer["connections"] as? [[String: Any]]
         else { return ([], Totals()) }
 
-        let totals = Totals(download: int64Value(object["downloadTotal"]),
-                            upload: int64Value(object["uploadTotal"]))
+        let totals = Totals(download: int64Value(answer["downloadTotal"]),
+                            upload: int64Value(answer["uploadTotal"]))
 
         let items = list.map { item in
             let metadata = item["metadata"] as? [String: Any] ?? [:]

@@ -35,11 +35,15 @@ var (
 )
 
 // TurnableSetup готовит транспорт: неинтерактивный режим (браузера для капчи на iOS нет).
-func TurnableSetup(basePath string) error {
+//
+// debug включает подробный журнал Turnable: какой профиль отправлен, ответы VK,
+// отпечаток браузера. По умолчанию выключен — в отладочном выводе видно лишнее,
+// в том числе параметры конфигурации сервера, а журнал доступен пользователю.
+func TurnableSetup(basePath string, debug bool) error {
 	config.Options.Interactive = false
-	// 0.8.7 решает капчу VK по отпечатку браузера (canvas/audio/GPU/шрифты). Debug нужен,
-	// чтобы в журнале было видно, какой профиль отправлен и почему VK ответил ERROR_LIMIT.
-	common.SetLogLevel(int(slog.LevelDebug))
+	level := slog.LevelInfo
+	if debug { level = slog.LevelDebug }
+	common.SetLogLevel(int(level))
 	_ = basePath
 	return nil
 }

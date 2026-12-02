@@ -73,20 +73,16 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         ITSAppUsesNonExemptEncryption: false
-        # Проверка трафика ходит по HTTP: ip-api отдаёт гео только так, а generate_204 по HTTP —
-        # это ровно один RTT, без TLS. Без исключений ATS iOS возвращает -1022 на любой http.
         # QR-импорт: камера нужна только для сканирования ссылки подписки.
         NSCameraUsageDescription: "Камера нужна, чтобы импортировать подписку или сервер по QR-коду."
         CFBundleURLTypes:
           - CFBundleURLName: com.criticles.throne
             CFBundleURLSchemes:
               - throne
+        # Открытых HTTP-запросов нет: гео и проверка выхода идут по HTTPS
+        # (Cloudflare trace, ipinfo.io, ipwho.is), Clash API — loopback.
         NSAppTransportSecurity:
-          NSExceptionDomains:
-            ip-api.com:
-              NSExceptionAllowsInsecureHTTPLoads: true
-            cp.cloudflare.com:
-              NSExceptionAllowsInsecureHTTPLoads: true
+          NSAllowsLocalNetworking: true
     entitlements:
       path: App/Throne.entitlements
       properties:
@@ -140,12 +136,10 @@ targets:
           - CFBundleURLName: com.criticles.throne.lc
             CFBundleURLSchemes:
               - thronelc
+        # Открытых HTTP-запросов нет: гео и проверка выхода идут по HTTPS
+        # (Cloudflare trace, ipinfo.io, ipwho.is), Clash API — loopback.
         NSAppTransportSecurity:
-          NSExceptionDomains:
-            ip-api.com:
-              NSExceptionAllowsInsecureHTTPLoads: true
-            cp.cloudflare.com:
-              NSExceptionAllowsInsecureHTTPLoads: true
+          NSAllowsLocalNetworking: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.criticles.throne.lc

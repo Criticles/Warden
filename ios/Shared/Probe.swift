@@ -68,7 +68,8 @@ struct ProbeResult {
 /// Проверка выхода в интернет через локальный mixed-инбаунд ядра.
 enum Probe {
     /// Основной источник — Cloudflare trace: отдаёт `ip=` и `loc=`, живёт на CDN,
-    /// не отвечает 502 и не требует ключей. ipinfo/ip-api — только резерв.
+    /// не отвечает 502 и не требует ключей. Резерв — ipinfo.io и ipwho.is, оба по HTTPS:
+    /// открытых HTTP-запросов в приложении нет, исключений ATS не требуется.
     ///
     /// `addressOnly` — ходить по IP-литералу `https://1.1.1.1/cdn-cgi/trace`, вообще без DNS.
     /// Нужно для WireGuard: там домен обязан резолвить сам клиент, а системный резолвер на
@@ -84,7 +85,7 @@ enum Probe {
 
         var result = await ask("https://ipinfo.io/json", port: port, started: Date())
         if !result.ok {
-            let reserve = await ask("http://ip-api.com/json/?fields=status,country,countryCode,city,isp,query&lang=ru",
+            let reserve = await ask("https://ipwho.is/?fields=success,ip,country,country_code,city,connection",
                                     port: port, started: Date())
             if reserve.ok { result = reserve }
         }
@@ -237,13 +238,17 @@ enum Probe {
                                    isp: json["isp"] as? String,
                                    millis: millis)
             }
+            // ipinfo.io отдаёт код страны в `country`, ipwho.is — в `country_code`;
+            // провайдера второй кладёт во вложенный `connection`.
             if let ip = json["ip"] as? String {
-                let code = json["country"] as? String
+                let code = (json["country_code"] as? String) ?? (json["country"] as? String)
+                let provider = (json["connection"] as? [String: Any])?["isp"] as? String
+                    ?? (json["org"] as? String)
                 return ProbeResult(ok: true, ip: ip,
-                                   country: code,
+                                   country: json["country"] as? String,
                                    countryCode: code,
                                    city: json["city"] as? String,
-                                   isp: json["org"] as? String,
+                                   isp: provider,
                                    millis: millis)
             }
             return ProbeResult(ok: false, error: "ответ без адреса")
