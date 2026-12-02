@@ -32,3 +32,6 @@ Thumbs.db
 signing/
 *.key
 *.certSigningRequest
+
+# Сборочные артефакты и скачанные заголовки — только локально
+dist/
