@@ -308,6 +308,11 @@ struct SettingsView: View {
             } label: {
                 Label("Резервная копия", systemImage: "externaldrive")
             }
+            NavigationLink {
+                LicensesView()
+            } label: {
+                Label("Лицензии и исходники", systemImage: "doc.text")
+            }
         } header: {
             Text("Ядро и данные")
         } footer: {

@@ -157,5 +157,26 @@ cd ios && xcodegen generate && xcodebuild -scheme Throne -destination 'generic/p
 
 ## Лицензия
 
-GPL-3.0, как у Throne и sing-box. Ядра: `throneproj/sing-box` (GPL-3.0),
-`throneproj/xray-core` (MPL-2.0), `TheAirBlow/Turnable` (MIT).
+Проект распространяется под **GNU GPL v3.0 или более поздней версии** — полный текст в
+[LICENSE](LICENSE). Это не выбор вкуса: ядро libbox линкуется в приложение статически, поэтому
+производная работа обязана оставаться под GPL.
+
+Компоненты и их условия:
+
+- `throneproj/sing-box` (форк sing-box, пин `183cf75`) — **GPL-3.0-or-later**. Дополнительное
+  условие автора sing-box: производная работа не вправе использовать имя sing-box или намекать
+  на связь с ним без согласия.
+- `throneproj/xray-core` — **MPL-2.0**, файлы не изменялись.
+- `TheAirBlow/Turnable` v0.8.7 — **GPL-2.0**.
+- настольный Throne (`throneproj/Throne`) — **GPL-3.0**: иконка и значения конфигурации
+  по умолчанию взяты оттуда.
+- Swift-код приложения — GPL-3.0, правообладатель: автор проекта.
+
+Подробная атрибуция — [NOTICE.md](NOTICE.md), правила и ограничения (в том числе почему
+публикация в App Store конфликтует с GPL) — [docs/licensing.md](docs/licensing.md).
+
+Проект не одобрен и не аффилирован с sing-box, Xray-core и Throne: он лишь использует их
+код и идеи на условиях их лицензий. Название «Throne» — отсылка к проекту-основе, права на
+него лицензии не передают.
+
+Исходный код: https://github.com/Criticles/throne
