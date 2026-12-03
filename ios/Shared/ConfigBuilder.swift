@@ -37,6 +37,9 @@ enum ConfigBuilder {
     static let wireturnPort = 9000
     /// Локальный Clash API: через него замеряем задержку каждого сервера параллельно.
     static let clashPort = 19090
+    /// Порт Clash API у ядра в расширении: отдельный, чтобы туннель и ядро приложения
+    /// могли жить одновременно без «address already in use».
+    static let clashPortTunnel = 19091
     /// Первый порт «пробных» инбаундов: у каждого сервера живого конфига свой вход,
     /// правило маршрута гонит его трафик строго в этот сервер. Через них пинг считается
     /// по прогретому соединению — это RTT, а не «хендшейк + запрос».
@@ -317,10 +320,21 @@ enum ConfigBuilder {
             "strict_route": false,
             "stack": stack,
         ]
-        let mixed = inbounds.first ?? [:]
+        // mixed-вход приложения (127.0.0.1:7891) в туннель не переносим: когда ядро
+        // в приложении ещё живо (серия проверок), оно уже держит этот порт, и запуск
+        // туннеля падал с «bind: address already in use». Внутри туннеля нужен только tun
+        // и пробные входы.
         let rest = Array(inbounds.dropFirst())
-        inbounds = mixed.isEmpty ? [tun] + rest : [tun, mixed] + rest
+        inbounds = [tun] + rest
         config["inbounds"] = inbounds
+
+        // Clash API расширения — на своём порту, иначе конфликт с ядром приложения.
+        if var experimental = config["experimental"] as? [String: Any],
+           var clash = experimental["clash_api"] as? [String: Any] {
+            clash["external_controller"] = "127.0.0.1:\(clashPortTunnel)"
+            experimental["clash_api"] = clash
+            config["experimental"] = experimental
+        }
 
         var outbounds = config["outbounds"] as? [[String: Any]] ?? []
         var route = config["route"] as? [String: Any] ?? [:]

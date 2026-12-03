@@ -3,7 +3,13 @@ import Foundation
 /// Локальный Clash API ядра: единственный способ узнать задержку конкретного outbound,
 /// не перезапуская ядро. Слушает 127.0.0.1:19090 (см. `ConfigBuilder.clashPort`).
 enum ClashApi {
-    static var port: Int { ConfigBuilder.clashPort }
+    /// Порт зависит от того, кто сейчас держит конфиг: ядро приложения или туннель.
+    /// Признак пишет TunnelController при смене статуса VPN.
+    static var port: Int {
+        UserDefaults.standard.bool(forKey: "tunnel.active")
+            ? ConfigBuilder.clashPortTunnel
+            : ConfigBuilder.clashPort
+    }
 
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral

@@ -202,6 +202,8 @@ final class TunnelController: ObservableObject {
         let connected = connection.status == .connected
         isConnecting = connection.status == .connecting || connection.status == .reasserting
         LinkState.shared.tunnelConnected = connected
+        // Приложение читает Clash API по этому признаку: у туннеля свой порт.
+        UserDefaults.standard.set(connected, forKey: "tunnel.active")
         if wasConnected, !connected, !userStopped {
             notifyDrop()
         }

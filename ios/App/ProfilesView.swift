@@ -1142,6 +1142,8 @@ struct ProfilesView: View {
 
     private func connect(_ profile: Profile) async {
         store.select(profile.id)
+        // Ядро в приложении держит 127.0.0.1:7891 и 19090 — туннель на них не встанет.
+        if engine.running { engine.stop() }
         // Основной путь — системный туннель: только он живёт, когда приложение в фоне.
         if await startTunnel(for: profile) {
             probeLine = "определяю выход…"
