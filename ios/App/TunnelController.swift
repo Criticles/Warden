@@ -96,7 +96,7 @@ final class TunnelController: ObservableObject {
         proto.serverAddress = "127.0.0.1"
         proto.providerConfiguration = [Shared.configKey: payload]
         manager.protocolConfiguration = proto
-        manager.localizedDescription = "Throne"
+        manager.localizedDescription = "Warden"
         manager.isEnabled = true
         // Always-on: iOS сам поднимает туннель при появлении сети и перезапускает его
         // после падения. Без on-demand VPN остаётся выключенным до ручного включения.
@@ -172,7 +172,7 @@ final class TunnelController: ObservableObject {
     private func notifyDrop() {
         guard UserDefaults.standard.object(forKey: "prefs.notifyTunnelDrop") as? Bool ?? true else { return }
         let content = UNMutableNotificationContent()
-        content.title = "Throne"
+        content.title = "Warden"
         content.body = "Системный VPN отключился. Откройте приложение, чтобы поднять его снова."
         content.sound = .default
         let request = UNNotificationRequest(identifier: "throne.tunnelDrop." + UUID().uuidString,

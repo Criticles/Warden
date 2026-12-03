@@ -283,7 +283,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static func notifyReturn(name: String, tag: String) {
         TunnelLog.write("возврат: " + name + " снова отвечает")
         let content = UNMutableNotificationContent()
-        content.title = "Throne"
+        content.title = "Warden"
         content.body = "«" + name + "» снова отвечает"
         content.sound = .default
         let request = UNNotificationRequest(identifier: "throne.return." + tag + "." + UUID().uuidString,

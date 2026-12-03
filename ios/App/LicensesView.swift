@@ -13,7 +13,7 @@ struct LicensesView: View {
             VStack(alignment: .leading, spacing: 18) {
                 block(title: "Приложение",
                       body: """
-                      Throne for iOS — клиент для iPhone на ядре ThroneCore.
+                      Warden for iOS — клиент для iPhone на ядре ThroneCore.
                       © 2026 Egor Komarov.
                       Лицензия: GNU GPL v3.0 или более поздняя версия.
                       """)
@@ -39,7 +39,7 @@ struct LicensesView: View {
 
                 block(title: "Отношение к проектам-основам",
                       body: """
-                      Приложение не одобрено и не аффилировано с sing-box, Xray-core и Throne: оно лишь использует их код на условиях их лицензий. Название «Throne» — отсылка к проекту-основе; права на название лицензии не передают.
+                      Приложение не одобрено и не аффилировано с sing-box, Xray-core и Throne: оно лишь использует их код на условиях их лицензий. Название «Warden» выбрано независимо, чтобы клиент нельзя было спутать с приложениями проекта Throne.
                       """)
 
                 block(title: "Без гарантий",

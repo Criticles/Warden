@@ -85,7 +85,7 @@ struct SideMenuRoot: View {
 
     private var panel: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Throne")
+            Text("Warden")
                 .font(.system(size: 20, weight: .bold))
                 .padding(.horizontal, 16)
                 .padding(.top, 18)
@@ -226,7 +226,7 @@ struct AboutView: View {
                 } header: {
                     Text("Приложение")
                 } footer: {
-                    Text("Throne для iOS. Ядро — sing-box (форк throneproj) и Turnable как транспорт.")
+                    Text("Warden для iOS. Ядро — sing-core на базе sing-box (форк throneproj) и Turnable как транспорт.")
                 }
             }
             .listStyle(.insetGrouped)

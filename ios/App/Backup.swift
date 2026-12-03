@@ -30,7 +30,7 @@ enum Backup {
         else { return nil }
 
         let root: [String: Any] = [
-            "app": "Throne",
+            "app": "Warden",
             "version": version,
             "date": ISO8601DateFormatter().string(from: Date()),
             "payload": plist.base64EncodedString(),
