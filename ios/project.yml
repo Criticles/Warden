@@ -32,7 +32,7 @@ settings:
     "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
     # Версию и номер сборки подставляет CI: TestFlight требует уникальный CFBundleVersion
     # у каждой загрузки, поэтому он собирается из номера прогона.
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     # DEVELOPMENT_TEAM не задаём здесь: для неподписанной сборки он не нужен,
     # а для подписи CI передаёт его аргументом (см. .github/workflows/ios.yml).
