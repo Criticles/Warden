@@ -351,12 +351,29 @@ struct ProfilesView: View {
                         .foregroundColor(.secondary)
                 }
                 Spacer(minLength: 0)
-                PowerButton(on: engine.running || tunnel.isConnected, busy: engine.bulkRunning) {
+                PowerButton(on: engine.running || tunnel.isActive,
+                            busy: engine.bulkRunning || tunnel.isConnecting) {
                     Task { await toggle() }
                 }
                 .disabled(engine.bulkRunning)
             }
             .padding(.vertical, 6)
+
+            // Пока VPN поднимается или уже поднят, отключение должно быть на видном месте:
+            // кнопка питания не всегда очевидна, а из системных настроек выходят не все.
+            if tunnel.isActive {
+                Button(role: .destructive) {
+                    Task { await toggle() }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "stop.circle.fill")
+                        Text("Отключить VPN").font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 0)
+                        Text(tunnel.statusText).font(.caption).foregroundColor(.secondary)
+                    }
+                }
+                .disabled(tunnel.busy)
+            }
 
             if let error = engine.lastError, !engine.running, !error.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
@@ -1106,7 +1123,17 @@ struct ProfilesView: View {
 
     /// Один пинг: через туннель, если он поднят, иначе своим ядром.
     private func ping(_ profile: Profile) {
+        if tunnel.isConnecting {
+            probeLine = "туннель поднимается — дождитесь «Подключено»"
+            return
+        }
         if tunnel.isConnected {
+            // Пробный вход существует только у серверов пула туннеля (выбранный + приоритетные).
+            // Раньше на «чужой» сервер пинг молча ничего не делал.
+            guard TunnelMeta.read()?.tags[profile.id.uuidString] != nil else {
+                probeLine = "\(profile.name): вне пула туннеля — подключитесь к нему или добавьте в приоритет"
+                return
+            }
             Task { await tunnelPing(profile) }
         } else {
             engine.runCheck(profile: profile)

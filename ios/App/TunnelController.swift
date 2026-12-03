@@ -8,6 +8,9 @@ import UserNotifications
 final class TunnelController: ObservableObject {
     @Published private(set) var statusText = "Не настроено"
     @Published private(set) var isConnected = false
+    /// Туннель в процессе поднятия. Нужен интерфейсу: иначе кнопка питания выглядит
+    /// выключенной, пока VPN висит в «Подключение…», и нажать «отключить» негде.
+    @Published private(set) var isConnecting = false
     @Published private(set) var busy = false
     @Published private(set) var coreVersion = "—"
 
@@ -80,9 +83,8 @@ final class TunnelController: ObservableObject {
         return "\(ns.localizedDescription) [\(ns.domain) \(ns.code)]"
     }
 
-    var isConnecting: Bool {
-        manager?.connection.status == .connecting || manager?.connection.status == .reasserting
-    }
+    /// Любое активное состояние, включая «подключается» и «отключается».
+    var isActive: Bool { isConnected || isConnecting }
 
     private func prepareManager(config: String? = nil) async throws -> NETunnelProviderManager {
         let payload = (config?.isEmpty == false ? config : nil) ?? P0Config.json
@@ -185,6 +187,7 @@ final class TunnelController: ObservableObject {
         guard let connection = manager?.connection else {
             statusText = "Профиль не создан"
             isConnected = false
+            isConnecting = false
             return
         }
         switch connection.status {
@@ -197,6 +200,7 @@ final class TunnelController: ObservableObject {
         @unknown default: statusText = "Неизвестный статус"
         }
         let connected = connection.status == .connected
+        isConnecting = connection.status == .connecting || connection.status == .reasserting
         LinkState.shared.tunnelConnected = connected
         if wasConnected, !connected, !userStopped {
             notifyDrop()
