@@ -2,7 +2,7 @@
 
 Throne iOS (далее — «приложение») распространяется под GNU General Public License v3.0
 или более поздней версии (см. `LICENSE`). Полный исходный код:
-https://github.com/Criticles/throne
+https://github.com/Criticles/warden
 
 Приложение основано на работе других проектов. Ниже — что именно использовано, чьи
 права и на каких условиях.

@@ -6,7 +6,7 @@ import SwiftUI
 /// статически), а GPL требует, чтобы получатель бинарника знал об источнике и лицензии.
 /// Текст здесь короткий, полные версии — в репозитории (LICENSE, NOTICE.md).
 struct LicensesView: View {
-    private let repo = "https://github.com/Criticles/throne"
+    private let repo = "https://github.com/Criticles/warden"
 
     var body: some View {
         ScrollView {

@@ -16,7 +16,7 @@ final class UpdateChecker: ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var checking = false
 
-    private let repo = "Criticles/throne"
+    private let repo = "Criticles/warden"
 
     /// Установленная версия: «0.1.0 (42)».
     static var currentVersion: String {
