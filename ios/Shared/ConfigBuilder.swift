@@ -194,7 +194,6 @@ enum ConfigBuilder {
                 : (quickPlan.map { RouteCompiler.rules(plan: $0, context: context) } ?? [])
             let planRules = layer.skipPlan ? [] : RouteCompiler.rules(plan: plan, context: context)
             let allRules = layer.pre + quickRules + planRules + layer.post
-            if !allRules.isEmpty { route["rules"] = allRules }
             if let final = layer.final ?? RouteCompiler.finalTag(plan: plan, context: context) {
                 route["final"] = final
             }
@@ -748,10 +747,24 @@ enum ConfigBuilder {
             // Наборы правил объявляем только для тех тегов, на которые сослались правила,
             // и только если файл уже скачан.
             let used = RouteCompiler.usedRuleSets(in: quickRules + planRules)
-            if !used.isEmpty {
-                let defs = RouteCompiler.ruleSetDefinitions(used, context: context)
-                if !defs.isEmpty { route["rule_set"] = defs }
+            let built = used.isEmpty ? [] : RouteCompiler.ruleSetDefinitions(used, context: context)
+            var defs = (route["rule_set"] as? [[String: Any]]) ?? []
+            for def in built where !defs.contains(where: { ($0["tag"] as? String) == (def["tag"] as? String) }) {
+                defs.append(def)
             }
+            if !defs.isEmpty { route["rule_set"] = defs }
+
+            // Набор без файла = «rule-set not found» на старте ядра. Выкидываем такие ссылки.
+            let allowed = Set(defs.compactMap { $0["tag"] as? String })
+            let safe: [[String: Any]] = (route["rules"] as? [[String: Any]] ?? []).compactMap { rule in
+                guard let refs = rule["rule_set"] as? [String] else { return rule }
+                let keep = refs.filter { allowed.contains($0) }
+                if keep.isEmpty { return nil }
+                var copy = rule
+                copy["rule_set"] = keep
+                return copy
+            }
+            route["rules"] = safe
             config["route"] = route
         }
 

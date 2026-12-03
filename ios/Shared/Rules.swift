@@ -931,13 +931,16 @@ final class RuleStore: ObservableObject {
         // Раньше здесь активный профиль переключался на сохраняемый: правка папки
         // или выхода в «Быстрых правилах» делала их активными и меняла маршрут.
         savePlans()
+        // Туннель читает конфиг только при старте: сообщаем, что его пора перезапустить.
+        NotificationCenter.default.post(name: .wardenConfigDirty, object: nil)
     }
 
     func activate(_ id: UUID) {
-        guard plans.contains(where: { $0.id == id }) else { return }
+        guard let plan = plans.first(where: { $0.id == id }) else { return }
         activePlanID = id
         defaults.set(id.uuidString, forKey: activePlanKey)
         status = "активный профиль: " + plan.name
+        NotificationCenter.default.post(name: .wardenConfigDirty, object: nil)
     }
 
     func deletePlan(_ id: UUID) {

@@ -130,7 +130,7 @@ final class Prefs: ObservableObject {
     private let defaults = UserDefaults.standard
 
     @Published var routingMode: RoutingMode {
-        didSet { defaults.set(routingMode.rawValue, forKey: "prefs.routing") }
+        didSet { defaults.set(routingMode.rawValue, forKey: "prefs.routing"); notifyConfigDirty() }
     }
     /// Поднимать туннель при запуске приложения, если выбран сервер.
     @Published var autoConnect: Bool {
@@ -142,10 +142,10 @@ final class Prefs: ObservableObject {
         didSet { defaults.set(keepConnected, forKey: "prefs.keepConnected") }
     }
     @Published var bypassLocalNetwork: Bool {
-        didSet { defaults.set(bypassLocalNetwork, forKey: "prefs.bypassLAN") }
+        didSet { defaults.set(bypassLocalNetwork, forKey: "prefs.bypassLAN"); notifyConfigDirty() }
     }
     @Published var blockAds: Bool {
-        didSet { defaults.set(blockAds, forKey: "prefs.blockAds") }
+        didSet { defaults.set(blockAds, forKey: "prefs.blockAds"); notifyConfigDirty() }
     }
     @Published var xrayPreference: XrayPreference {
         didSet { defaults.set(xrayPreference.rawValue, forKey: "prefs.xray") }
@@ -167,7 +167,7 @@ final class Prefs: ObservableObject {
     }
     /// Финальный outbound: куда идёт всё, что не поймало ни одно правило.
     @Published var finalAction: RuleAction {
-        didSet { defaults.set(finalAction.rawValue, forKey: "prefs.finalAction") }
+        didSet { defaults.set(finalAction.rawValue, forKey: "prefs.finalAction"); notifyConfigDirty() }
     }
     @Published var dnsMode: DNSMode {
         didSet { defaults.set(dnsMode.rawValue, forKey: "prefs.dnsMode") }
@@ -266,13 +266,13 @@ final class Prefs: ObservableObject {
         }
     }
     @Published var tunStack: TUNStack {
-        didSet { defaults.set(tunStack.rawValue, forKey: "prefs.tunStack") }
+        didSet { defaults.set(tunStack.rawValue, forKey: "prefs.tunStack"); notifyConfigDirty() }
     }
     @Published var tunMTU: Int {
-        didSet { defaults.set(tunMTU, forKey: "prefs.tunMTU") }
+        didSet { defaults.set(tunMTU, forKey: "prefs.tunMTU"); notifyConfigDirty() }
     }
     @Published var ipv6: Bool {
-        didSet { defaults.set(ipv6, forKey: "prefs.ipv6") }
+        didSet { defaults.set(ipv6, forKey: "prefs.ipv6"); notifyConfigDirty() }
     }
     /// Напоминание за 3 дня до конца подписки (локальное уведомление).
     @Published var notifyExpiry: Bool {
@@ -350,5 +350,17 @@ final class Prefs: ObservableObject {
         speedUploadURL = defaults.string(forKey: "prefs.speedUploadURL") ?? "https://speed.cloudflare.com/__up"
         let storedMB = defaults.integer(forKey: "prefs.speedMB")
         speedMegabytes = storedMB == 0 ? 10 : storedMB
+    }
+
+    /// Настройки маршрутизации меняются пачками (переключатели, поля): шлём одно
+    /// уведомление с задержкой, иначе туннель перезапускался бы на каждый чих.
+    private var configDirtyWork: DispatchWorkItem?
+    private func notifyConfigDirty() {
+        configDirtyWork?.cancel()
+        let work = DispatchWorkItem {
+            NotificationCenter.default.post(name: .wardenConfigDirty, object: nil)
+        }
+        configDirtyWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
 }

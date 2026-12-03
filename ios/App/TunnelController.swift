@@ -76,6 +76,31 @@ final class TunnelController: ObservableObject {
         }
     }
 
+    /// Перезапуск с новым конфигом: расширение читает `providerConfiguration` только
+    /// при старте, поэтому правку маршрутизации иначе не применить к живому туннелю.
+    func restart(with config: String) async {
+        guard !busy, isActive else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            guard let manager else { return }
+            if let proto = manager.protocolConfiguration as? NETunnelProviderProtocol {
+                var stored = proto.providerConfiguration ?? [:]
+                stored[Shared.configKey] = config
+                proto.providerConfiguration = stored
+                manager.protocolConfiguration = proto
+            }
+            try await manager.saveToPreferences()
+            TunnelLog.write("restart: конфиг обновлён, перезапускаю туннель")
+            manager.connection.stopVPNTunnel()
+            // Пауза нужна: iOS не даёт стартовать, пока предыдущая сессия не закрылась.
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            try manager.connection.startVPNTunnel()
+        } catch {
+            TunnelLog.write("restart failed: \(Self.describe(error))")
+        }
+    }
+
     /// Домен и код важны: именно они отличают «нет entitlement Network Extension»
     /// от «не зарегистрирован провайдер» и от обычной ошибки конфигурации.
     private static func describe(_ error: Error) -> String {

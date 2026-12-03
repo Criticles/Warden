@@ -225,4 +225,7 @@ final class LogStore: ObservableObject {
 extension Notification.Name {
     /// Копия восстановлена: хранилища перечитывают данные.
     static let wardenDidRestore = Notification.Name("throne.didRestore")
+    /// Маршрутизация или правила изменились: поднятый туннель держит старый конфиг,
+    /// его нужно пересобрать и перезапустить.
+    static let wardenConfigDirty = Notification.Name("warden.configDirty")
 }

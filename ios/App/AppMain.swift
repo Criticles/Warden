@@ -44,6 +44,18 @@ struct RootView: View {
                 tabs
             }
         }
+        // Правила и маршрут меняются на любой вкладке: следим в корне, а не в «Серверах».
+        .onReceive(NotificationCenter.default.publisher(for: .wardenConfigDirty)) { _ in
+            Task { await reloadTunnel() }
+        }
+    }
+
+    /// Пересобрать конфиг и перезапустить туннель, если он поднят.
+    private func reloadTunnel() async {
+        guard tunnel.isActive, let profile = store.selected else { return }
+        guard let config = TunnelSetup.prepare(selected: profile, store: store,
+                                               rules: rules, prefs: prefs) else { return }
+        await tunnel.restart(with: config)
     }
 
     private var tabs: some View {

@@ -219,6 +219,7 @@ struct ProfilesView: View {
                     await checkFailover()
                 }
             }
+
             .navigationTitle("Серверы")
             .searchable(text: $query, prompt: "Сервер или протокол")
             .toolbar { toolbarContent }
