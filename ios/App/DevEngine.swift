@@ -357,21 +357,21 @@ final class DevEngine: ObservableObject {
     private func startXray(_ profile: Profile) {
         do {
             guard let link = try? VLESSLink.parse(profile.payload) else {
-                throw NSError(domain: "throne.xray", code: -1,
+                throw NSError(domain: "warden.xray", code: -1,
                               userInfo: [NSLocalizedDescriptionKey: "не разобрать vless-ссылку для Xray"])
             }
             let object = XrayConfig.build(link: link)
             guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
                   let json = String(data: data, encoding: .utf8)
-            else { throw NSError(domain: "throne.xray", code: -2,
+            else { throw NSError(domain: "warden.xray", code: -2,
                                  userInfo: [NSLocalizedDescriptionKey: "не собрать JSON для Xray"]) }
 
             var error: NSError?
             let ok = LibboxXrayStart(json, &error)
             guard ok else {
-                let ns = error ?? NSError(domain: "throne.xray", code: -3,
+                let ns = error ?? NSError(domain: "warden.xray", code: -3,
                                           userInfo: [NSLocalizedDescriptionKey: "неизвестная ошибка"])
-                throw NSError(domain: "throne.xray", code: ns.code,
+                throw NSError(domain: "warden.xray", code: ns.code,
                               userInfo: [NSLocalizedDescriptionKey: "Xray: \(ns.localizedDescription)"])
             }
             proxyPort = XrayConfig.socksPort

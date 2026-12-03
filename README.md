@@ -110,7 +110,7 @@ Turnable, около 6 секунд на профиль.
 ```bash
 git push origin main          # запускает workflow
 gh run list -L 1              # дождаться success (~5–12 мин)
-gh run download <run_id> -n Throne-unsigned -D dist/run_<sha>
+gh run download <run_id> -n Warden-unsigned -D dist/run_<sha>
 ```
 
 Шаги в CI:
@@ -119,7 +119,7 @@ gh run download <run_id> -n Throne-unsigned -D dist/run_<sha>
 2. клонирует форк sing-box и копирует оверлеи `zz_turnable.go`, `zz_xray.go` в пакет libbox;
 3. `gomobile bind -target ios` → `Libbox.xcframework` (кэшируется по хешу пина и оверлеев);
 4. XcodeGen → `xcodebuild` для обоих таргетов;
-5. пакует `Throne-unsigned.ipa` и `ThroneLC-unsigned.ipa` в артефакты;
+5. пакует `Warden-unsigned.ipa` и `WardenLC-unsigned.ipa` в артефакты;
 6. при наличии секретов Apple — подписывает и грузит в TestFlight.
 
 Подпись включается автоматически, если в секретах репозитория заданы `APPLE_CERT_P12`,
@@ -129,7 +129,7 @@ gh run download <run_id> -n Throne-unsigned -D dist/run_<sha>
 Локально на macOS нужен только XcodeGen:
 
 ```bash
-cd ios && xcodegen generate && xcodebuild -scheme Throne -destination 'generic/platform=iOS'
+cd ios && xcodegen generate && xcodebuild -scheme Warden -destination 'generic/platform=iOS'
 ```
 
 ---
@@ -143,7 +143,7 @@ core/
   turnable_overlay/      zz_turnable.go — Turnable внутри пакета libbox
   xray_overlay/          zz_xray.go — Xray внутри пакета libbox
 ios/
-  project.yml            XcodeGen-спека: Throne, ThroneLC, PacketTunnel
+  project.yml            XcodeGen-спека: Throne, WardenLC, PacketTunnel
   App/                   интерфейс, движок, настройки, журнал
   Shared/                модели и логика без UI: парсер подписок, конфиги, Clash API
   PacketTunnel/          NEPacketTunnelProvider: туннель, сторож, статистика

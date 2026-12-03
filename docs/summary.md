@@ -13,7 +13,7 @@ core/singbox-ref.txt          пин ядра: репозиторий, комм�
 core/turnablecore/            Go-модуль биндинга Turnable (go.mod, go.sum, turnable.go)
 core/turnable_overlay/        zz_turnable.go — Turnable внутри пакета libbox
 core/xray_overlay/            zz_xray.go — Xray внутри пакета libbox
-ios/project.yml               XcodeGen-спека: таргеты Throne, ThroneLC, PacketTunnel
+ios/project.yml               XcodeGen-спека: таргеты Warden, WardenLC, PacketTunnel
 ios/App/                      67 Swift-файлов: интерфейс, движок, настройки
 ios/Shared/                   модели и логика без UI (парсер подписок, конфиги, Clash API)
 ios/PacketTunnel/             NEPacketTunnelProvider: туннель, сторож, статистика
@@ -49,7 +49,7 @@ Mieru, WireGuard, AmneziaWG, WireTurn (Turnable), MasterDNS, «JSON подпис
 удаление серверов, которых панель больше не отдаёт.
 
 **Маршрутизация.** Режимы «по правилам / кроме России / всё в VPN», гео-списки, `.srs` в
-`Throne.app/Resources/rules`, профили маршрутизации с атрибутами, упрощённый и расширенный
+`Warden.app/Resources/rules`, профили маршрутизации с атрибутами, упрощённый и расширенный
 редактор, экспорт/импорт JSON и `throne://route`. Цепочки через `detour`, в том числе
 цепочка на уровне папки (`Folder.chainEntryID`).
 
@@ -70,8 +70,8 @@ Mieru, WireGuard, AmneziaWG, WireTurn (Turnable), MasterDNS, «JSON подпис
 сворачиванием повторов, экспорт журнала, резервная копия, три варианта значка
 (светлый/тёмный/тонированный), экран «Лицензии и исходники».
 
-**Два приложения.** `Throne` (`com.criticles.warden`, с `PlugIns/PacketTunnel.appex`) — для
-подписанной сборки. `ThroneLC` (`com.criticles.warden.lc`) — без расширения, с флагом
+**Два приложения.** `Warden` (`com.criticles.warden`, с `PlugIns/PacketTunnel.appex`) — для
+подписанной сборки. `WardenLC` (`com.criticles.warden.lc`) — без расширения, с флагом
 `-DCONTAINER`: все обращения к Network Extension и App Group погашены, чтобы бесплатная
 установка через LiveContainer/iLoader не падала на системных ошибках.
 
@@ -87,10 +87,10 @@ Mieru, WireGuard, AmneziaWG, WireTurn (Turnable), MasterDNS, «JSON подпис
 ```
 git add -A && git commit -m "..." && git push origin main
 gh run list -L 1
-gh run download <run_id> -n Throne-unsigned -D dist/run_<sha>
+gh run download <run_id> -n Warden-unsigned -D dist/run_<sha>
 ```
 
-Артефакты: `Throne-unsigned` (с расширением) и `ThroneLC-unsigned`. Проверка синтаксиса
+Артефакты: `Warden-unsigned` (с расширением) и `WardenLC-unsigned`. Проверка синтаксиса
 Swift — `skills/software-development/ios-vpn-client-gomobile/scripts/check_swift_braces.py`.
 
 Подпись включается сама, если в секретах репозитория есть `APPLE_CERT_P12`,
@@ -103,7 +103,7 @@ Swift — `skills/software-development/ios-vpn-client-gomobile/scripts/check_swi
 Проверено механически:
 
 - компиляция обоих таргетов в CI: прогон `46655392032` — success, 12 м 19 с;
-- неподписанные `.ipa` собираются и упаковываются, содержимое `ThroneLC.app` — один
+- неподписанные `.ipa` собираются и упаковываются, содержимое `WardenLC.app` — один
   бандл без `PlugIns`;
 - синтаксис Swift: 67 файлов, ошибок скобок 0.
 
@@ -119,7 +119,7 @@ Swift — `skills/software-development/ios-vpn-client-gomobile/scripts/check_swi
 
 1. **Подпись.** Network Extension требует entitlement `packet-tunnel-provider`, его даёт
    только платная команда Apple. Пока нет Team ID и сертификата — туннель не запустить,
-   остаётся ThroneLC с ядром внутри процесса.
+   остаётся WardenLC с ядром внутри процесса.
 2. **Проверка на устройстве.** После подписи нужен один прогон в TestFlight и разбор того,
    что вылезет — в CI такие вещи не видны.
 3. **Мелочи:** тёмная иконка iOS 18 на современных устройствах, Siri Shortcuts (App

@@ -1,10 +1,10 @@
 # Xcode / build
 ios/build/
-ios/Throne.xcodeproj/
+ios/Warden.xcodeproj/
 ios/Frameworks/
 ios/App/Info.plist
 ios/PacketTunnel/Info.plist
-ios/App/Throne.entitlements
+ios/App/Warden.entitlements
 ios/PacketTunnel/PacketTunnel.entitlements
 DerivedData/
 *.xcarchive

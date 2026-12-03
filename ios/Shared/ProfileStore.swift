@@ -51,7 +51,7 @@ final class ProfileStore: ObservableObject {
                 .intersection(Set(ProfileKind.importable))
         load()
         // Импорт резервной копии подменяет данные в UserDefaults — перечитываем их.
-        NotificationCenter.default.addObserver(forName: .throneDidRestore, object: nil,
+        NotificationCenter.default.addObserver(forName: .wardenDidRestore, object: nil,
                                                queue: .main) { [weak self] _ in
             Task { @MainActor in self?.reloadFromBackup() }
         }

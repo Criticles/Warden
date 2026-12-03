@@ -224,5 +224,5 @@ final class LogStore: ObservableObject {
 
 extension Notification.Name {
     /// Копия восстановлена: хранилища перечитывают данные.
-    static let throneDidRestore = Notification.Name("throne.didRestore")
+    static let wardenDidRestore = Notification.Name("throne.didRestore")
 }

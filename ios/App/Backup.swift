@@ -41,7 +41,7 @@ enum Backup {
         }
         let stamp = Self.fileStamp.string(from: Date())
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("throne-backup-" + stamp + ".json")
+            .appendingPathComponent("warden-backup-" + stamp + ".json")
         do {
             try json.write(to: url, options: .atomic)
             return url
@@ -72,7 +72,7 @@ enum Backup {
         }
         defaults.synchronize()
         LogStore.shared.append("резервная копия: восстановлено ключей — " + String(restored))
-        NotificationCenter.default.post(name: .throneDidRestore, object: nil)
+        NotificationCenter.default.post(name: .wardenDidRestore, object: nil)
         return restored
     }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct ThroneApp: App {
+struct WardenApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()

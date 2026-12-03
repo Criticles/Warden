@@ -722,7 +722,7 @@ final class RuleStore: ObservableObject {
 
     init() {
         load()
-        NotificationCenter.default.addObserver(forName: .throneDidRestore, object: nil,
+        NotificationCenter.default.addObserver(forName: .wardenDidRestore, object: nil,
                                                queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.load()
@@ -1166,7 +1166,7 @@ final class RuleStore: ObservableObject {
             "geoip-ru": "geoip-ru",
         ]
         // Наборы лежат в бандле приложения. Расширение видит их через ../../
-        // (Throne.app/PlugIns/PacketTunnel.appex → Throne.app), поэтому проверяем оба места.
+        // (Warden.app/PlugIns/PacketTunnel.appex → Warden.app), поэтому проверяем оба места.
         let appBundleURL = Bundle.main.bundleURL
             .deletingLastPathComponent()
             .deletingLastPathComponent()

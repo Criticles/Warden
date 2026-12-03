@@ -616,7 +616,7 @@ struct ConnectionsView: View {
 
     private func export() {
         let text = plainText(visible)
-        let name = "throne-connections-" + Self.fileStamp.string(from: Date()) + ".txt"
+        let name = "warden-connections-" + Self.fileStamp.string(from: Date()) + ".txt"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         do {
             try text.write(to: url, atomically: true, encoding: .utf8)

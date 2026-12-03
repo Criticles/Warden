@@ -220,7 +220,7 @@ struct AboutView: View {
                     HStack {
                         Text("Сборка")
                         Spacer()
-                        Text(Bundle.main.infoDictionary?["ThroneBuild"] as? String ?? "—")
+                        Text(Bundle.main.infoDictionary?["WardenBuild"] as? String ?? "—")
                             .foregroundColor(.secondary)
                     }
                 } header: {
@@ -244,7 +244,7 @@ struct AboutView: View {
 
 extension Notification.Name {
     /// Просьба открыть журнал: боковое меню шлёт его в «Настройки».
-    static let throneOpenLog = Notification.Name("throne.openLog")
+    static let throneOpenLog = Notification.Name("warden.openLog")
     /// Просьба открыть «Группы»: лист живёт в «Серверах».
-    static let throneOpenGroups = Notification.Name("throne.openGroups")
+    static let throneOpenGroups = Notification.Name("warden.openGroups")
 }

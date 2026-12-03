@@ -2,13 +2,13 @@
 # Генерация: cd ios && xcodegen generate
 #
 # Два таргета:
-#   Throne        — приложение (SwiftUI), создаёт VPN-профиль и управляет им.
+#   Warden        — приложение (SwiftUI), создаёт VPN-профиль и управляет им.
 #   PacketTunnel  — NEPacketTunnelProvider: запускает libbox и отдаёт ядру дескриптор utun.
 #
 # Libbox.xcframework собирается из форка throneproj/sing-box (см. core/singbox-ref.txt)
 # и кладётся в ios/Frameworks/ — в git он не входит.
 
-name: Throne
+name: Warden
 
 options:
   deploymentTarget:
@@ -41,7 +41,7 @@ settings:
       - "-lresolv"
 
 targets:
-  Throne:
+  Warden:
     type: application
     platform: iOS
     sources:
@@ -85,20 +85,20 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     entitlements:
-      path: App/Throne.entitlements
+      path: App/Warden.entitlements
       properties:
         com.apple.security.application-groups:
           - group.com.criticles.warden
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.criticles.warden
-        PRODUCT_NAME: Throne
+        PRODUCT_NAME: Warden
 
   # Тот же код, но отдельное приложение для LiveContainer: без расширения и без прав
   # на туннель. Так оно ставится на бесплатный аккаунт и запускается в контейнере,
   # а трафик идёт ядром внутри приложения. Отдельный bundle id — чтобы обе сборки
   # могли стоять на телефоне одновременно и не перетирали данные друг друга.
-  ThroneLC:
+  WardenLC:
     type: application
     platform: iOS
     sources:
@@ -144,7 +144,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.criticles.warden.lc
-        PRODUCT_NAME: ThroneLC
+        PRODUCT_NAME: WardenLC
         # CONTAINER отключает в коде всё, что требует Network Extension и App Group.
         OTHER_SWIFT_FLAGS: "$(inherited) -DCONTAINER"
 

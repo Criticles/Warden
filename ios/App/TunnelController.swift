@@ -175,7 +175,7 @@ final class TunnelController: ObservableObject {
         content.title = "Warden"
         content.body = "Системный VPN отключился. Откройте приложение, чтобы поднять его снова."
         content.sound = .default
-        let request = UNNotificationRequest(identifier: "throne.tunnelDrop." + UUID().uuidString,
+        let request = UNNotificationRequest(identifier: "warden.tunnelDrop." + UUID().uuidString,
                                             content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }

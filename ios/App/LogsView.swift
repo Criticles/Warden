@@ -143,7 +143,7 @@ struct LogsView: View {
 
     private func write(_ text: String, suffix: String) {
         let stamp = Self.fileStamp.string(from: Date())
-        let name = "throne-log-\(suffix)-" + stamp + ".txt"
+        let name = "warden-log-\(suffix)-" + stamp + ".txt"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         do {
             try text.write(to: url, atomically: true, encoding: .utf8)

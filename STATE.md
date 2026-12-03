@@ -48,7 +48,7 @@
 
 1. **Подпись.** Нужен entitlement `packet-tunnel-provider`, его даёт только платная команда
    Apple: Team ID, сертификат Apple Distribution, ключ App Store Connect. Пока их нет,
-   доступен только ThroneLC.
+   доступен только WardenLC.
 2. **Приёмка.** После подписи нужен прогон в TestFlight и разбор того, что вылезет на
    реальном устройстве.
 3. **Мелочи.** UI для MasterDNS, история соединений, иконка для тёмной темы на новых
@@ -60,8 +60,8 @@
 git add -A && git commit -m "..." && git push origin main
 gh workflow run iOS --ref main   # пуш не всегда создаёт прогон: запускаем руками
 gh run list -L 1
-gh run download <run_id> -n Throne-unsigned -D dist/run_<sha>
-gh run download <run_id> -n ThroneLC-unsigned -D dist/run_<sha>
+gh run download <run_id> -n Warden-unsigned -D dist/run_<sha>
+gh run download <run_id> -n WardenLC-unsigned -D dist/run_<sha>
 ```
 
 Компиляция только в CI (`macos-15`, ~5–12 минут): локального Xcode нет. Синтаксис Swift

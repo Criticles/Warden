@@ -43,7 +43,7 @@ group.com.criticles.warden
 ```bash
 openssl genrsa -out throne.key 2048
 openssl req -new -key throne.key -out throne.csr \
-  -subj "/CN=Throne/emailAddress=ВАШ_APPLE_ID/C=RU"
+  -subj "/CN=Warden/emailAddress=ВАШ_APPLE_ID/C=RU"
 ```
 
 Certificates → **+** → *Apple Distribution* (или *Apple Development*, если ставите только на свой

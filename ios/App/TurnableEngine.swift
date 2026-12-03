@@ -38,9 +38,9 @@ final class TurnableEngine: NSObject, LibboxLibboxLogSinkProtocol {
         let ok = LibboxTurnableStart(configJSON, listen, &error)
         if !ok {
             LibboxTurnableSetLogSink(nil)
-            let ns = error ?? NSError(domain: "throne.turnable", code: -1,
+            let ns = error ?? NSError(domain: "warden.turnable", code: -1,
                                       userInfo: [NSLocalizedDescriptionKey: "неизвестная ошибка"])
-            throw NSError(domain: "throne.turnable", code: ns.code,
+            throw NSError(domain: "warden.turnable", code: ns.code,
                           userInfo: [NSLocalizedDescriptionKey: "Turnable: \(ns.localizedDescription)"])
         }
         running = true
@@ -64,9 +64,9 @@ final class TurnableEngine: NSObject, LibboxLibboxLogSinkProtocol {
 
     private static func raise(_ ok: Bool, _ error: NSError?) throws {
         guard !ok else { return }
-        let ns = error ?? NSError(domain: "throne.turnable", code: -1,
+        let ns = error ?? NSError(domain: "warden.turnable", code: -1,
                                   userInfo: [NSLocalizedDescriptionKey: "неизвестная ошибка"])
-        throw NSError(domain: "throne.turnable", code: ns.code,
+        throw NSError(domain: "warden.turnable", code: ns.code,
                       userInfo: [NSLocalizedDescriptionKey: "Turnable: \(ns.localizedDescription)"])
     }
 

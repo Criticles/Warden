@@ -46,8 +46,8 @@ xcodegen generate
 echo "== xcodebuild"
 mkdir -p build
 xcodebuild \
-  -project Throne.xcodeproj \
-  -scheme Throne \
+  -project Warden.xcodeproj \
+  -scheme Warden \
   -configuration Release \
   -sdk iphoneos \
   -destination 'generic/platform=iOS' \
@@ -56,8 +56,8 @@ xcodebuild \
   build | tee build/xcodebuild.log
 
 echo "== .ipa"
-rm -rf build/Payload build/Throne-unsigned.ipa
+rm -rf build/Payload build/Warden-unsigned.ipa
 mkdir -p build/Payload
-cp -R build/dd/Build/Products/Release-iphoneos/Throne.app build/Payload/
-(cd build && zip -qry Throne-unsigned.ipa Payload)
-echo "готово: $ROOT/ios/build/Throne-unsigned.ipa"
+cp -R build/dd/Build/Products/Release-iphoneos/Warden.app build/Payload/
+(cd build && zip -qry Warden-unsigned.ipa Payload)
+echo "готово: $ROOT/ios/build/Warden-unsigned.ipa"
