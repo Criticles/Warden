@@ -358,4 +358,9 @@ jobs:
           cp "$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8" ~/.appstoreconnect/private_keys/
           IPA=$(ls build/export/*.ipa | head -1)
           xcrun altool --upload-app --type ios --file "$IPA" \
-            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1 | tee build/upload.log
+          # altool умеет вернуть 0 при провале валидации — проверяем текст.
+          if grep -qE "UPLOAD FAILED|Failed to upload|ERROR ITMS" build/upload.log; then
+            echo "::error::altool не принял сборку — см. build/upload.log"
+            exit 1
+          fi

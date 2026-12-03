@@ -28,6 +28,9 @@ settings:
     # Без этого actool собирает только основной набор и альтернативный значок
     # не попадает в Assets.car — setAlternateIconName падает с «unknown icon».
     ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
+    # Только iPhone: иначе Apple требует все четыре ориентации ради iPad-мультизадачности,
+    # а интерфейс под планшет не рассчитан.
+    TARGETED_DEVICE_FAMILY: "1"
     SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
     "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
     # Версию и номер сборки подставляет CI: TestFlight требует уникальный CFBundleVersion
