@@ -93,7 +93,10 @@ enum XrayConfig {
             var xhttp: [String: Any] = [:]
             if let path = link.path { xhttp["path"] = path }
             if let host = link.hostHeader { xhttp["host"] = host }
-            if let mode = link.mode { xhttp["mode"] = mode }
+            // Без mode Xray по умолчанию берёт auto, но панели иногда кладут пустую строку —
+            // тогда ядро падает на разборе конфига, поэтому подставляем явно.
+            let mode = (link.mode ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            xhttp["mode"] = mode.isEmpty ? "auto" : mode
             if let extra = link.extra,
                let data = extra.removingPercentEncoding?.data(using: .utf8),
                let object = try? JSONSerialization.jsonObject(with: data),

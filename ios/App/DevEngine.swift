@@ -528,7 +528,9 @@ final class DevEngine: ObservableObject {
         let built = XrayConfig.buildPool(links: entries)
         var error: NSError?
         guard LibboxXrayStart(built.json, &error) else {
-            append("xray: общий конфиг не поднялся — проверю по одному")
+            let reason = error?.localizedDescription ?? "без текста"
+            append("xray: общий конфиг не поднялся (\(reason)), проверю по одному")
+            LogStore.shared.append("xray: ошибка пула — \(reason)")
             return [:]
         }
         append("xray: общее ядро на \(built.ports.count) серверов")
