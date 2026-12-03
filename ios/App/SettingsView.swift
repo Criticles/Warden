@@ -252,8 +252,8 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Значок").font(.caption).foregroundColor(.secondary)
                 HStack(spacing: 18) {
-                    iconChoice(AppIconSwitcher.primary, image: "IconPreviewBlack", title: "Чёрный")
-                    iconChoice(AppIconSwitcher.white, image: "IconPreviewWhite", title: "Белый")
+                    iconChoice(AppIconSwitcher.primary, image: "IconPreviewWhite", title: "Светлый")
+                    iconChoice(AppIconSwitcher.white, image: "IconPreviewBlack", title: "Тёмный")
                 }
             }
         } header: {
