@@ -13,7 +13,7 @@ core/singbox-ref.txt          пин ядра: репозиторий, комм�
 core/turnablecore/            Go-модуль биндинга Turnable (go.mod, go.sum, turnable.go)
 core/turnable_overlay/        zz_turnable.go — Turnable внутри пакета libbox
 core/xray_overlay/            zz_xray.go — Xray внутри пакета libbox
-ios/project.yml               XcodeGen-спека: таргеты Warden, WardenLC, PacketTunnel
+ios/project.yml               XcodeGen-спека: таргеты Warden, PacketTunnel
 ios/App/                      67 Swift-файлов: интерфейс, движок, настройки
 ios/Shared/                   модели и логика без UI (парсер подписок, конфиги, Clash API)
 ios/PacketTunnel/             NEPacketTunnelProvider: туннель, сторож, статистика
@@ -70,10 +70,9 @@ Mieru, WireGuard, AmneziaWG, WireTurn (Turnable), MasterDNS, «JSON подпис
 сворачиванием повторов, экспорт журнала, резервная копия, три варианта значка
 (светлый/тёмный/тонированный), экран «Лицензии и исходники».
 
-**Два приложения.** `Warden` (`com.criticles.warden`, с `PlugIns/PacketTunnel.appex`) — для
-подписанной сборки. `WardenLC` (`com.criticles.warden.lc`) — без расширения, с флагом
-`-DCONTAINER`: все обращения к Network Extension и App Group погашены, чтобы бесплатная
-установка через LiveContainer/iLoader не падала на системных ошибках.
+**Одно приложение.** `Warden` (`com.criticles.warden`) с `PlugIns/PacketTunnel.appex` —
+системный туннель через Network Extension. Сборка `WardenLC` для LiveContainer удалена:
+без подписи туннель в ней не поднимался, а с подписью она не нужна.
 
 **Лицензионная часть.** `LICENSE` (GPL-3.0), `NOTICE.md` с атрибуцией sing-box, форков
 ядра и Xray, Turnable и настольного Throne, `docs/licensing.md` с правилами и ограничениями,
@@ -90,7 +89,7 @@ gh run list -L 1
 gh run download <run_id> -n Warden-unsigned -D dist/run_<sha>
 ```
 
-Артефакты: `Warden-unsigned` (с расширением) и `WardenLC-unsigned`. Проверка синтаксиса
+Артефакты: `Warden-unsigned`, `Warden-signed` (после подписи), `Warden-simulator`. Проверка синтаксиса
 Swift — `skills/software-development/ios-vpn-client-gomobile/scripts/check_swift_braces.py`.
 
 Подпись включается сама, если в секретах репозитория есть `APPLE_CERT_P12`,
@@ -103,8 +102,7 @@ Swift — `skills/software-development/ios-vpn-client-gomobile/scripts/check_swi
 Проверено механически:
 
 - компиляция обоих таргетов в CI: прогон `46655392032` — success, 12 м 19 с;
-- неподписанные `.ipa` собираются и упаковываются, содержимое `WardenLC.app` — один
-  бандл без `PlugIns`;
+- неподписанный `.ipa` собирается и упаковывается, `PlugIns/PacketTunnel.appex` внутри;
 - синтаксис Swift: 67 файлов, ошибок скобок 0.
 
 Не проверено (и это главное):
@@ -117,9 +115,8 @@ Swift — `skills/software-development/ios-vpn-client-gomobile/scripts/check_swi
 
 ## 6. Что мешает закончить
 
-1. **Подпись.** Network Extension требует entitlement `packet-tunnel-provider`, его даёт
-   только платная команда Apple. Пока нет Team ID и сертификата — туннель не запустить,
-   остаётся WardenLC с ядром внутри процесса.
+1. **Подпись.** Network Extension требует entitlement `packet-tunnel-provider`; сертификат и
+   ключ App Store Connect получены и лежат в секретах, ждём зелёного прогона с подписью.
 2. **Проверка на устройстве.** После подписи нужен один прогон в TestFlight и разбор того,
    что вылезет — в CI такие вещи не видны.
 3. **Мелочи:** тёмная иконка iOS 18 на современных устройствах, Siri Shortcuts (App

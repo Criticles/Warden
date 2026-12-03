@@ -21,10 +21,10 @@
 - **Туннель.** `NEPacketTunnelProvider` собирает тот же конфиг, пул серверов с селектором
   `proxy`, локальный прокси, мост статистики, журнал расширения, сторож обрыва внутри
   расширения с уведомлением о возврате сервера.
-- **Два таргета.** `Warden` (с расширением, нужна подпись) и `Warden LC` (без Network
-  Extension, флаг `-DCONTAINER`, ставится через LiveContainer/iLoader).
-- **Сборка.** CI собирает оба таргета и упаковывает `.ipa`; подпись и TestFlight включаются
-  секретами репозитория.
+- **Один таргет.** `Warden` + расширение `PacketTunnel`. Сборка для LiveContainer (`WardenLC`)
+  удалена: без подписи туннель в ней не поднимался.
+- **Сборка.** CI собирает приложение и расширение, упаковывает `.ipa`; подпись и TestFlight
+  включаются секретами репозитория.
 
 ## Безопасность (сделано)
 
@@ -47,8 +47,7 @@
 ## Что мешает
 
 1. **Подпись.** Нужен entitlement `packet-tunnel-provider`, его даёт только платная команда
-   Apple: Team ID, сертификат Apple Distribution, ключ App Store Connect. Пока их нет,
-   доступен только WardenLC.
+   Apple: Team ID, сертификат Apple Distribution, ключ App Store Connect.
 2. **Приёмка.** После подписи нужен прогон в TestFlight и разбор того, что вылезет на
    реальном устройстве.
 3. **Мелочи.** UI для MasterDNS, история соединений, иконка для тёмной темы на новых
@@ -61,7 +60,6 @@ git add -A && git commit -m "..." && git push origin main
 gh workflow run iOS --ref main   # пуш не всегда создаёт прогон: запускаем руками
 gh run list -L 1
 gh run download <run_id> -n Warden-unsigned -D dist/run_<sha>
-gh run download <run_id> -n WardenLC-unsigned -D dist/run_<sha>
 ```
 
 Компиляция только в CI (`macos-15`, ~5–12 минут): локального Xcode нет. Синтаксис Swift

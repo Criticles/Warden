@@ -25,8 +25,8 @@ entitlement `com.apple.developer.networking.networkextension`, а её выда�
 | Системный VPN (packet tunnel) | код готов, ждёт подпись |
 | Приёмка на устройстве | не проводилась |
 
-Пока подписи нет, ставится **Warden LC** — та же сборка без Network Extension, для
-LiveContainer/iLoader. В ней ядро работает внутри процесса приложения.
+Сборка одна: приложение с расширением туннеля. Версия для LiveContainer удалена — без
+подписи системный VPN в ней всё равно не поднимался.
 
 ---
 
@@ -118,8 +118,8 @@ gh run download <run_id> -n Warden-unsigned -D dist/run_<sha>
 1. читает пин ядра из `core/singbox-ref.txt`;
 2. клонирует форк sing-box и копирует оверлеи `zz_turnable.go`, `zz_xray.go` в пакет libbox;
 3. `gomobile bind -target ios` → `Libbox.xcframework` (кэшируется по хешу пина и оверлеев);
-4. XcodeGen → `xcodebuild` для обоих таргетов;
-5. пакует `Warden-unsigned.ipa` и `WardenLC-unsigned.ipa` в артефакты;
+4. XcodeGen → `xcodebuild` для приложения и расширения туннеля;
+5. пакует `Warden-unsigned.ipa` в артефакты;
 6. при наличии секретов Apple — подписывает и грузит в TestFlight.
 
 Подпись включается автоматически, если в секретах репозитория заданы `APPLE_CERT_P12`,
@@ -143,7 +143,7 @@ core/
   turnable_overlay/      zz_turnable.go — Turnable внутри пакета libbox
   xray_overlay/          zz_xray.go — Xray внутри пакета libbox
 ios/
-  project.yml            XcodeGen-спека: Throne, WardenLC, PacketTunnel
+  project.yml            XcodeGen-спека: Warden, PacketTunnel
   App/                   интерфейс, движок, настройки, журнал
   Shared/                модели и логика без UI: парсер подписок, конфиги, Clash API
   PacketTunnel/          NEPacketTunnelProvider: туннель, сторож, статистика
@@ -201,15 +201,15 @@ docs/                    ядра, маршрутизация, протокол�
 ## Ограничения
 
 - **Network Extension требует платной подписи.** Без entitlement `packet-tunnel-provider`
-  системный VPN не запускается — остаётся ядро внутри процесса (Throne LC).
+  системный VPN не запускается.
 - **Память расширения.** iOS даёт расширению порядка 50 МБ, а внутри живут sing-box, Xray и
   Turnable. Ядро собирается с `with_low_memory`, буферы ограничены, но на больших профилях с
   сотнями серверов и объёмными `.srs` лимит может упереться.
 - **Правил по приложениям нет.** `NEAppProxy` есть только на macOS; на iOS per-app
   маршрутизация штатно недоступна.
 - **UDP через Xray XHTTP** ограничен возможностями Xray; Hysteria2 и Mieru идут через sing-box.
-- **Throne LC** не поднимает системный VPN и не работает в фоне — это режим для проверки
-  интерфейса и логики, а не для повседневного использования.
+- **Только системный туннель.** Отдельного режима «ядро внутри приложения» больше нет:
+  без подписи приложение собирается, но VPN не поднимает.
 - Приложение не поддерживает Tor/SSH/OpenVPN-профили, хотя ядро собрано с `with_openvpn`.
 - **Подписка только по `https://`.** Открытые HTTP-исключения в ATS убраны, `http://`-ссылка
   панели не загрузится — iOS отклонит запрос. Это осознанно: в ссылке лежат ключи серверов.
