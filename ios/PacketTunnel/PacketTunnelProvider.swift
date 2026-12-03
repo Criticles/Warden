@@ -22,20 +22,29 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         TunnelLog.write("startTunnel: begin")
-        do {
-            try setupCore()
-            let config = try resolveConfig(options: options)
-            try startService(config: config)
-            startedAt = Date()
-            startHeartbeat()
-            startStats()
-            startWatchdog()
-            startRecovery()
-            TunnelLog.write("startTunnel: service started, libbox \(LibboxVersion()), память \(Self.footprintMB) МБ")
-            completionHandler(nil)
-        } catch {
-            TunnelLog.write("startTunnel: failed — \(error.localizedDescription)")
-            completionHandler(error)
+        // Ядро стартуем на своей очереди. Внутри openTun ждём колбэк
+        // setTunnelNetworkSettings, а он приходит на очередь провайдера: если
+        // стартовать в ней, получаем взаимную блокировку и «Подключение…» навсегда.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else {
+                completionHandler(nil)
+                return
+            }
+            do {
+                try self.setupCore()
+                let config = try self.resolveConfig(options: options)
+                try self.startService(config: config)
+                self.startedAt = Date()
+                self.startHeartbeat()
+                self.startStats()
+                self.startWatchdog()
+                self.startRecovery()
+                TunnelLog.write("startTunnel: service started, libbox \(LibboxVersion()), память \(Self.footprintMB) МБ")
+                completionHandler(nil)
+            } catch {
+                TunnelLog.write("startTunnel: failed — \(error.localizedDescription)")
+                completionHandler(error)
+            }
         }
     }
 

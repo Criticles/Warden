@@ -118,7 +118,11 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
             settingsError = error
             semaphore.signal()
         }
-        semaphore.wait()
+        if semaphore.wait(timeout: .now() + 30) == .timedOut {
+            TunnelLog.write("openTun: setTunnelNetworkSettings не ответил за 30 с")
+            throw NSError(domain: "com.criticles.warden.tunnel", code: 12,
+                          userInfo: [NSLocalizedDescriptionKey: "таймаут setTunnelNetworkSettings"])
+        }
 
         if let settingsError {
             TunnelLog.write("openTun: setTunnelNetworkSettings — \(settingsError.localizedDescription)")
