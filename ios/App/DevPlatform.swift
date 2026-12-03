@@ -25,7 +25,7 @@ final class DevPlatform: NSObject, LibboxPlatformInterfaceProtocol, LibboxComman
     }
 
     private func unsupported(_ code: Int, _ text: String) -> NSError {
-        NSError(domain: "com.criticles.throne.dev", code: code,
+        NSError(domain: "com.criticles.warden.dev", code: code,
                 userInfo: [NSLocalizedDescriptionKey: text])
     }
 

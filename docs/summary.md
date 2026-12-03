@@ -70,8 +70,8 @@ Mieru, WireGuard, AmneziaWG, WireTurn (Turnable), MasterDNS, «JSON подпис
 сворачиванием повторов, экспорт журнала, резервная копия, три варианта значка
 (светлый/тёмный/тонированный), экран «Лицензии и исходники».
 
-**Два приложения.** `Throne` (`com.criticles.throne`, с `PlugIns/PacketTunnel.appex`) — для
-подписанной сборки. `ThroneLC` (`com.criticles.throne.lc`) — без расширения, с флагом
+**Два приложения.** `Throne` (`com.criticles.warden`, с `PlugIns/PacketTunnel.appex`) — для
+подписанной сборки. `ThroneLC` (`com.criticles.warden.lc`) — без расширения, с флагом
 `-DCONTAINER`: все обращения к Network Extension и App Group погашены, чтобы бесплатная
 установка через LiveContainer/iLoader не падала на системных ошибках.
 

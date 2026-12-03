@@ -77,7 +77,7 @@ targets:
         # QR-импорт: камера нужна только для сканирования ссылки подписки.
         NSCameraUsageDescription: "Камера нужна, чтобы импортировать подписку или сервер по QR-коду."
         CFBundleURLTypes:
-          - CFBundleURLName: com.criticles.throne
+          - CFBundleURLName: com.criticles.warden
             CFBundleURLSchemes:
               - throne
         # Открытых HTTP-запросов нет: гео и проверка выхода идут по HTTPS
@@ -88,10 +88,10 @@ targets:
       path: App/Throne.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.com.criticles.throne
+          - group.com.criticles.warden
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.criticles.throne
+        PRODUCT_BUNDLE_IDENTIFIER: com.criticles.warden
         PRODUCT_NAME: Throne
 
   # Тот же код, но отдельное приложение для LiveContainer: без расширения и без прав
@@ -134,7 +134,7 @@ targets:
         # Схема своя: с «throne» два приложения конфликтовали бы за ссылки.
         NSCameraUsageDescription: "Камера нужна, чтобы импортировать подписку или сервер по QR-коду."
         CFBundleURLTypes:
-          - CFBundleURLName: com.criticles.throne.lc
+          - CFBundleURLName: com.criticles.warden.lc
             CFBundleURLSchemes:
               - thronelc
         # Открытых HTTP-запросов нет: гео и проверка выхода идут по HTTPS
@@ -143,7 +143,7 @@ targets:
           NSAllowsLocalNetworking: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.criticles.throne.lc
+        PRODUCT_BUNDLE_IDENTIFIER: com.criticles.warden.lc
         PRODUCT_NAME: ThroneLC
         # CONTAINER отключает в коде всё, что требует Network Extension и App Group.
         OTHER_SWIFT_FLAGS: "$(inherited) -DCONTAINER"
@@ -173,12 +173,12 @@ targets:
       path: PacketTunnel/PacketTunnel.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.com.criticles.throne
+          - group.com.criticles.warden
         com.apple.developer.networking.networkextension:
           - packet-tunnel-provider
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.criticles.throne.tunnel
+        PRODUCT_BUNDLE_IDENTIFIER: com.criticles.warden.tunnel
         PRODUCT_NAME: PacketTunnel
         # Xcode требует YES для любого таргета-расширения и всех библиотек, которые он линкует.
         APPLICATION_EXTENSION_API_ONLY: YES

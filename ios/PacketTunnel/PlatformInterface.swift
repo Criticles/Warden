@@ -23,7 +23,7 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
 
     func openTun(_ options: LibboxTunOptionsProtocol?, ret0_: UnsafeMutablePointer<Int32>?) throws {
         guard let options, let ret0_ else {
-            throw NSError(domain: "com.criticles.throne.tunnel", code: 10,
+            throw NSError(domain: "com.criticles.warden.tunnel", code: 10,
                           userInfo: [NSLocalizedDescriptionKey: "openTun: пустые аргументы"])
         }
 
@@ -140,7 +140,7 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
         }
 
         TunnelLog.write("openTun: дескриптор utun не найден")
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 11,
+        throw NSError(domain: "com.criticles.warden.tunnel", code: 11,
                       userInfo: [NSLocalizedDescriptionKey: "не найден файловый дескриптор utun"])
     }
 
@@ -153,7 +153,7 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
     func usePlatformShell() -> Bool { false }
 
     func checkPlatformShell() throws {
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 20,
+        throw NSError(domain: "com.criticles.warden.tunnel", code: 20,
                       userInfo: [NSLocalizedDescriptionKey: "shell на iOS недоступен"])
     }
 
@@ -161,25 +161,25 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
     func openShellSession(_ user: LibboxPlatformUser?, command: String?, environ: (any LibboxStringIteratorProtocol)?,
                           term: String?, rows: Int32, cols: Int32) throws -> any LibboxShellSessionProtocol
     {
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 21,
+        throw NSError(domain: "com.criticles.warden.tunnel", code: 21,
                       userInfo: [NSLocalizedDescriptionKey: "shell на iOS недоступен"])
     }
 
     func lookupUser(_ username: String?) throws -> LibboxPlatformUser {
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 29,
+        throw NSError(domain: "com.criticles.warden.tunnel", code: 29,
                       userInfo: [NSLocalizedDescriptionKey: "пользователи на iOS недоступны"])
     }
 
     /// SFTP-сервер и SSH-хост-ключ нужны только встроенному shell десктопа: на iOS их нет,
     /// ошибку отдаём через NSErrorPointer — Swift импортировал эти методы без throws.
     func lookupSFTPServer(_ error: NSErrorPointer) -> String {
-        error?.pointee = NSError(domain: "com.criticles.throne.tunnel", code: 22,
+        error?.pointee = NSError(domain: "com.criticles.warden.tunnel", code: 22,
                                  userInfo: [NSLocalizedDescriptionKey: "sftp на iOS недоступен"])
         return ""
     }
 
     func readSystemSSHHostKey(_ error: NSErrorPointer) -> String {
-        error?.pointee = NSError(domain: "com.criticles.throne.tunnel", code: 23,
+        error?.pointee = NSError(domain: "com.criticles.warden.tunnel", code: 23,
                                  userInfo: [NSLocalizedDescriptionKey: "ssh на iOS недоступен"])
         return ""
     }
@@ -189,19 +189,19 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
     func usePlatformBridge() -> Bool { false }
 
     func createBridge(_ options: LibboxBridgeOptions?) throws -> any LibboxBridgeSessionProtocol {
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 24,
+        throw NSError(domain: "com.criticles.warden.tunnel", code: 24,
                       userInfo: [NSLocalizedDescriptionKey: "bridge на iOS недоступен"])
     }
 
     func usePlatformAutoRedirect() -> Bool { false }
 
     func createAutoRedirect(_ options: Data?, handler: (any LibboxAutoRedirectHandlerProtocol)?) throws -> any LibboxAutoRedirectSessionProtocol {
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 25,
+        throw NSError(domain: "com.criticles.warden.tunnel", code: 25,
                       userInfo: [NSLocalizedDescriptionKey: "auto-redirect на iOS недоступен"])
     }
 
     func startNeighborMonitor(_ listener: (any LibboxNeighborUpdateListenerProtocol)?) throws {
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 26,
+        throw NSError(domain: "com.criticles.warden.tunnel", code: 26,
                       userInfo: [NSLocalizedDescriptionKey: "neighbor monitor на iOS недоступен"])
     }
 
@@ -217,7 +217,7 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
     func findConnectionOwner(_: Int32, sourceAddress _: String?, sourcePort _: Int32,
                              destinationAddress _: String?, destinationPort _: Int32) throws -> LibboxConnectionOwner
     {
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 12,
+        throw NSError(domain: "com.criticles.warden.tunnel", code: 12,
                       userInfo: [NSLocalizedDescriptionKey: "findConnectionOwner недоступен на iOS"])
     }
 
@@ -274,12 +274,12 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
     }
 
     func getSystemProxyStatus() throws -> LibboxSystemProxyStatus {
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 14,
+        throw NSError(domain: "com.criticles.warden.tunnel", code: 14,
                       userInfo: [NSLocalizedDescriptionKey: "системный прокси на iOS недоступен"])
     }
 
     func setSystemProxyEnabled(_: Bool) throws {
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 15,
+        throw NSError(domain: "com.criticles.warden.tunnel", code: 15,
                       userInfo: [NSLocalizedDescriptionKey: "системный прокси на iOS недоступен"])
     }
 
@@ -291,12 +291,12 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
 
     /// Агент SSH и аварийный крэш-репорт нужны только десктопной обвязке.
     func connectSSHAgent(_ ret0_: UnsafeMutablePointer<Int32>?) throws {
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 27,
+        throw NSError(domain: "com.criticles.warden.tunnel", code: 27,
                       userInfo: [NSLocalizedDescriptionKey: "ssh-agent на iOS недоступен"])
     }
 
     func triggerNativeCrash() throws {
-        throw NSError(domain: "com.criticles.throne.tunnel", code: 28,
+        throw NSError(domain: "com.criticles.warden.tunnel", code: 28,
                       userInfo: [NSLocalizedDescriptionKey: "native crash недоступен на iOS"])
     }
 

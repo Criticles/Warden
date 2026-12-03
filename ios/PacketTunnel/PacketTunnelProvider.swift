@@ -425,7 +425,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func startService(config: String) throws {
         guard let commandServer else {
             throw NSError(
-                domain: "com.criticles.throne.tunnel",
+                domain: "com.criticles.warden.tunnel",
                 code: 3,
                 userInfo: [NSLocalizedDescriptionKey: "command server не создан"]
             )

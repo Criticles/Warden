@@ -19,7 +19,7 @@ developer.apple.com → Account → Membership → **Team ID** (10 символ�
 Certificates, Identifiers & Profiles → **Identifiers** → фильтр *App Groups* → **+**:
 
 ```
-group.com.criticles.throne
+group.com.criticles.warden
 ```
 
 (если меняете bundle id — меняйте и здесь, и в трёх местах проекта: `ios/project.yml`,
@@ -28,11 +28,11 @@ group.com.criticles.throne
 ## 3. Два App ID
 
 **App ID приложения:** Identifiers → App IDs → **+** → App
-- Bundle ID: `com.criticles.throne` (Explicit)
-- Capabilities: ✅ **App Groups** (выбрать `group.com.criticles.throne`)
+- Bundle ID: `com.criticles.warden` (Explicit)
+- Capabilities: ✅ **App Groups** (выбрать `group.com.criticles.warden`)
 
 **App ID расширения:** Identifiers → App IDs → **+** → App
-- Bundle ID: `com.criticles.throne.tunnel` (Explicit)
+- Bundle ID: `com.criticles.warden.tunnel` (Explicit)
 - Capabilities: ✅ **App Groups** (та же группа), ✅ **Network Extensions**
   и внутри отметить **Packet Tunnel**
 
@@ -65,8 +65,8 @@ CI подписывает сборку **автоматически** по кл�
 сертификат (п. 4) и ключ API (п. 6).
 
 Если автоматическая подпись не заведётся (например, Apple потребует ручного профиля),
-тогда: Profiles → **+** → *App Store Connect* для `com.criticles.throne` и для
-`com.criticles.throne.tunnel`, и добавьте их base64 в секреты `PROFILE_APP` / `PROFILE_TUNNEL` —
+тогда: Profiles → **+** → *App Store Connect* для `com.criticles.warden` и для
+`com.criticles.warden.tunnel`, и добавьте их base64 в секреты `PROFILE_APP` / `PROFILE_TUNNEL` —
 это резервный путь, workflow его пока не использует.
 
 ## 5a. Установка на телефон без TestFlight
@@ -106,5 +106,5 @@ base64 -w0 AuthKey_XXXX.p8 > key.b64
 
 ## 8. Что прислать мне
 
-Только: Team ID (не секрет), подтверждение что bundle id остаётся `com.criticles.throne`,
+Только: Team ID (не секрет), подтверждение что bundle id остаётся `com.criticles.warden`,
 и скриншот лога CI после первого запуска. Пароли, `.p12` и `.p8` мне не нужны и присылать их не надо.
