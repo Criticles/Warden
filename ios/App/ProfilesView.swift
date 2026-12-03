@@ -15,6 +15,8 @@ struct ProfilesView: View {
     @State private var probeLine = ""
     /// Причина, по которой подключиться не удалось: показываем в карточке соединения.
     @State private var tunnelProblem: String?
+    /// Серия проверок гасит туннель: после неё соединение возвращаем на место.
+    @State private var bulkTunnelPaused = false
     /// Один лист на экран: iOS 15 держит только последний `.sheet` из цепочки, остальные
     /// молча не открываются.
     private enum Sheet: Identifiable {
@@ -361,22 +363,6 @@ struct ProfilesView: View {
                 .disabled(engine.bulkRunning)
             }
             .padding(.vertical, 6)
-
-            // Пока VPN поднимается или уже поднят, отключение должно быть на видном месте:
-            // кнопка питания не всегда очевидна, а из системных настроек выходят не все.
-            if tunnel.isActive {
-                Button(role: .destructive) {
-                    Task { await toggle() }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "stop.circle.fill")
-                        Text("Отключить VPN").font(.subheadline.weight(.semibold))
-                        Spacer(minLength: 0)
-                        Text(tunnel.statusText).font(.caption).foregroundColor(.secondary)
-                    }
-                }
-                .disabled(tunnel.busy)
-            }
 
             if let problem = tunnelProblem {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1359,6 +1345,20 @@ struct ProfilesView: View {
     }
 
     private func checkAll() {
+        // Пинг из приложения и поднятый туннель несовместимы: порты заняты расширением.
+        // Поэтому серия всегда сначала гасит VPN, а после неё соединение возвращается.
+        if tunnel.isActive && !bulkTunnelPaused {
+            bulkTunnelPaused = true
+            Task {
+                await tunnel.toggle()
+                for _ in 0..<30 where tunnel.isActive {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+                // Состояние вида правим на главной очереди, иначе SwiftUI ругается.
+                await MainActor.run { checkAll() }
+            }
+            return
+        }
         let targets = visible
         let transports = targets.filter { Self.isTransport($0) }
         guard !transports.isEmpty else {
@@ -1407,7 +1407,16 @@ struct ProfilesView: View {
                 if best == nil || millis < best!.millis { best = (row.id, millis) }
             }
             if let best { store.select(best.id) }
+        } onFinish: { [self] in
+            Task { @MainActor in resumeTunnelAfterBulk() }
         }
+    }
+
+    /// Возвращает VPN, если он был поднят до серии проверок.
+    private func resumeTunnelAfterBulk() {
+        guard bulkTunnelPaused else { return }
+        bulkTunnelPaused = false
+        Task { await toggle() }
     }
 
     /// Тест скорости по всем серверам папки — по очереди, каждый требует своего туннеля.
