@@ -1093,6 +1093,9 @@ struct ProfilesView: View {
         }
         guard let config = TunnelSetup.prepare(selected: profile, store: store, rules: rules,
                                                prefs: prefs) else {
+            // Xray и Turnable живут только в ядре приложения: конфиг системного туннеля
+            // из них не собирается, и раньше это выглядело как «VPN недоступен» без причины.
+            tunnelProblem = "\(profile.name): системный туннель для этого типа сервера не собирается — Xray и Turnable работают только в локальном режиме. Выберите VLESS, Hysteria2, Mieru или WireGuard."
             return false
         }
         await tunnel.toggle(config: config)
