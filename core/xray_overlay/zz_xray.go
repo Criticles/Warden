@@ -12,15 +12,44 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/xtls/xray-core/common/log"
 	xcore "github.com/xtls/xray-core/core"
 	// Регистрирует все inbound/outbound/transport Xray (vless, reality, xhttp, socks).
 	_ "github.com/xtls/xray-core/main/distro/all"
 )
 
+// LibboxXrayLogSink — приёмник сообщений ядра Xray на стороне приложения.
+// Без него ошибки транспорта (не удалось подключиться, неверный конфиг) не видны вообще:
+// приложение знает только «ядро стартовало» и потом молчаливый таймаут.
+type LibboxXrayLogSink interface {
+	WriteLog(message string)
+}
+
 var (
 	xrayMu       sync.Mutex
 	xrayInstance *xcore.Instance
+	xraySinkMu   sync.Mutex
+	xrayLogSink  LibboxXrayLogSink
 )
+
+// XraySetLogSink подписывает приёмник логов ядра.
+func XraySetLogSink(sink LibboxXrayLogSink) {
+	xraySinkMu.Lock()
+	xrayLogSink = sink
+	xraySinkMu.Unlock()
+}
+
+type xraySinkHandler struct{}
+
+func (xraySinkHandler) Handle(msg log.Message) {
+	xraySinkMu.Lock()
+	target := xrayLogSink
+	xraySinkMu.Unlock()
+	if target == nil {
+		return
+	}
+	target.WriteLog(msg.String())
+}
 
 // XrayStart поднимает Xray с полным JSON-конфигом.
 // gomobile сам добавляет префикс пакета: XrayStart → LibboxXrayStart в Swift.
@@ -44,6 +73,7 @@ func XrayStart(configJSON string) error {
 	if err != nil {
 		return fmt.Errorf("new instance: %w", err)
 	}
+	log.RegisterHandler(xraySinkHandler{})
 	if err := instance.Start(); err != nil {
 		_ = instance.Close()
 		return fmt.Errorf("start: %w", err)

@@ -350,6 +350,7 @@ final class DevEngine: ObservableObject {
         guard !keepXray, LibboxXrayIsRunning() else { return }
         var error: NSError?
         _ = LibboxXrayStop(&error)
+        LibboxXraySetLogSink(nil)
         append("xray: остановлен")
     }
 
@@ -365,6 +366,9 @@ final class DevEngine: ObservableObject {
                   let json = String(data: data, encoding: .utf8)
             else { throw NSError(domain: "warden.xray", code: -2,
                                  userInfo: [NSLocalizedDescriptionKey: "не собрать JSON для Xray"]) }
+
+            // Без приёмника логов ошибки Xray не видны: наружу приходит только «started».
+            LibboxXraySetLogSink(XrayLogBridge.shared)
 
             var error: NSError?
             let ok = LibboxXrayStart(json, &error)
