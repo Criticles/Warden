@@ -347,7 +347,8 @@ jobs:
           path: ios/build/export/*.ipa
 
       - name: Загрузить в TestFlight
-        if: steps.sign.outputs.enabled == '1' && inputs.upload_to_testflight
+        # Прогон от push не имеет inputs — грузим всегда, кроме явного отключения
+        if: steps.sign.outputs.enabled == '1' && (github.event_name != 'workflow_dispatch' || inputs.upload_to_testflight)
         working-directory: ios
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
