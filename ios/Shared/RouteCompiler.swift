@@ -85,7 +85,11 @@ enum RouteCompiler {
 
     private static func rule(for folder: RoutePlanRule, context: Context) -> [String: Any]? {
         var body: [String: Any] = [:]
-        for attr in folder.attrs where !RouteAttribute.unavailable.contains(attr.attr) {
+        // `outbound` — не условие, а действие: если скопировать его как атрибут,
+        // получается массив (["proxy","direct"]), и ядро падает с
+        // «cannot unmarshal array into ... outbound of type string».
+        for attr in folder.attrs where !RouteAttribute.unavailable.contains(attr.attr)
+            && attr.attr != "outbound" {
             if attr.attr == "rule_set" {
                 // Берём только наборы, чьи файлы уже скачаны: ядро читает их с диска.
                 let known = attr.values.filter { context.ruleSetPaths[$0] != nil }
@@ -100,6 +104,7 @@ enum RouteCompiler {
 
         switch destination(folder.action == "reject" ? "reject" : folder.outbound, context: context) {
         case .reject:
+            body.removeValue(forKey: "outbound")
             // `method` и `no_drop` существуют только у reject; `no_drop` вместе с
             // `method: drop` ядро отвергает («no_drop is not available in current context»).
             body["action"] = "reject"

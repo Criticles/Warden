@@ -76,6 +76,18 @@ final class TunnelController: ObservableObject {
         }
     }
 
+    /// Последняя ошибка старта из журнала расширения — показываем её в карточке,
+    /// иначе причина видна только в журнале и непонятно, что делать.
+    func lastTunnelError() -> String? {
+        for line in TunnelLog.read().split(separator: "\n").reversed() where line.contains("startTunnel: failed") {
+            if let range = line.range(of: "startTunnel: failed — ") {
+                return String(line[range.upperBound...])
+            }
+            return String(line)
+        }
+        return nil
+    }
+
     /// Перезапуск с новым конфигом: расширение читает `providerConfiguration` только
     /// при старте, поэтому правку маршрутизации иначе не применить к живому туннелю.
     func restart(with config: String) async {

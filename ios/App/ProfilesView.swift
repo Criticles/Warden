@@ -13,6 +13,8 @@ struct ProfilesView: View {
     @State private var folderID: UUID? = nil
     @State private var query = ""
     @State private var probeLine = ""
+    /// Причина, по которой подключиться не удалось: показываем в карточке соединения.
+    @State private var tunnelProblem: String?
     /// Один лист на экран: iOS 15 держит только последний `.sheet` из цепочки, остальные
     /// молча не открываются.
     private enum Sheet: Identifiable {
@@ -374,6 +376,21 @@ struct ProfilesView: View {
                     }
                 }
                 .disabled(tunnel.busy)
+            }
+
+            if let problem = tunnelProblem {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(problem)
+                        .font(.caption)
+                        .foregroundColor(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 14) {
+                        Button("Повторить") { Task { await toggle() } }
+                            .font(.caption.weight(.semibold))
+                        Button("Журнал") { sheet = .log }
+                            .font(.caption)
+                    }
+                }
             }
 
             if let error = engine.lastError, !engine.running, !error.isEmpty {
@@ -1063,6 +1080,14 @@ struct ProfilesView: View {
         // Сборка для LiveContainer: прав на туннель нет, всегда работаем ядром в приложении.
         return false
         #else
+        // Правила с несуществующим набором роняют ядро на старте — не начинаем.
+        let missing = rules.missingRuleSets(paths: rules.ruleSetPaths())
+        if let first = missing.first {
+            tunnelProblem = "В правилах маршрутизации нет набора «\(first)». Подключение отменено, чтобы ядро не упало: скачайте набор в «Маршруте» или уберите это правило."
+            probeLine = ""
+            return false
+        }
+        tunnelProblem = nil
         if tunnel.isConnected, let tag = TunnelMeta.read()?.tags[profile.id.uuidString] {
             if await tunnel.switchServer(tag: tag) { return true }
         }
@@ -1078,7 +1103,10 @@ struct ProfilesView: View {
             try? await Task.sleep(nanoseconds: 500_000_000)
             if tunnel.isConnected { return true }
         }
-        return tunnel.isConnected || tunnel.isConnecting
+        if tunnel.isConnected || tunnel.isConnecting { return true }
+        // Расширение ответило ошибкой — показываем её текст, а не только «Отключено».
+        tunnelProblem = tunnel.lastTunnelError() ?? "Туннель не поднялся. Подробности — в журнале."
+        return false
         #endif
     }
 

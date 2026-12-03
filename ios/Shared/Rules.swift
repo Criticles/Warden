@@ -1188,6 +1188,25 @@ final class RuleStore: ObservableObject {
         return paths
     }
 
+    /// Наборы, на которые ссылаются правила, но которых нет в конфиге: подключение
+    /// с таким правилом ядро не переживёт («rule-set not found»), поэтому старт отменяем.
+    func missingRuleSets(paths: [String: String]) -> [String] {
+        var missing = Set<String>()
+        func scan(_ plan: RoutePlan?) {
+            guard let plan else { return }
+            for rule in plan.rules {
+                for attr in rule.attrs where attr.attr == "rule_set" {
+                    for value in attr.values where paths[value] == nil {
+                        missing.insert(value)
+                    }
+                }
+            }
+        }
+        scan(plan)
+        scan(quickPlan)
+        return missing.sorted()
+    }
+
     /// Скачивает список и запоминает размер с датой. Сами списки читает ядро, не приложение.
     func download(_ asset: GeoAsset) async {
         status = "скачиваю \(asset.name)…"
