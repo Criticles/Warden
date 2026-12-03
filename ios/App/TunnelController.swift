@@ -98,12 +98,13 @@ final class TunnelController: ObservableObject {
         manager.protocolConfiguration = proto
         manager.localizedDescription = "Warden"
         manager.isEnabled = true
-        // Always-on: iOS сам поднимает туннель при появлении сети и перезапускает его
-        // после падения. Без on-demand VPN остаётся выключенным до ручного включения.
+        // Always-on выключен по умолчанию: с NEOnDemandRuleConnect iOS поднимает туннель
+        // сам при любой сети, и отладка превращается в борьбу с автозапуском.
+        // Кому нужно — включает «Держать соединение» в настройках.
         // `disconnectOnSleep` по умолчанию false, но выставляем явно: иначе iOS
         // может погасить туннель при блокировке экрана.
         proto.disconnectOnSleep = false
-        let keep = UserDefaults.standard.object(forKey: "prefs.keepConnected") as? Bool ?? true
+        let keep = UserDefaults.standard.object(forKey: "prefs.keepConnected") as? Bool ?? false
         manager.isOnDemandEnabled = keep
         manager.onDemandRules = keep ? [NEOnDemandRuleConnect()] : []
         TunnelLog.write("onDemand: \(keep ? "вкл" : "выкл")")
