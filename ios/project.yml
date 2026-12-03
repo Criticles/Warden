@@ -76,6 +76,13 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        # На случай, если сборка заявит поддержку iPad: Apple требует все четыре
+        # ориентации, иначе 409 при загрузке в TestFlight.
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
         # QR-импорт: камера нужна только для сканирования ссылки подписки.
         NSCameraUsageDescription: "Камера нужна, чтобы импортировать подписку или сервер по QR-коду."
@@ -92,10 +99,15 @@ targets:
       properties:
         com.apple.security.application-groups:
           - group.com.criticles.warden
+        # Приложение само создаёт VPN-профиль через NETunnelProviderManager —
+        # без этого права App Store Connect отклоняет загрузку (Missing Entitlement).
+        com.apple.developer.networking.networkextension:
+          - packet-tunnel-provider
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.criticles.warden
         PRODUCT_NAME: Warden
+        TARGETED_DEVICE_FAMILY: "1"
 
   PacketTunnel:
     type: app-extension
