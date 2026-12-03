@@ -238,6 +238,12 @@ enum ConfigBuilder {
         var post: [[String: Any]] = []
         var final: String?
 
+        // Снифинг домена: без него в «Соединениях» видно только IP, и правила по
+        // домену не срабатывают. Ставим первым правилом, чтобы дальше было что читать.
+        pre.append(["action": "sniff",
+                    "sniffer": ["tls", "http", "quic"],
+                    "timeout": "300ms"])
+
         // Локальная сеть — напрямую: иначе принтер и роутер уезжают в туннель.
         if bypassLAN {
             pre.append(["ip_is_private": true, "outbound": "direct"])
