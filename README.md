@@ -42,7 +42,6 @@ WireGuard, AmneziaWG, WireTurn (Turnable), MasterDNS, JSON-подписки. Xra
 
 | Запрос | Что даёт |
 |---|---|
-| UA `v2rayNG/1.8.5` | base64-список ссылок (vless, hysteria2) |
 | UA `Throne/1.3.2` | ссылки + JSON-конфиг sing-box (появляются Mieru и WG) |
 | UA `WireTurn/9.15.4` | base64-список с `amneziawg://` |
 | `?format=wireturn` | массив `{kernelConfig, wgConfig}` — профили WireTurn |

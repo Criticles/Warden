@@ -475,12 +475,9 @@ final class ProfileStore: ObservableObject {
         var problems: [String] = []
 
         do {
-            // Основной UA — Throne, как настольный клиент. Если панель на него
-            // отдала HTML, повторяем запрос клиентом v2rayNG: base64-список умеют все.
-            var first = try await fetch(url, userAgent: Self.primaryUserAgent)
-            if first.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") {
-                first = try await fetch(url, userAgent: "v2rayNG/1.8.5")
-            }
+            // Один запрос с основным UA. Повтор клиентом v2rayNG убран: лишний
+            // round-trip в редком случае, а HTML-ответ видно в журнале сразу.
+            let first = try await fetch(url, userAgent: Self.primaryUserAgent)
             let list = first.text
             userinfo = first.response?.value(forHTTPHeaderField: "subscription-userinfo")
             // Панель сама называет подписку заголовком `profile-title` — это настоящее имя,
