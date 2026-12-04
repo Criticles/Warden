@@ -69,9 +69,12 @@ enum XrayTunnel {
             semaphore.signal()
         }
         if semaphore.wait(timeout: .now() + 30) == .timedOut {
+            // Ответ мог прийти позже: настройки, возможно, уже применились.
+            reset(provider: provider)
             throw TunnelError.settings("нет ответа за 30 с")
         }
         if let failure {
+            reset(provider: provider)
             throw TunnelError.settings(failure.localizedDescription)
         }
 

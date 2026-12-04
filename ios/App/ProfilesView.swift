@@ -1079,6 +1079,8 @@ struct ProfilesView: View {
             for _ in 0..<40 {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 if tunnel.isConnected { return true }
+                // Расширение умеет падать за секунду — не держим пользователя 20 с в «Подключении».
+                if tunnel.lastTunnelError() != nil { break }
             }
             if tunnel.isConnected || tunnel.isConnecting { return true }
             tunnelProblem = tunnel.lastTunnelError() ?? "Xray не поднялся. Подробности — в журнале."
