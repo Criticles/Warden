@@ -80,6 +80,9 @@ enum ProfileParser {
     }
 
     static func parse(link: String) -> Profile? {
+        // Хвостовые пробелы и переводы строк ломают hasPrefix — из-за этого
+        // цепочка падала с «звено 2 не разобрать» на ровном месте.
+        let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = link.lowercased()
         if lower.hasPrefix("vless://") {
             guard let parsed = try? VLESSLink.parse(link) else { return nil }
@@ -120,6 +123,40 @@ enum ProfileParser {
             || lower.hasPrefix("wireguard://") || lower.hasPrefix("wg://") {
             guard let parsed = WireGuardConfig.parse(link) else { return nil }
             // AmneziaWG и обычный WireGuard — разные протоколы, пользователь их различает.
+            let kind: ProfileKind = parsed.amnezia == nil ? .wireguard : .amneziawg
+            return Profile(name: parsed.name, kind: kind, payload: link, note: parsed.note,
+                           badge: kind == .amneziawg ? "AmneziaWG" : "WireGuard")
+        }
+
+        // Последняя попытка: панели пишут схему по-своему (`awg://`, `hy2://`, `wg://`
+        // с параметрами), и строгий префикс не срабатывает. Разбираем по очереди.
+        if let parsed = try? VLESSLink.parse(link) {
+            let kind: ProfileKind = parsed.transport == "xhttp" ? .xray : .vless
+            return Profile(name: parsed.name, kind: kind, payload: link, note: nil,
+                           badge: Self.vlessBadge(parsed))
+        }
+        if let parsed = Hysteria2Link.parse(link) {
+            return Profile(name: parsed.name, kind: .hysteria2, payload: link, note: nil)
+        }
+        if let parsed = MieruLink.parse(link) {
+            return Profile(name: parsed.name, kind: .mieru, payload: link, note: nil)
+        }
+        if let parsed = VMessLink.parse(link) {
+            return Profile(name: parsed.name, kind: .vmess, payload: link, note: nil)
+        }
+        if let parsed = TrojanLink.parse(link) {
+            return Profile(name: parsed.name, kind: .trojan, payload: link, note: nil)
+        }
+        if let parsed = ShadowsocksLink.parse(link) {
+            return Profile(name: parsed.name, kind: .shadowsocks, payload: link, note: nil)
+        }
+        if let parsed = TUICLink.parse(link) {
+            return Profile(name: parsed.name, kind: .tuic, payload: link, note: nil)
+        }
+        if let parsed = MasterDNSLink.parse(link) {
+            return Profile(name: parsed.name, kind: .masterdns, payload: link, note: nil)
+        }
+        if let parsed = WireGuardConfig.parse(link) {
             let kind: ProfileKind = parsed.amnezia == nil ? .wireguard : .amneziawg
             return Profile(name: parsed.name, kind: kind, payload: link, note: parsed.note,
                            badge: kind == .amneziawg ? "AmneziaWG" : "WireGuard")

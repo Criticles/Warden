@@ -25,6 +25,9 @@ final class XrayLogBridge: NSObject, LibboxLibboxXrayLogSinkProtocol {
 
     @MainActor
     private static func deliver(_ text: String) {
+        // Debug — это внутренняя кухня XHTTP (XMUX, dialing): на каждый запрос по 6 строк.
+        // Оставляем Info и выше: их немного и по ним видно, что соединение установлено.
+        if text.contains("[Debug]") { return }
         let lowered = text.lowercased()
         if lowered.contains("warning") || lowered.contains("failed") || lowered.contains("error")
             || lowered.contains("timeout") || lowered.contains("refused") {
