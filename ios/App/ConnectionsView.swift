@@ -299,6 +299,18 @@ struct ConnectionsView: View {
         }
     }
 
+    /// Почему список пуст. Раньше здесь стояло «ядро выключено» даже при поднятом
+    /// туннеле: ядро живёт в расширении, а приложение его не видит.
+    private var emptyReason: String {
+        if tunnel.isConnected {
+            return "здесь только живые соединения: откройте сайт — они появятся"
+        }
+        if engine.running {
+            return "живых соединений нет"
+        }
+        return "ничего не запущено — подключитесь на вкладке «Серверы»"
+    }
+
     private var listSection: some View {
         Section {
             if shown.isEmpty {
