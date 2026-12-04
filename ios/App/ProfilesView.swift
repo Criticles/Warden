@@ -7,6 +7,7 @@ struct ProfilesView: View {
     @EnvironmentObject private var prefs: Prefs
     @EnvironmentObject private var rules: RuleStore
     @EnvironmentObject private var tunnel: TunnelController
+    @Environment(\.scenePhase) private var scenePhase
     /// Скорости «на данный момент» — из общего сборщика, те же, что в «Соединениях».
     @ObservedObject private var sampler = TrafficSampler.shared
 
@@ -223,6 +224,11 @@ struct ProfilesView: View {
             }
 
             .navigationTitle("Серверы")
+            // Вернулся в приложение — старая строка статуса уже неактуальна: она
+            // оставалась висеть после серии замеров и читалась как текущее состояние.
+            .onChange(of: scenePhase) { phase in
+                if phase == .active { probeLine = "" }
+            }
             .searchable(text: $query, prompt: "Сервер или протокол")
             .toolbar { toolbarContent }
             .overlay(
@@ -1225,10 +1231,8 @@ struct ProfilesView: View {
 
         // Соединение, которое не поднялось, не оставляем «висящим» в статусе.
         if working == nil, engine.running { engine.stop() }
-        // В локальном режиме пишем это в статус: иначе непонятно, почему VPN не поднялся.
-        if engine.running, probeLine.isEmpty, !tunnel.isConnected {
-            probeLine = "локальный режим: системный VPN недоступен"
-        }
+        // Статус карточки не комментирует VPN: пользователю нужен результат
+        // («немецкий сервер, 164 мс»), а не объяснение устройства туннеля.
     }
 
     /// Раз в 45 секунд смотрим, живёт ли WARP. Три неудачи подряд — переезжаем на другой эндпоинт.
@@ -1401,11 +1405,7 @@ struct ProfilesView: View {
             // у серверов пула туннеля — остальные в этом режиме не измерить.
             let pool = TunnelMeta.read()?.tags ?? [:]
             let known = targets.filter { pool[$0.id.uuidString] != nil }
-            guard !known.isEmpty else {
-                probeLine = "VPN поднят: в пуле туннеля нет этих серверов — замер пропущен"
-                return
-            }
-            probeLine = "VPN поднят: замеряю \(known.count) из \(targets.count), соединение не трогаю"
+            guard !known.isEmpty else { return }
             Task { await tunnelSeries(known) }
             return
         }

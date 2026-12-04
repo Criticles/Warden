@@ -302,11 +302,22 @@ struct ConnectionsView: View {
     private var listSection: some View {
         Section {
             if shown.isEmpty {
-                Text(engine.running
-                     ? "живых соединений нет"
-                     : "ядро выключено — поднимите туннель на вкладке «Серверы»")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
+                // Пустой список — это не «сломалось»: в туннеле соединения живут,
+                // пока открыт сайт, а снимок приходит раз в две секунды. Текст должен
+                // объяснять, что происходит, а не отправлять искать выключенное ядро.
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(emptyReason)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                    if tunnel.isConnected, let at = TunnelStats.read()?.at {
+                        let age = Int(Date().timeIntervalSince(at))
+                        Text(age > 10
+                             ? "снимок из туннеля не обновлялся \(age) с — расширение не пишет статистику"
+                             : "снимок из туннеля обновлён \(max(0, age)) с назад")
+                            .font(.caption2)
+                            .foregroundColor(age > 10 ? .red : .secondary)
+                    }
+                }
             }
             ForEach(visible, id: \.id) { item in
                 Button {
