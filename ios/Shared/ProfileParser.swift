@@ -116,7 +116,8 @@ enum ProfileParser {
             guard let parsed = MieruLink.parse(link) else { return nil }
             return Profile(name: parsed.name, kind: .mieru, payload: link, note: nil)
         }
-        if lower.hasPrefix("amneziawg://") || lower.hasPrefix("wg://") {
+        if lower.hasPrefix("amneziawg://") || lower.hasPrefix("awg://")
+            || lower.hasPrefix("wireguard://") || lower.hasPrefix("wg://") {
             guard let parsed = WireGuardConfig.parse(link) else { return nil }
             // AmneziaWG и обычный WireGuard — разные протоколы, пользователь их различает.
             let kind: ProfileKind = parsed.amnezia == nil ? .wireguard : .amneziawg

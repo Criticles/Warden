@@ -447,7 +447,13 @@ enum ConfigBuilder {
         for (index, item) in raw.enumerated() {
             guard let link = item["payload"] as? String,
                   let parsed = ProfileParser.parse(link: link)
-            else { throw BuildError.badPayload("цепочка: звено \(index + 1) не разобрать") }
+            else {
+                // Без схемы в сообщении непонятно, какое звено чинить: показываем её.
+                let scheme = item["payload"] as? String == nil
+                    ? "нет ссылки"
+                    : String((item["payload"] as! String).prefix(while: { $0 != ":" }))
+                throw BuildError.badPayload("цепочка: звено \(index + 1) не разобрать (\(scheme))")
+            }
             let tag = "c\(index)"
             switch parsed.kind {
             case .vless:
