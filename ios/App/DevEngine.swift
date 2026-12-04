@@ -531,6 +531,13 @@ final class DevEngine: ObservableObject {
         guard !entries.isEmpty else { return [:] }
         let built = XrayConfig.buildPool(links: entries)
         var error: NSError?
+        // Прошлый экземпляр мог остаться от одиночной проверки: два ядра Xray
+        // в одном процессе не поднимаются («xray уже запущен»).
+        if LibboxXrayIsRunning() {
+            var stopError: NSError?
+            _ = LibboxXrayStop(&stopError)
+        }
+
         guard LibboxXrayStart(built.json, &error) else {
             let reason = error?.localizedDescription ?? "без текста"
             append("xray: общий конфиг не поднялся (\(reason)), проверю по одному")

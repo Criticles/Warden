@@ -72,7 +72,8 @@ enum XrayConfig {
                 "tag": "tun-in",
                 "protocol": "tun",
                 "settings": [
-                    "name": "tun0",
+                    // Имя не задаём: Xray требует вид utunN и валит старт на «tun0».
+                    // Без имени ядро само подставляет свободный utun.
                     "mtu": mtu,
                     "gateway": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
                     "dns": ["172.19.0.1"],
