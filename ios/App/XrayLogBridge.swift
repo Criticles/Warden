@@ -11,7 +11,7 @@ final class XrayLogBridge: NSObject, LibboxLibboxXrayLogSinkProtocol {
 
     /// Пишем только осмысленное: Xray сыплет и служебными строками вроде
     /// «Xray 26.11.9 started», а журнал читает человек.
-    private let noise = [
+    private static let noise = [
         "started", "Reading config", "anti-censorship", "Penetrates Everything",
     ]
 
@@ -19,15 +19,19 @@ final class XrayLogBridge: NSObject, LibboxLibboxXrayLogSinkProtocol {
         guard let text = message?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return
         }
+        // Протокол gomobile синхронный, а журнал живёт на главном акторе.
+        Task { @MainActor in Self.deliver(text) }
+    }
+
+    @MainActor
+    private static func deliver(_ text: String) {
         let lowered = text.lowercased()
         if lowered.contains("warning") || lowered.contains("failed") || lowered.contains("error")
             || lowered.contains("timeout") || lowered.contains("refused") {
             LogStore.shared.append("xray: " + text)
             return
         }
-        for item in noise where lowered.contains(item.lowercased()) {
-            return
-        }
+        for item in Self.noise where lowered.contains(item.lowercased()) { return }
         LogStore.shared.append("xray: " + text)
     }
 }

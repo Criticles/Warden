@@ -1407,7 +1407,7 @@ struct ProfilesView: View {
                 if best == nil || millis < best!.millis { best = (row.id, millis) }
             }
             if let best { store.select(best.id) }
-        } onFinish: { [self] in
+            // Серия закончилась — возвращаем VPN, если он был поднят до проверки.
             Task { @MainActor in resumeTunnelAfterBulk() }
         }
     }
