@@ -54,7 +54,8 @@ final class LogStore: ObservableObject {
     func append(_ line: String, stamp: Bool = true) {
         // Флаги стран — пары regional indicator: в моноширинном шрифте они рисуются
         // квадратами, и журнал превращается в кашу. Название страны в строке и так есть.
-        let clean = Self.withoutFlags(line)
+        // Токен подписки и ключи из строки убираем до записи: журнал пересылают как есть.
+        let clean = Self.withoutFlags(SecretMask.apply(line))
         guard Self.isWorthKeeping(clean) else { return }
         let now = Date()
         if clean == lastLine, now.timeIntervalSince(lastLineAt) < 2 {

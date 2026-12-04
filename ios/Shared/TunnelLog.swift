@@ -8,6 +8,8 @@ enum TunnelLog {
 
     static func write(_ line: String) {
         guard let url = Shared.logURL else { return }
+        // Журнал уезжает с устройства — секретам в нём не место.
+        let line = SecretMask.apply(line)
         let stamp = ISO8601DateFormatter().string(from: Date())
         queue.async {
             let text = "[\(stamp)] \(line)\n"
