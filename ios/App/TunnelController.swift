@@ -35,6 +35,15 @@ final class TunnelController: ObservableObject {
         }
     }
 
+    /// Принудительное обновление состояния: по возврату в приложение уведомления
+    /// о смене статуса не приходят — статус не менялся, пока приложение не работало.
+    func refreshNow() {
+        Task { @MainActor in
+            await reload()
+            refreshStatus()
+        }
+    }
+
     func reload() async {
         #if CONTAINER
         // В сборке для LiveContainer прав на сетевой туннель нет вообще:

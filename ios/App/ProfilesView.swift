@@ -227,7 +227,11 @@ struct ProfilesView: View {
             // Вернулся в приложение — старая строка статуса уже неактуальна: она
             // оставалась висеть после серии замеров и читалась как текущее состояние.
             .onChange(of: scenePhase) { phase in
-                if phase == .active { probeLine = "" }
+                guard phase == .active else { return }
+                probeLine = ""
+                // Пока приложение спало, VPN мог подняться или упасть: уведомлений
+                // об этом не приходило, и карточка показывала устаревшее состояние.
+                tunnel.refreshNow()
             }
             .searchable(text: $query, prompt: "Сервер или протокол")
             .toolbar { toolbarContent }
@@ -406,6 +410,8 @@ struct ProfilesView: View {
             let ip = raw.isEmpty ? "" : (revealIP ? raw : masked(raw))
             return [country, ip, millis].filter { !$0.isEmpty }.joined(separator: " · ")
         }
+        // Туннель поднят, но замер ещё не пришёл — это не «нет соединения».
+        if tunnel.isConnected { return "подключено" }
         return "нет соединения"
     }
 

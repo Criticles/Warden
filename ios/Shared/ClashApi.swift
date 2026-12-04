@@ -32,12 +32,34 @@ enum ClashApi {
 
     /// Ответ Clash API: только 200 и разобранный JSON, иначе nil.
     private static func json(_ req: URLRequest) async -> [String: Any]? {
-        guard let (data, response) = try? await session.data(for: req),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let parsed = try? JSONSerialization.jsonObject(with: data),
-              let object = parsed as? [String: Any]
-        else { return nil }
-        return object
+        do {
+            let (data, response) = try await session.data(for: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            guard code == 200 else {
+                // Раньше отказ Clash API выглядел как пустой список соединений
+                // и нулевые счётчики — без единой строки в журнале.
+                logOnce("clash api: ответ \(code) на \(req.url?.path ?? "?")")
+                return nil
+            }
+            guard let parsed = try? JSONSerialization.jsonObject(with: data),
+                  let object = parsed as? [String: Any]
+            else {
+                logOnce("clash api: не разобрать JSON (\(data.count) байт)")
+                return nil
+            }
+            return object
+        } catch {
+            logOnce("clash api: сеть — \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// Один и тот же отказ не повторяем чаще раза в минуту: журнал расширения короткий.
+    private static var lastLog: (text: String, at: Date)?
+    private static func logOnce(_ text: String) {
+        if let lastLog, lastLog.text == text, Date().timeIntervalSince(lastLog.at) < 60 { return }
+        lastLog = (text, Date())
+        TunnelLog.write(text)
     }
 
     /// Отвечает ли Clash API: ядро поднимает его вместе с сервисом, но не мгновенно.
