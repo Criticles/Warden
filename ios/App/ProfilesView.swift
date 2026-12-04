@@ -1074,6 +1074,18 @@ struct ProfilesView: View {
             return false
         }
         tunnelProblem = nil
+        // Xray (XHTTP) поднимает само расширение, на своём ядре: sing-box такой
+        // транспорт не умеет, а держать два ядра в памяти расширение не может.
+        if profile.kind == .xray {
+            await tunnel.toggleXray(link: profile.payload)
+            for _ in 0..<40 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                if tunnel.isConnected { return true }
+            }
+            if tunnel.isConnected || tunnel.isConnecting { return true }
+            tunnelProblem = tunnel.lastTunnelError() ?? "Xray не поднялся. Подробности — в журнале."
+            return false
+        }
         if tunnel.isConnected, let tag = TunnelMeta.read()?.tags[profile.id.uuidString] {
             if await tunnel.switchServer(tag: tag) { return true }
         }

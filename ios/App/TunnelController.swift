@@ -123,7 +123,31 @@ final class TunnelController: ObservableObject {
     /// Любое активное состояние, включая «подключается» и «отключается».
     var isActive: Bool { isConnected || isConnecting }
 
-    private func prepareManager(config: String? = nil) async throws -> NETunnelProviderManager {
+    /// Системный туннель на ядре Xray (XHTTP). Расширение в этом режиме поднимает Xray
+    /// и не поднимает sing-box: два ядра в памяти одновременно не живут.
+    func toggleXray(link: String) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        if isConnected || isConnecting {
+            manager?.isOnDemandEnabled = false
+            try? await manager?.saveToPreferences()
+            userStopped = true
+            manager?.connection.stopVPNTunnel()
+            return
+        }
+        do {
+            let manager = try await prepareManager(core: "xray", xrayLink: link)
+            try manager.connection.startVPNTunnel()
+        } catch {
+            let described = Self.describe(error)
+            statusText = "Ошибка запуска: \(described)"
+            TunnelLog.write("xray start failed: \(described)")
+        }
+    }
+
+    private func prepareManager(config: String? = nil, core: String = "singbox",
+                                xrayLink: String? = nil) async throws -> NETunnelProviderManager {
         let payload = (config?.isEmpty == false ? config : nil) ?? P0Config.json
         P0Config.prepareInContainer()
         TunnelLog.write("config: " + (config == nil ? "P0-заглушка" : "профиль, \(payload.count) байт"))
@@ -133,7 +157,12 @@ final class TunnelController: ObservableObject {
         let proto = NETunnelProviderProtocol()
         proto.providerBundleIdentifier = Shared.tunnelBundleID
         proto.serverAddress = "127.0.0.1"
-        proto.providerConfiguration = [Shared.configKey: payload]
+        if core == "xray", let link = xrayLink {
+            // sing-box конфиг тут не нужен: расширение соберёт конфиг Xray само.
+            proto.providerConfiguration = [Shared.coreKey: "xray", Shared.xrayLinkKey: link]
+        } else {
+            proto.providerConfiguration = [Shared.configKey: payload]
+        }
         manager.protocolConfiguration = proto
         manager.localizedDescription = "Warden"
         manager.isEnabled = true

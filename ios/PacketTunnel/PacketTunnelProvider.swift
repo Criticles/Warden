@@ -31,9 +31,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             do {
-                try self.setupCore()
-                let config = try self.resolveConfig(options: options)
-                try self.startService(config: config)
+                // XHTTP-профили sing-box не умеют: там расширение поднимает Xray,
+                // а sing-box в это время не стартует — в памяти одно ядро.
+                if let link = self.xrayLink(), !link.isEmpty {
+                    let fd = try XrayTunnel.open(provider: self)
+                    _ = try XrayTunnel.start(link: link, fd: fd)
+                } else {
+                    try self.setupCore()
+                    let config = try self.resolveConfig(options: options)
+                    try self.startService(config: config)
+                }
                 self.startedAt = Date()
                 self.startHeartbeat()
                 self.startStats()
@@ -64,6 +71,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         TunnelStats.clear()
         let lived = Int(Date().timeIntervalSince(startedAt))
         TunnelLog.write("stopTunnel: reason \(reason.rawValue), жил \(lived) с, память \(Self.footprintMB) МБ")
+        XrayTunnel.stop()
         commandServer?.close()
         commandServer = nil
         platform = nil
@@ -410,6 +418,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         commandServer = try LibboxBoot.start(base: base, working: working, temp: temp,
                                              debug: true, platform: platform)
         TunnelLog.write("setupCore: command server started")
+    }
+
+    /// Режим Xray задаёт приложение: ядро и ссылку кладёт в providerConfiguration.
+    private func xrayLink() -> String? {
+        let stored = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration
+        guard (stored?[Shared.coreKey] as? String) == "xray" else { return nil }
+        return stored?[Shared.xrayLinkKey] as? String
     }
 
     private func resolveConfig(options: [String: NSObject]?) throws -> String {

@@ -60,6 +60,41 @@ enum XrayConfig {
         ]
     }
 
+    /// Системный туннель: TUN-инбаунд Xray поверх дескриптора utun, который даёт
+    /// NEPacketTunnelProvider. sing-box при этом не запускается — в памяти одно ядро.
+    static func tunConfig(link: VLESSLink, mtu: Int) -> String {
+        let config: [String: Any] = [
+            "log": ["loglevel": "warning"],
+            // DNS разрешаем сами: 53-й порт перехватывает правило ниже, поэтому запросы
+            // уходят через прокси, а не мимо туннеля.
+            "dns": ["servers": ["1.1.1.1", "8.8.8.8"], "queryStrategy": "UseIPv4"],
+            "inbounds": [[
+                "tag": "tun-in",
+                "protocol": "tun",
+                "settings": [
+                    "name": "tun0",
+                    "mtu": mtu,
+                    "gateway": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
+                    "dns": ["172.19.0.1"],
+                ],
+                "sniffing": ["enabled": true, "destOverride": ["http", "tls", "quic"]],
+            ]],
+            "outbounds": [
+                outbound(link: link, tag: "proxy"),
+                ["tag": "dns-out", "protocol": "dns"],
+                ["tag": "direct", "protocol": "freedom"],
+            ],
+            "routing": [
+                "domainStrategy": "AsIs",
+                "rules": [["type": "field", "port": "53", "outboundTag": "dns-out"]],
+            ],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8)
+        else { return "{}" }
+        return json
+    }
+
     private static func outbound(link: VLESSLink, tag: String) -> [String: Any] {
         var user: [String: Any] = ["id": link.uuid, "encryption": "none"]
         if let flow = link.flow, !flow.isEmpty {

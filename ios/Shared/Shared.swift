@@ -10,6 +10,10 @@ enum Shared {
 
     /// Ключ в `providerConfiguration`, куда приложение кладёт конфиг sing-box.
     static let configKey = "configContent"
+    /// Какое ядро поднимает расширение: `singbox` (по умолчанию) или `xray`.
+    static let coreKey = "coreKind"
+    /// Ссылка Xray-профиля: из неё расширение собирает конфиг с TUN-инбаундом.
+    static let xrayLinkKey = "xrayLink"
 
     /// Общий контейнер приложения и расширения. При бесплатной подписи App Group
     /// не выдаётся, и группа недоступна — тогда работаем в своём каталоге: журнал
