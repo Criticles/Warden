@@ -75,11 +75,19 @@ enum XrayTunnel {
             throw TunnelError.settings(failure.localizedDescription)
         }
 
-        // Тот же приём, что и у sing-box: дескриптор лежит в packetFlow.
+        // Два способа, как и в PlatformInterface у sing-box: сначала напрямую из packetFlow,
+        // затем поиск utun по control-имени средствами libbox. На iPhone рабочим оказался
+        // второй — KVC по packetFlow там отдаёт nil.
         if let fd = provider.packetFlow.value(forKeyPath: "socket.fileDescriptor") as? Int32, fd > 0 {
-            TunnelLog.write("xray: дескриптор utun \(fd)")
+            TunnelLog.write("xray: дескриптор utun \(fd) из packetFlow")
             return fd
         }
+        let loopFD = LibboxGetTunnelFileDescriptor()
+        if loopFD > 0 {
+            TunnelLog.write("xray: дескриптор utun \(loopFD) из libbox")
+            return loopFD
+        }
+        TunnelLog.write("xray: дескриптор utun не найден (packetFlow и libbox пусты)")
         throw TunnelError.noDescriptor
     }
 
