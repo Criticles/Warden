@@ -15,8 +15,6 @@ struct ProfilesView: View {
     @State private var probeLine = ""
     /// Причина, по которой подключиться не удалось: показываем в карточке соединения.
     @State private var tunnelProblem: String?
-    /// Серия проверок гасит туннель: после неё соединение возвращаем на место.
-    @State private var bulkTunnelPaused = false
     /// Один лист на экран: iOS 15 держит только последний `.sheet` из цепочки, остальные
     /// молча не открываются.
     private enum Sheet: Identifiable {
@@ -1357,20 +1355,8 @@ struct ProfilesView: View {
     }
 
     private func checkAll() {
-        // Пинг из приложения и поднятый туннель несовместимы: порты заняты расширением.
-        // Поэтому серия всегда сначала гасит VPN, а после неё соединение возвращается.
-        if tunnel.isActive && !bulkTunnelPaused {
-            bulkTunnelPaused = true
-            Task {
-                await tunnel.toggle()
-                for _ in 0..<30 where tunnel.isActive {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                }
-                // Состояние вида правим на главной очереди, иначе SwiftUI ругается.
-                await MainActor.run { checkAll() }
-            }
-            return
-        }
+        // VPN не трогаем: если он поднят, замеры делает расширение — каждому серверу
+        // свой пробный вход, поэтому пинг идёт мимо активного выхода, а не через него.
         let targets = visible
         let transports = targets.filter { Self.isTransport($0) }
         guard !transports.isEmpty else {
@@ -1408,7 +1394,17 @@ struct ProfilesView: View {
     private func startSeries(_ targets: [Profile]) {
         guard !targets.isEmpty else { return }
         if tunnel.isConnected {
-            Task { await tunnelSeries(targets) }
+            // Замеры делает расширение на своих пробных входах: VPN остаётся поднятым,
+            // пинг каждого сервера идёт мимо активного выхода. Но входы есть только
+            // у серверов пула туннеля — остальные в этом режиме не измерить.
+            let pool = TunnelMeta.read()?.tags ?? [:]
+            let known = targets.filter { pool[$0.id.uuidString] != nil }
+            guard !known.isEmpty else {
+                probeLine = "VPN поднят: в пуле туннеля нет этих серверов — замер пропущен"
+                return
+            }
+            probeLine = "VPN поднят: замеряю \(known.count) из \(targets.count), соединение не трогаю"
+            Task { await tunnelSeries(known) }
             return
         }
         engine.runCheckAll(profiles: targets) { [engine, store, prefs] in
@@ -1419,16 +1415,7 @@ struct ProfilesView: View {
                 if best == nil || millis < best!.millis { best = (row.id, millis) }
             }
             if let best { store.select(best.id) }
-            // Серия закончилась — возвращаем VPN, если он был поднят до проверки.
-            Task { @MainActor in resumeTunnelAfterBulk() }
         }
-    }
-
-    /// Возвращает VPN, если он был поднят до серии проверок.
-    private func resumeTunnelAfterBulk() {
-        guard bulkTunnelPaused else { return }
-        bulkTunnelPaused = false
-        Task { await toggle() }
     }
 
     /// Тест скорости по всем серверам папки — по очереди, каждый требует своего туннеля.
