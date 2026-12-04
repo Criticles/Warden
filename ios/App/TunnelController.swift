@@ -138,7 +138,13 @@ final class TunnelController: ObservableObject {
         }
         do {
             let manager = try await prepareManager(core: "xray", xrayLink: link)
-            try manager.connection.startVPNTunnel()
+            do {
+                try manager.connection.startVPNTunnel()
+            } catch {
+                // Неудачный старт не должен оставлять систему в половинчатом состоянии.
+                manager.connection.stopVPNTunnel()
+                throw error
+            }
         } catch {
             let described = Self.describe(error)
             statusText = "Ошибка запуска: \(described)"

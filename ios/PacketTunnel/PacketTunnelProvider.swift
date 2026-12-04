@@ -34,8 +34,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 // XHTTP-профили sing-box не умеют: там расширение поднимает Xray,
                 // а sing-box в это время не стартует — в памяти одно ядро.
                 if let link = self.xrayLink(), !link.isEmpty {
-                    let fd = try XrayTunnel.open(provider: self)
-                    _ = try XrayTunnel.start(link: link, fd: fd)
+                    // Любая ошибка в этом режиме оставляет маршруты «всё в туннель»:
+                    // если их не снять, телефон остаётся без интернета, хотя VPN «не подключён».
+                    do {
+                        let fd = try XrayTunnel.open(provider: self)
+                        _ = try XrayTunnel.start(link: link, fd: fd)
+                    } catch {
+                        XrayTunnel.reset(provider: self)
+                        throw error
+                    }
                 } else {
                     try self.setupCore()
                     let config = try self.resolveConfig(options: options)

@@ -88,7 +88,19 @@ enum XrayTunnel {
             return loopFD
         }
         TunnelLog.write("xray: дескриптор utun не найден (packetFlow и libbox пусты)")
+        // Критично: настройки уже применены, и маршруты «всё в туннель» остаются в системе.
+        // Без сброса телефон остаётся без интернета, а VPN при этом «не подключён» —
+        // выключить его можно только через Настройки. Снимаем настройки перед выходом.
+        reset(provider: provider)
         throw TunnelError.noDescriptor
+    }
+
+    /// Снять настройки туннеля: возвращает телефону обычную маршрутизацию.
+    static func reset(provider: NEPacketTunnelProvider) {
+        let semaphore = DispatchSemaphore(value: 0)
+        provider.setTunnelNetworkSettings(nil) { _ in semaphore.signal() }
+        _ = semaphore.wait(timeout: .now() + 10)
+        TunnelLog.write("xray: настройки туннеля сняты")
     }
 
     /// Запуск ядра. Возвращает false, если Xray отказался стартовать (текст — в журнале).
@@ -105,6 +117,7 @@ enum XrayTunnel {
         var error: NSError?
         let ok = LibboxXrayStart(json, &error)
         if !ok {
+            // Ядро не поднялось — маршруты в мёртвый туннель держать нельзя.
             throw TunnelError.start(error?.localizedDescription ?? "без текста")
         }
         TunnelLog.write("xray: ядро поднято, \(parsed.host):\(parsed.port) \(parsed.transport)")
