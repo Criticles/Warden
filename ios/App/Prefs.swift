@@ -325,8 +325,17 @@ final class Prefs: ObservableObject {
         failoverInterval = defaults.object(forKey: "prefs.failoverInterval") as? Int ?? 10
         notifyTunnelDrop = defaults.object(forKey: "prefs.notifyTunnelDrop") as? Bool ?? true
         menuStyle = MenuStyle(rawValue: defaults.string(forKey: "prefs.menuStyle") ?? "") ?? .tabs
-        let storedAccent = defaults.string(forKey: "prefs.accent") ?? "coral"
-        let storedCustom = defaults.string(forKey: "prefs.accentCustom") ?? "#F0575C"
+        // Прежний акцент по умолчанию — коралл Throne. У тех, кто свой цвет не выбирал,
+        // один раз подставляем бирюзу из значка: иначе новый дефолт никто не увидит —
+        // в настройках уже сохранено старое значение.
+        if !defaults.bool(forKey: "prefs.accentTeal") {
+            if (defaults.string(forKey: "prefs.accent") ?? "coral") == "coral" {
+                defaults.set("teal", forKey: "prefs.accent")
+            }
+            defaults.set(true, forKey: "prefs.accentTeal")
+        }
+        let storedAccent = defaults.string(forKey: "prefs.accent") ?? "teal"
+        let storedCustom = defaults.string(forKey: "prefs.accentCustom") ?? "#0E8794"
         accentID = storedAccent
         customAccentHex = storedCustom
         // Читаем локальные копии: свойства ещё не все инициализированы, `self` тут недоступен.
