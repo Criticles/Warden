@@ -445,16 +445,27 @@ enum ConfigBuilder {
         var tags: [String] = []
 
         for (index, item) in raw.enumerated() {
-            guard let link = item["payload"] as? String,
-                  let parsed = ProfileParser.parse(link: link)
-            else {
-                // Без схемы в сообщении непонятно, какое звено чинить: показываем её.
-                let scheme = item["payload"] as? String == nil
-                    ? "нет ссылки"
-                    : String((item["payload"] as! String).prefix(while: { $0 != ":" }))
-                throw BuildError.badPayload("цепочка: звено \(index + 1) не разобрать (\(scheme))")
-            }
             let tag = "c\(index)"
+            guard let link = item["payload"] as? String else {
+                throw BuildError.badPayload("цепочка: звено \(index + 1) — нет ссылки")
+            }
+
+            // Звено бывает не ссылкой, а готовым JSON-конфигом sing-box: панель отдаёт
+            // такой конфиг отдельной строкой подписки, и его тоже кладут в цепочку.
+            if var piece = chainJSONOutbound(link) {
+                piece.body["tag"] = tag
+                if piece.endpoint { endpoints.append(piece.body) } else { outbounds.append(piece.body) }
+                tags.append(tag)
+                continue
+            }
+
+            guard let parsed = ProfileParser.parse(link: link) else {
+                // Схема в сообщении нужна, чтобы понять, какое звено чинить.
+                let scheme = String(link.prefix(while: { $0 != ":" }))
+                throw BuildError.badPayload(
+                    "цепочка: звено \(index + 1) не разобрать (\(scheme.isEmpty ? "нет схемы" : scheme))"
+                )
+            }
             switch parsed.kind {
             case .vless:
                 guard let parsedLink = try? VLESSLink.parse(link) else {
@@ -557,6 +568,26 @@ enum ConfigBuilder {
         ]
         if !endpoints.isEmpty { config["endpoints"] = endpoints }
         return config
+    }
+
+    /// Звено-конфиг: первый пригодный outbound (или endpoint) из JSON sing-box.
+    /// Служебные типы (`direct`, `dns`, селекторы) как звено не годятся.
+    private static func chainJSONOutbound(_ link: String) -> (body: [String: Any], endpoint: Bool)? {
+        guard link.hasPrefix("{"), let data = link.data(using: .utf8),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return nil }
+        let service: Set<String> = ["direct", "block", "dns", "selector", "urltest"]
+        if let outbounds = root["outbounds"] as? [[String: Any]],
+           let first = outbounds.first(where: { item in
+               guard let type = item["type"] as? String else { return false }
+               return !service.contains(type)
+           }) {
+            return (first, false)
+        }
+        if let endpoints = root["endpoints"] as? [[String: Any]], let first = endpoints.first {
+            return (first, true)
+        }
+        return nil
     }
 
     /// Живой конфиг: все серверы внутри одного ядра, `final` — выбранный.
