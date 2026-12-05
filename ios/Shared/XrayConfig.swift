@@ -75,8 +75,10 @@ enum XrayConfig {
                     // Имя не задаём: Xray требует вид utunN и валит старт на «tun0».
                     // Без имени ядро само подставляет свободный utun.
                     "mtu": mtu,
-                    "gateway": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
-                    "dns": ["172.19.0.1"],
+                    // Адреса, DNS и маршруты ставит NEVPNManager до старта ядра.
+                    // Своими руками Xray лезет в сетевые настройки через ioctl и
+                    // получает EPERM: «failed to start proxy > operation not permitted».
+                    "autoSystemRoutingTable": false,
                 ],
                 "sniffing": ["enabled": true, "destOverride": ["http", "tls", "quic"]],
             ]],
