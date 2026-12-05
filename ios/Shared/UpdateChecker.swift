@@ -18,6 +18,27 @@ final class UpdateChecker: ObservableObject {
 
     private let repo = "Criticles/warden"
 
+    /// Номер последней сборки, выложенной в TestFlight.
+    ///
+    /// Спросить об этом у Apple нельзя: публичного API у TestFlight нет, `itms-beta`
+    /// ничего не отдаёт. Поэтому CI после загрузки публикует номер в ветку `meta`,
+    /// а приложение сравнивает его со своим `CFBundleVersion`.
+    @Published private(set) var newBuild: Int?
+
+    private let metaURL = URL(string: "https://raw.githubusercontent.com/Criticles/warden/meta/latest.json")!
+
+    func checkBuild() async {
+        guard let (data, response) = try? await URLSession.shared.data(from: metaURL),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let remote = root["build"] as? Int
+        else { return }
+        let current = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
+        newBuild = remote > current ? remote : nil
+    }
+
+
+
     /// Установленная версия: «0.1.0 (42)».
     static var currentVersion: String {
         let info = Bundle.main.infoDictionary

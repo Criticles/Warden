@@ -7,6 +7,8 @@ struct SettingsView: View {
     @EnvironmentObject private var store: ProfileStore
     @EnvironmentObject private var engine: DevEngine
     @EnvironmentObject private var prefs: Prefs
+    @Environment(\.openURL) private var openURL
+    @StateObject private var updates = UpdateChecker()
     /// Порядок переключения: показываем, сколько серверов в приоритете.
     @ObservedObject private var priority = PriorityStore.shared
     @State private var showProtocols = false
@@ -16,6 +18,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationView {
             List {
+                updateSection
                 connectionSection
                 serversSection
                 failoverSection
@@ -35,6 +38,8 @@ struct SettingsView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Настройки")
+            // Номер свежей сборки приходит из ветки meta: у TestFlight своего API нет.
+            .task { await updates.checkBuild() }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     DrawerButton()
@@ -57,6 +62,37 @@ struct SettingsView: View {
         // Лист висит на корне: у `.sheet`, приклеенного к Section внутри List, первый показ
         // закрывается сам — Section пересоздаётся вместе с модификатором.
         .overlay(Group { if showProtocols { protocolsSheet } })
+    }
+
+    // MARK: - Обновление
+
+    /// Кнопка сверху настроек: показывается только когда в TestFlight лежит сборка новее.
+    @ViewBuilder
+    private var updateSection: some View {
+        if let build = updates.newBuild {
+            Section {
+                Button {
+                    if let url = URL(string: "itms-beta://") { openURL(url) }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.title3)
+                            .foregroundColor(Theme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Доступно обновление · сборка \(build)")
+                                .font(.subheadline.weight(.semibold))
+                            Text("Открыть TestFlight и обновить")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer(minLength: 6)
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Подключение

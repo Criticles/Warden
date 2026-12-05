@@ -21,7 +21,9 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  # write нужен шагу «Опубликовать номер сборки»: он пишет latest.json в ветку meta,
+  # чтобы приложение узнавало о новой сборке в TestFlight (своего API у Apple нет).
+  contents: write
 
 env:
   SINGBOX_REPO: https://github.com/throneproj/sing-box
@@ -365,3 +367,28 @@ jobs:
             echo "::error::altool не принял сборку — см. build/upload.log"
             exit 1
           fi
+
+      - name: Опубликовать номер сборки
+        # Приложение не может спросить у TestFlight «есть ли новее»: публичного API нет.
+        # Пишем номер в ветку meta, оттуда его читает экран настроек.
+        if: steps.sign.outputs.enabled == '1' && (github.event_name != 'workflow_dispatch' || inputs.upload_to_testflight)
+        run: |
+          set -euo pipefail
+          BUILD="${{ github.run_number }}"
+          REMOTE="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git"
+          rm -rf "$RUNNER_TEMP/meta"
+          if git clone --depth 1 --branch meta "$REMOTE" "$RUNNER_TEMP/meta" 2>/dev/null; then
+            :
+          else
+            git clone --depth 1 "$REMOTE" "$RUNNER_TEMP/meta"
+            cd "$RUNNER_TEMP/meta"
+            git checkout --orphan meta
+            git rm -rq --cached . || true
+          fi
+          cd "$RUNNER_TEMP/meta"
+          printf '{\n  "build": %s,\n  "date": "%s"\n}\n' "$BUILD" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > latest.json
+          git config user.name "warden-bot"
+          git config user.email "warden-bot@users.noreply.github.com"
+          git add latest.json
+          git commit -qm "номер сборки $BUILD" || echo "нечего коммитить"
+          git push -q origin HEAD:meta --force
