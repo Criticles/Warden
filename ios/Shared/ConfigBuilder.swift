@@ -460,6 +460,83 @@ enum ConfigBuilder {
         return text
     }
 
+    /// Системный туннель для цепочки: `tun` + пробный вход, выход — последнее звено.
+    ///
+    /// Отдельная сборка нужна потому, что пул туннеля строится из одиночных профилей,
+    /// а цепочка — это несколько связанных звеньев (`detour`). Раньше такие профили
+    /// просто отказывались подниматься в VPN.
+    static func chainTunnelConfig(payload: String, ruleSetPaths: [String: String] = [:])
+        throws -> (json: String, tag: String, probePort: Int) {
+        var config = try chainConfig(payload)
+        let exit = chainExitTag(payload) ?? "c1"
+
+        let defaults = UserDefaults.standard
+        let storedMTU = defaults.integer(forKey: "prefs.tunMTU")
+        let mtu = storedMTU == 0 ? 9000 : storedMTU
+        let stack = defaults.string(forKey: "prefs.tunStack") ?? "gvisor"
+        let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? true
+
+        var addresses = ["172.19.0.1/30"]
+        if ipv6, ipv6Available(for: exit, in: config) {
+            addresses.append("fdfe:dcba:9876::1/126")
+        }
+
+        let probeTag = "probe-chain"
+        let probePort = probePortBase
+        config["inbounds"] = [
+            [
+                "type": "tun",
+                "tag": "tun-in",
+                "address": addresses,
+                "mtu": mtu,
+                "auto_route": true,
+                "strict_route": false,
+                "stack": stack,
+            ],
+            [
+                "type": "mixed",
+                "tag": probeTag,
+                "listen": "127.0.0.1",
+                "listen_port": probePort,
+            ],
+        ]
+
+        // DNS через выход цепочки: системный резолвер внутри туннеля смотрел бы в себя.
+        config["dns"] = dnsConfig(detour: exit).block
+        // Уровень warn и свой порт Clash API, как в обычном туннельном конфиге.
+        config["log"] = ["level": "warn", "timestamp": true]
+        if var experimental = config["experimental"] as? [String: Any],
+           var clash = experimental["clash_api"] as? [String: Any] {
+            clash["external_controller"] = "127.0.0.1:\(clashPortTunnel)"
+            experimental["clash_api"] = clash
+            config["experimental"] = experimental
+        }
+
+        var route = config["route"] as? [String: Any] ?? [:]
+        route["auto_detect_interface"] = false
+        let layer = preferenceLayer(ruleSetPaths: ruleSetPaths, selectedTag: exit)
+        // Пробный вход — первым: иначе правило по домену перехватило бы замер.
+        var rules: [[String: Any]] = [["inbound": [probeTag], "outbound": exit]]
+        rules += layer.pre
+        rules += layer.post
+        route["rules"] = rules
+        if let final = layer.final { route["final"] = final } else { route["final"] = exit }
+
+        let used = RouteCompiler.usedRuleSets(in: layer.pre + layer.post)
+        if !used.isEmpty {
+            let context = RouteCompiler.Context(tagsByName: [:], selectedTag: exit,
+                                                ruleSetPaths: ruleSetPaths)
+            let defs = RouteCompiler.ruleSetDefinitions(used, context: context)
+            if !defs.isEmpty { route["rule_set"] = defs }
+        }
+        config["route"] = route
+
+        guard let out = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
+              let text = String(data: out, encoding: .utf8)
+        else { throw BuildError.encodingFailed }
+        return (text, exit, probePort)
+    }
+
     /// Тег последнего звена: именно оно выходит в интернет, поэтому на него смотрит `final`.
     static func chainExitTag(_ payload: String) -> String? {
         guard let data = payload.data(using: .utf8),

@@ -11,6 +11,24 @@ enum TunnelSetup {
     /// (Xray, Turnable или цепочка в пул не входят).
     static func prepare(selected profile: Profile, store: ProfileStore, rules: RuleStore,
                         prefs: Prefs) -> String? {
+        // Цепочка — не пул из одного профиля: у неё несколько связанных звеньев,
+        // поэтому собираем её отдельно (tun + пробный вход, выход — последнее звено).
+        if profile.kind == .chain {
+            guard let built = try? ConfigBuilder.chainTunnelConfig(payload: profile.payload,
+                                                                   ruleSetPaths: rules.ruleSetPaths())
+            else { return nil }
+            var meta = TunnelMeta()
+            meta.selectedID = profile.id.uuidString
+            meta.tags = [profile.id.uuidString: built.tag]
+            meta.names = [built.tag: profile.name]
+            meta.ports = [built.tag: built.probePort]
+            meta.priority = [built.tag]
+            meta.failoverEnabled = false
+            TunnelMeta.write(meta)
+            TunnelLog.write("туннель: цепочка \(profile.name), выход \(built.tag)")
+            return built.json
+        }
+
         var pool = [profile]
         for id in PriorityStore.shared.order where pool.count < 12 {
             guard let next = store.profiles.first(where: { $0.id == id }),
