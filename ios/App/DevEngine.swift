@@ -271,11 +271,20 @@ final class DevEngine: ObservableObject {
                 }
             }
             let config: String
-            if !Self.needsTransport(profile), profile.kind != .chain, candidates.count > 1,
-               let built = try? ConfigBuilder.buildLive(profiles: candidates, selected: profile,
-                                                        plan: routePlan, quickPlan: routeQuickPlan,
-                                                        ruleSetPaths: routeRuleSetPaths,
-                                                        chainEntries: chainEntries) {
+            // Ошибку сборки общего конфига больше не глотаем: без её текста в журнале
+            // видно только «не собрался», и причину приходится угадывать.
+            var pool: (json: String, tags: [UUID: String], selector: String, probePorts: [UUID: Int])?
+            if !Self.needsTransport(profile), profile.kind != .chain, candidates.count > 1 {
+                do {
+                    pool = try ConfigBuilder.buildLive(profiles: candidates, selected: profile,
+                                                       plan: routePlan, quickPlan: routeQuickPlan,
+                                                       ruleSetPaths: routeRuleSetPaths,
+                                                       chainEntries: chainEntries)
+                } catch {
+                    append("общий конфиг не собрался: \(error.localizedDescription)")
+                }
+            }
+            if let built = pool {
                 config = built.json
                 liveTags = built.tags
                 selectedTag = built.tags[profile.id]
@@ -289,7 +298,8 @@ final class DevEngine: ObservableObject {
                 let modeTitle = Prefs.RoutingMode(rawValue: mode)?.title ?? mode
                 append("маршрут: \(routePlan?.name ?? "—"), папок \(routePlan?.rules.count ?? 0), режим «\(modeTitle)», наборов \(routeRuleSetPaths.count)")
             } else {
-                if !Self.needsTransport(profile), candidates.count > 1 {
+                // Цепочка всегда собирается одиночным конфигом — это не сбой.
+                if !Self.needsTransport(profile), profile.kind != .chain, candidates.count > 1 {
                     append("общий конфиг не собрался — поднимаю один сервер")
                 }
                 config = try ConfigBuilder.build(profile: profile, plan: routePlan,

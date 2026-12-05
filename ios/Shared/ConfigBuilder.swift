@@ -392,10 +392,32 @@ enum ConfigBuilder {
         }
         config["route"] = route
 
+        // WireGuard/AmneziaWG без IPv6 внутри не могут отправить IPv6-пакет:
+        // ядро отвечало «missing IPv6 local address» на каждый AAAA-адрес, и часть
+        // приложений (Apple, Akamai) не открывалась. Если у выбранного эндпоинта
+        // IPv6 нет — не обещаем его и телефону.
+        if let selectedTag, !ipv6Available(for: selectedTag, in: config),
+           var inbounds = config["inbounds"] as? [[String: Any]],
+           let slot = inbounds.firstIndex(where: { ($0["tag"] as? String) == "tun-in" }),
+           var address = inbounds[slot]["address"] as? [String] {
+            address.removeAll { $0.contains(":") }
+            inbounds[slot]["address"] = address
+            config["inbounds"] = inbounds
+        }
+
         guard let out = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
               let text = String(data: out, encoding: .utf8)
         else { throw BuildError.encodingFailed }
         return (text, built.tags, selector, built.probePorts)
+    }
+
+    /// Есть ли у эндпоинта с этим тегом собственный IPv6-адрес.
+    private static func ipv6Available(for tag: String, in config: [String: Any]) -> Bool {
+        let groups = (config["endpoints"] as? [[String: Any]] ?? [])
+            + (config["outbounds"] as? [[String: Any]] ?? [])
+        guard let item = groups.first(where: { ($0["tag"] as? String) == tag }) else { return true }
+        let addresses = item["address"] as? [String] ?? []
+        return addresses.contains { $0.contains(":") }
     }
 
     /// Конфиг для системного VPN: тот же маршрут, но вход — `tun`, а не `mixed`.
@@ -772,7 +794,9 @@ enum ConfigBuilder {
         }
 
         var config: [String: Any] = [
-            "log": ["level": "info", "timestamp": true],
+            // Уровень warn: расширение пишет журнал в общий контейнер, а info/debug
+            // от sing-box давали десятки тысяч строк на сеанс и вытесняли всё остальное.
+            "log": ["level": "warn", "timestamp": true],
             "dns": dnsConfig(detour: selectedEndpointTag).block,
             "inbounds": inbounds,
             "outbounds": outbounds + [["type": "direct", "tag": "direct"]],
