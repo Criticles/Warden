@@ -8,6 +8,7 @@ struct ConnectionsView: View {
     @EnvironmentObject private var tunnel: TunnelController
     @EnvironmentObject private var rules: RuleStore
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var store: ProfileStore
 
     @State private var connections: [ClashApi.Connection] = []
     /// Когда трафик идёт через системный туннель, теги и выбранный сервер приходят
@@ -301,7 +302,16 @@ struct ConnectionsView: View {
 
     /// Почему список пуст. Раньше здесь стояло «ядро выключено» даже при поднятом
     /// туннеле: ядро живёт в расширении, а приложение его не видит.
+    /// Туннель на ядре Xray: у него нет Clash API, поэтому списка соединений не будет
+    /// никогда — об этом честнее сказать сразу, чем показывать пустоту.
+    private var xrayTunnel: Bool {
+        tunnel.isConnected && store.selected?.kind == .xray
+    }
+
     private var emptyReason: String {
+        if xrayTunnel {
+            return "ядро Xray не ведёт список соединений: в этом режиме доступны журнал и общий трафик. Список появится на профилях sing-box"
+        }
         if tunnel.isConnected {
             return "здесь только живые соединения: откройте сайт — они появятся"
         }
@@ -321,7 +331,7 @@ struct ConnectionsView: View {
                     Text(emptyReason)
                         .font(.footnote)
                         .foregroundColor(.secondary)
-                    if tunnel.isConnected, let at = TunnelStats.read()?.at {
+                    if tunnel.isConnected, !xrayTunnel, let at = TunnelStats.read()?.at {
                         let age = Int(Date().timeIntervalSince(at))
                         Text(age > 10
                              ? "снимок из туннеля не обновлялся \(age) с — расширение не пишет статистику"

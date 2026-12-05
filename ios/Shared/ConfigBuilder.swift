@@ -209,7 +209,9 @@ enum ConfigBuilder {
                     route["rules"] = rules
                 }
             }
-            let used = RouteCompiler.usedRuleSets(in: quickRules + planRules)
+            // Считаем и правила режима: «Кроме России» и «Блокировать рекламу» ссылаются
+            // на наборы, объявления которых без этого не попадали в конфиг.
+            let used = RouteCompiler.usedRuleSets(in: layer.pre + quickRules + planRules + layer.post)
             if !used.isEmpty {
                 let defs = RouteCompiler.ruleSetDefinitions(used, context: context)
                 if !defs.isEmpty { route["rule_set"] = defs }
@@ -789,7 +791,7 @@ enum ConfigBuilder {
             }
             // Наборы правил объявляем только для тех тегов, на которые сослались правила,
             // и только если файл уже скачан.
-            let used = RouteCompiler.usedRuleSets(in: quickRules + planRules)
+            let used = RouteCompiler.usedRuleSets(in: layer.pre + quickRules + planRules + layer.post)
             let built = used.isEmpty ? [] : RouteCompiler.ruleSetDefinitions(used, context: context)
             var defs = (route["rule_set"] as? [[String: Any]]) ?? []
             for def in built where !defs.contains(where: { ($0["tag"] as? String) == (def["tag"] as? String) }) {
