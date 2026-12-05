@@ -8,15 +8,11 @@ enum Theme {
         let color: Color
     }
 
-    /// Набор акцентов: бирюза из иконки по умолчанию, остальные — на выбор в настройках.
+    /// Два акцента, без палитры на семь цветов: стандартный коралл и бирюза из значка.
+    /// Больше вариантов — больше визуального шума, а разницы по смыслу между ними нет.
     static let accents: [Accent] = [
-        // Тот же тон, что в значке приложения: средняя светлота, не бледный и не тёмный.
-        Accent(id: "teal", title: "Бирюза", color: Color(red: 0.055, green: 0.529, blue: 0.580)),
         Accent(id: "coral", title: "Коралл", color: Color(red: 0.94, green: 0.34, blue: 0.36)),
-        Accent(id: "blue", title: "Синий", color: Color(red: 0.20, green: 0.48, blue: 0.96)),
-        Accent(id: "green", title: "Зелёный", color: Color(red: 0.20, green: 0.70, blue: 0.42)),
-        Accent(id: "purple", title: "Фиолетовый", color: Color(red: 0.55, green: 0.35, blue: 0.92)),
-        Accent(id: "orange", title: "Оранжевый", color: Color(red: 0.96, green: 0.58, blue: 0.16)),
+        Accent(id: "teal", title: "Бирюза", color: Color(red: 0.055, green: 0.529, blue: 0.580)),
     ]
 
     /// Текущий акцент. Меняется из настроек; чтобы весь интерфейс перерисовался,
