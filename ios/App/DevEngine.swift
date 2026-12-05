@@ -282,7 +282,12 @@ final class DevEngine: ObservableObject {
                 tagNames = names(for: built.tags, in: candidates)
                 probePorts = built.probePorts
                 append("ядро: \(candidates.count) серверов в одном конфиге, активен \(profile.name)")
-                append("маршрут: \(routePlan?.name ?? "—"), папок \(routePlan?.rules.count ?? 0)")
+                // Режим и наборы пишем в журнал: по этим двум строкам видно, почему
+                // «Кроме России» или блокировка рекламы не сработали — не скачан набор
+                // или режим другой, чем кажется.
+                let mode = UserDefaults.standard.string(forKey: "prefs.routing") ?? "rules"
+                let modeTitle = Prefs.RoutingMode(rawValue: mode)?.title ?? mode
+                append("маршрут: \(routePlan?.name ?? "—"), папок \(routePlan?.rules.count ?? 0), режим «\(modeTitle)», наборов \(routeRuleSetPaths.count)")
             } else {
                 if !Self.needsTransport(profile), candidates.count > 1 {
                     append("общий конфиг не собрался — поднимаю один сервер")
