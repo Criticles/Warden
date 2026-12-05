@@ -273,7 +273,7 @@ final class DevEngine: ObservableObject {
             let config: String
             // Ошибку сборки общего конфига больше не глотаем: без её текста в журнале
             // видно только «не собрался», и причину приходится угадывать.
-            var pool: (json: String, tags: [UUID: String], selector: String, probePorts: [UUID: Int])?
+            var pool: (json: String, tags: [UUID: String], probePorts: [UUID: Int])?
             if !Self.needsTransport(profile), profile.kind != .chain, candidates.count > 1 {
                 do {
                     pool = try ConfigBuilder.buildLive(profiles: candidates, selected: profile,
