@@ -62,7 +62,7 @@ enum XrayConfig {
 
     /// Системный туннель: TUN-инбаунд Xray поверх дескриптора utun, который даёт
     /// NEPacketTunnelProvider. sing-box при этом не запускается — в памяти одно ядро.
-    static func tunConfig(link: VLESSLink, mtu: Int) -> String {
+    static func tunConfig(link: VLESSLink, mtu: Int, interfaceName: String) -> String {
         let config: [String: Any] = [
             "log": ["loglevel": "warning"],
             // DNS разрешаем сами: 53-й порт перехватывает правило ниже, поэтому запросы
@@ -72,16 +72,19 @@ enum XrayConfig {
                 "tag": "tun-in",
                 "protocol": "tun",
                 "settings": [
-                    // Имя не задаём: Xray требует вид utunN и валит старт на «tun0».
-                    // Без имени ядро само подставляет свободный utun.
+                    // Имя — реального utun, который дала iOS: ядро по нему находит
+                    // индекс туннеля и исключает его из кандидатов на исходящий трафик.
+                    // Адреса, DNS и маршруты ставит NEVPNManager: автонастройку
+                    // (autoSystemRoutingTable) не включаем, в этой версии это список
+                    // префиксов, а не флаг, и расширению такие вызовы запрещены.
+                    "name": interfaceName,
                     "mtu": mtu,
-                    // Адреса, DNS и маршруты ставит NEVPNManager до старта ядра.
-                    // Своими руками Xray лезет в сетевые настройки через ioctl и
-                    // получает EPERM: «failed to start proxy > operation not permitted».
-                    "autoSystemRoutingTable": false,
                 ],
                 "sniffing": ["enabled": true, "destOverride": ["http", "tls", "quic"]],
             ]],
+            // Исходящие сокеты ядро обязано вешать на физический интерфейс,
+            // иначе его же пакеты возвращаются в туннель и трафик зацикливается.
+            "autoOutboundsInterface": "auto",
             "outbounds": [
                 outbound(link: link, tag: "proxy"),
                 ["tag": "dns-out", "protocol": "dns"],

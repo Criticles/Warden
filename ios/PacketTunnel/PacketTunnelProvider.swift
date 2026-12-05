@@ -37,8 +37,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     // Любая ошибка в этом режиме оставляет маршруты «всё в туннель»:
                     // если их не снять, телефон остаётся без интернета, хотя VPN «не подключён».
                     do {
-                        let fd = try XrayTunnel.open(provider: self)
-                        _ = try XrayTunnel.start(link: link, fd: fd)
+                        let opened = try XrayTunnel.open(provider: self)
+                        _ = try XrayTunnel.start(link: link, fd: opened.fd, interfaceName: opened.name)
                     } catch {
                         XrayTunnel.reset(provider: self)
                         throw error

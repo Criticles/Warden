@@ -9,6 +9,8 @@ package libbox
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -31,6 +33,22 @@ var (
 	xraySinkMu   sync.Mutex
 	xrayLogSink  LibboxXrayLogSink
 )
+
+// XraySetTunFD передаёт ядру дескриптор utun.
+//
+// Почему не setenv из Swift: Go читает окружение из снимка, сделанного при старте
+// рантайма, поэтому переменная, выставленная из C/Swift позже, для os.Getenv
+// невидима. Ядро тогда уходило на macOS-ветку, создавало собственный utun через
+// socket(AF_SYSTEM) и падало с «operation not permitted». Ставим изнутри Go.
+func XraySetTunFD(fd int32) {
+	if fd > 0 {
+		_ = os.Setenv("xray.tun.fd", strconv.Itoa(int(fd)))
+	}
+}
+
+// XrayTunFD показывает, что видит сам Go: по этой строке в журнале понятно,
+// дошёл ли дескриптор до ядра.
+func XrayTunFD() string { return os.Getenv("xray.tun.fd") }
 
 // XraySetLogSink подписывает приёмник логов ядра.
 func XraySetLogSink(sink LibboxXrayLogSink) {

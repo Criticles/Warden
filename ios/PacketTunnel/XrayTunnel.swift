@@ -48,7 +48,7 @@ enum XrayTunnel {
 
     /// Настройки туннеля плюс дескриптор utun. Синхронно: вызывается из фоновой очереди
     /// старта, а `setTunnelNetworkSettings` ждём семафором (колбэк приходит на очередь провайдера).
-    static func open(provider: NEPacketTunnelProvider) throws -> Int32 {
+    static func open(provider: NEPacketTunnelProvider) throws -> (fd: Int32, name: String) {
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
         settings.mtu = NSNumber(value: mtu)
 
@@ -81,14 +81,19 @@ enum XrayTunnel {
         // Два способа, как и в PlatformInterface у sing-box: сначала напрямую из packetFlow,
         // затем поиск utun по control-имени средствами libbox. На iPhone рабочим оказался
         // второй — KVC по packetFlow там отдаёт nil.
+        // Имя интерфейса нужно ядру: по нему оно исключает наш туннель из списка
+        // кандидатов и привязывает исходящие сокеты к физическому интерфейсу.
+        // Без привязки собственные пакеты ядра снова уезжают в туннель — петля.
+        let name = interfaceName(forIPv4: ipv4Address) ?? "utun0"
+        TunnelLog.write("xray: интерфейс туннеля \(name)")
         if let fd = provider.packetFlow.value(forKeyPath: "socket.fileDescriptor") as? Int32, fd > 0 {
             TunnelLog.write("xray: дескриптор utun \(fd) из packetFlow")
-            return fd
+            return (fd, name)
         }
         let loopFD = LibboxGetTunnelFileDescriptor()
         if loopFD > 0 {
             TunnelLog.write("xray: дескриптор utun \(loopFD) из libbox")
-            return loopFD
+            return (loopFD, name)
         }
         TunnelLog.write("xray: дескриптор utun не найден (packetFlow и libbox пусты)")
         // Критично: настройки уже применены, и маршруты «всё в туннель» остаются в системе.
@@ -96,6 +101,27 @@ enum XrayTunnel {
         // выключить его можно только через Настройки. Снимаем настройки перед выходом.
         reset(provider: provider)
         throw TunnelError.noDescriptor
+    }
+
+    /// Имя интерфейса по его IPv4-адресу: свой адрес в туннеле мы знаем точно,
+    /// поэтому находим utunN, даже если iOS выдала его только что.
+    private static func interfaceName(forIPv4 address: String) -> String? {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return nil }
+        defer { freeifaddrs(list) }
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let item = cursor {
+            if let sa = item.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) {
+                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(sa, socklen_t(sa.pointee.sa_len),
+                               &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0,
+                   String(cString: host) == address {
+                    return String(cString: item.pointee.ifa_name)
+                }
+            }
+            cursor = item.pointee.ifa_next
+        }
+        return nil
     }
 
     /// Снять настройки туннеля: возвращает телефону обычную маршрутизацию.
@@ -107,14 +133,18 @@ enum XrayTunnel {
     }
 
     /// Запуск ядра. Возвращает false, если Xray отказался стартовать (текст — в журнале).
-    static func start(link: String, fd: Int32) throws -> Bool {
-        // Ядро читает дескриптор из окружения: другого способа передать его на iOS нет.
+    static func start(link: String, fd: Int32, interfaceName: String) throws -> Bool {
+        // Дескриптор передаём изнутри Go: setenv из Swift рантайм Go не видит
+        // (он читает окружение из снимка при старте), и ядро уходило создавать
+        // свой utun через AF_SYSTEM — а это EPERM внутри расширения.
         setenv("xray.tun.fd", String(fd), 1)
+        LibboxXraySetTunFD(fd)
+        TunnelLog.write("xray: дескриптор \(fd) передан ядру (Go видит: \(LibboxXrayTunFD()))")
 
         guard let parsed = try? VLESSLink.parse(link) else {
             throw TunnelError.start("ссылка профиля не разобрана")
         }
-        let json = XrayConfig.tunConfig(link: parsed, mtu: mtu)
+        let json = XrayConfig.tunConfig(link: parsed, mtu: mtu, interfaceName: interfaceName)
         LibboxXraySetLogSink(XrayTunnelLogSink.shared)
 
         var error: NSError?
