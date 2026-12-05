@@ -11,8 +11,12 @@ final class XrayTunnelLogSink: NSObject, LibboxLibboxXrayLogSinkProtocol {
         guard let text = message?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return
         }
-        // Debug — внутренняя кухня XHTTP (XMUX, dialing): строка на каждый запрос.
-        if text.contains("[Debug]") { return }
+        // В журнал — только предупреждения и ошибки. Info/Debug/Trace ядро пишет
+        // на каждый запрос и на каждый пакет XTLS: один сеанс набивал тысячи строк
+        // и вытеснял из журнала всё остальное.
+        let keep = text.contains("[Warning]") || text.contains("[Error]")
+            || text.contains("[Fatal]") || text.contains("[Panic]")
+        guard keep else { return }
         TunnelLog.write("xray: " + text)
     }
 }
@@ -29,8 +33,10 @@ enum XrayTunnel {
     static let ipv4Mask = "255.255.255.252"
     static let ipv6Address = "fdfe:dcba:9876::1"
     static let ipv6Prefix = 126
-    /// DNS «в туннель»: 53-й порт Xray перехватывает сам и разрешает через прокси.
-    static let dnsServer = "172.19.0.1"
+    /// DNS снаружи туннеля: запросы к 1.1.1.1 попадают в туннель и уходят через
+    /// прокси (правило для 53-го порта). Локальный 172.19.0.1 не годится — его
+    /// пришлось бы резолвить самому ядру, а провайдер подменяет ответы.
+    static let dnsServers = ["1.1.1.1", "8.8.8.8"]
 
     enum TunnelError: LocalizedError {
         case settings(String)
@@ -60,7 +66,7 @@ enum XrayTunnel {
         ipv6.includedRoutes = [NEIPv6Route.default()]
         settings.ipv6Settings = ipv6
 
-        settings.dnsSettings = NEDNSSettings(servers: [dnsServer])
+        settings.dnsSettings = NEDNSSettings(servers: dnsServers)
 
         let semaphore = DispatchSemaphore(value: 0)
         var failure: Error?

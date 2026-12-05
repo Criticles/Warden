@@ -65,8 +65,11 @@ enum XrayConfig {
     static func tunConfig(link: VLESSLink, mtu: Int, interfaceName: String) -> String {
         let config: [String: Any] = [
             "log": ["loglevel": "warning"],
-            // DNS разрешаем сами: 53-й порт перехватывает правило ниже, поэтому запросы
-            // уходят через прокси, а не мимо туннеля.
+
+            // Модуль DNS нужен самому ядру: без него домен сервера (cdn.aristasia.moe)
+            // пришлось бы спрашивать у системного резолвера, а он смотрит в наш же
+            // туннель — вышла бы петля. Ответы приложения сюда не идут: 53-й порт
+            // уходит через прокси правилом ниже.
             "dns": ["servers": ["1.1.1.1", "8.8.8.8"], "queryStrategy": "UseIPv4"],
             "inbounds": [[
                 "tag": "tun-in",
@@ -87,12 +90,15 @@ enum XrayConfig {
             "autoOutboundsInterface": "auto",
             "outbounds": [
                 outbound(link: link, tag: "proxy"),
-                ["tag": "dns-out", "protocol": "dns"],
                 ["tag": "direct", "protocol": "freedom"],
             ],
             "routing": [
                 "domainStrategy": "AsIs",
-                "rules": [["type": "field", "port": "53", "outboundTag": "dns-out"]],
+                // DNS устройства идёт на 1.1.1.1 из настроек туннеля, и его тоже
+                // гоним через прокси: свой резолвер (dns-out) здесь не помогает —
+                // он спрашивает напрямую, а провайдер отвечает NXDOMAIN на часть
+                // доменов. Через сервер ответ честный.
+                "rules": [["type": "field", "port": "53", "outboundTag": "proxy"]],
             ],
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
