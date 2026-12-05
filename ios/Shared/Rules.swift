@@ -1133,14 +1133,39 @@ final class RuleStore: ObservableObject {
 
     // MARK: - Гео-списки
 
+    /// Наборы храним в общем контейнере App Group.
+    ///
+    /// Раньше каталог лежал в Application Support приложения, и расширение туннеля
+    /// не могло его прочитать: `parse rule-set[0]: open …/rules/geoip-ru-….srs:
+    /// operation not permitted` — туннель из-за этого не поднимался вовсе.
     private static var rulesDirectory: URL? {
-        guard let base = try? FileManager.default.url(for: .applicationSupportDirectory,
-                                                      in: .userDomainMask,
-                                                      appropriateFor: nil,
-                                                      create: true) else { return nil }
+        guard let base = Shared.containerURL else { return nil }
         let directory = base.appendingPathComponent("rules", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        migrateOldRules(to: directory)
         return directory
+    }
+
+    /// Переносит уже скачанные наборы из старого каталога приложения в общий.
+    private static func migrateOldRules(to directory: URL) {
+        let marker = directory.appendingPathComponent(".migrated")
+        guard !FileManager.default.fileExists(atPath: marker.path) else { return }
+        defer { try? Data().write(to: marker) }
+        guard let base = try? FileManager.default.url(for: .applicationSupportDirectory,
+                                                     in: .userDomainMask,
+                                                     appropriateFor: nil,
+                                                     create: false) else { return }
+        let old = base.appendingPathComponent("rules", isDirectory: true)
+        guard old.standardizedFileURL != directory.standardizedFileURL,
+              let files = try? FileManager.default.contentsOfDirectory(at: old,
+                                                                      includingPropertiesForKeys: nil)
+        else { return }
+        for file in files where file.pathExtension == "srs" {
+            let destination = directory.appendingPathComponent(file.lastPathComponent)
+            if !FileManager.default.fileExists(atPath: destination.path) {
+                try? FileManager.default.copyItem(at: file, to: destination)
+            }
+        }
     }
 
     func fileURL(for asset: GeoAsset) -> URL? {
