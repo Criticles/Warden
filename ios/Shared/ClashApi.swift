@@ -6,7 +6,12 @@ enum ClashApi {
     /// Порт зависит от того, кто сейчас держит конфиг: ядро приложения или туннель.
     /// Признак пишет TunnelController при смене статуса VPN.
     static var port: Int {
-        UserDefaults.standard.bool(forKey: "tunnel.active")
+        // В расширении — всегда туннельный порт: UserDefaults приложения расширение
+        // не видит (своя песочница), поэтому флаг «tunnel.active» там всегда false,
+        // и статистика стучалась в 19090, где никто не слушает. Список соединений
+        // из-за этого оставался пустым при живом туннеле.
+        if Bundle.main.bundleURL.pathExtension == "appex" { return ConfigBuilder.clashPortTunnel }
+        return UserDefaults.standard.bool(forKey: "tunnel.active")
             ? ConfigBuilder.clashPortTunnel
             : ConfigBuilder.clashPort
     }
