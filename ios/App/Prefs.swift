@@ -328,7 +328,8 @@ final class Prefs: ObservableObject {
         // В палитре осталось два цвета. Всё, что сохранено раньше (синий, зелёный,
         // произвольный), возвращаем к стандартному кораллу, иначе интерфейс
         // остался бы без выбранного акцента.
-        let known = Set(Theme.accents.map { $0.id })
+        // «custom» — не пресет, а выбранный вручную цвет: его тоже считаем известным.
+        let known = Set(Theme.accents.map { $0.id } + ["custom"])
         let saved = defaults.string(forKey: "prefs.accent") ?? "coral"
         if !known.contains(saved) { defaults.set("coral", forKey: "prefs.accent") }
         let storedAccent = defaults.string(forKey: "prefs.accent") ?? "coral"

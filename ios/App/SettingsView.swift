@@ -233,6 +233,21 @@ struct SettingsView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(item.title)
                     }
+                    // Свой цвет остаётся: пресеты сократили, но выбирать произвольный
+                    // по-прежнему можно.
+                    ColorPicker("", selection: Binding(
+                        get: { Theme.color(hex: prefs.customAccentHex) },
+                        set: { prefs.customAccentHex = Theme.hex(from: $0); prefs.accentID = "custom" }
+                    ), supportsOpacity: false)
+                    .labelsHidden()
+                    .frame(width: 40, height: 40)
+                    .overlay(
+                        Circle()
+                            .stroke(Color.primary.opacity(prefs.accentID == "custom" ? 0.55 : 0.15),
+                                    lineWidth: prefs.accentID == "custom" ? 2 : 1)
+                            .frame(width: 38, height: 38)
+                            .allowsHitTesting(false)
+                    )
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
