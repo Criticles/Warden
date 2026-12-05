@@ -212,9 +212,22 @@ enum ConfigBuilder {
             // Считаем и правила режима: «Кроме России» и «Блокировать рекламу» ссылаются
             // на наборы, объявления которых без этого не попадали в конфиг.
             let used = RouteCompiler.usedRuleSets(in: layer.pre + quickRules + planRules + layer.post)
+            var defs: [[String: Any]] = []
             if !used.isEmpty {
-                let defs = RouteCompiler.ruleSetDefinitions(used, context: context)
+                defs = RouteCompiler.ruleSetDefinitions(used, context: context)
                 if !defs.isEmpty { route["rule_set"] = defs }
+            }
+            // Набор, чей файл не скачан, ядро не примет: «rule-set not found» на старте.
+            // Такие ссылки вырезаем — правило без них просто не сработает, зато ядро
+            // поднимется, а не упадёт целиком из-за одного отсутствующего набора.
+            let allowed = Set(defs.compactMap { $0["tag"] as? String })
+            route["rules"] = (route["rules"] as? [[String: Any]] ?? []).compactMap { rule in
+                guard let refs = rule["rule_set"] as? [String] else { return rule }
+                let keep = refs.filter { allowed.contains($0) }
+                if keep.isEmpty { return nil }
+                var copy = rule
+                copy["rule_set"] = keep
+                return copy
             }
             config["route"] = route
         }
