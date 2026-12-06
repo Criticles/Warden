@@ -167,7 +167,7 @@ final class DevEngine: ObservableObject {
             bulk[index].done = true
             bulk[index].note = "отменено"
         }
-        if !bulk.isEmpty { append("проверка отменена") }
+        if !bulk.isEmpty { append("проверка отменена (кнопка «стоп»)") }
         bulkRunning = false
         speedRunning = nil
         probing = false

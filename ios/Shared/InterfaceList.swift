@@ -83,7 +83,11 @@ enum InterfaceList {
             let flags = Int32(bitPattern: entry.pointee.ifa_flags)
             let isLoopback = (flags & Int32(IFF_LOOPBACK)) != 0
             let isUp = (flags & Int32(IFF_UP)) != 0
-            guard !isLoopback, isUp, !seen.contains(name) else { continue }
+            // Туннельные и служебные интерфейсы в список не отдаём: sing-box выбирал
+            // utun как интерфейс по умолчанию и падал с «missing default interface».
+            let isTunnel = name.hasPrefix("utun") || name.hasPrefix("ipsec")
+                || name.hasPrefix("awdl") || name.hasPrefix("llw") || name.hasPrefix("anpi")
+            guard !isLoopback, isUp, !isTunnel, !seen.contains(name) else { continue }
             seen.insert(name)
 
             let interface = LibboxNetworkInterface()
