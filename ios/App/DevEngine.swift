@@ -330,7 +330,11 @@ final class DevEngine: ObservableObject {
             }
             // checkConfig из API ядра убран: конфиг проверяется при старте сервиса,
             // и ошибка парсинга всё равно придёт от startOrReloadService.
-            try server.startOrReloadService(config, options: LibboxOverrideOptions())
+            // Сокеты ядра привязываем к физическому интерфейсу: при поднятом VPN
+            // иначе замер уходит в utun и меряет туннель вместо сервера.
+            let direct = ConfigBuilder.bindingToPhysical(config,
+                                                         interface: InterfaceList.physicalName())
+            try server.startOrReloadService(direct, options: LibboxOverrideOptions())
             running = true
             lastError = nil
             if !probing {
