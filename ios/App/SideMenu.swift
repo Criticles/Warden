@@ -96,7 +96,7 @@ struct SideMenuRoot: View {
                 router.sidePage = .groups
             }
             item(1, "arrow.triangle.branch", "Маршруты")
-            item(2, "arrow.left.arrow.right", "Соединения")
+            item(2, "chart.bar.xaxis", "Статистика")
 
             Divider().background(Color.secondary.opacity(0.25)).padding(.vertical, 8)
 

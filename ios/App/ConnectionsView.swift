@@ -109,13 +109,21 @@ struct ConnectionsView: View {
     var body: some View {
         NavigationView {
             List {
+                // Нагрузка переехала из «Настроек»: это статистика, ей место рядом с трафиком.
+                Section {
+                    NavigationLink {
+                        LoadView()
+                    } label: {
+                        Label("Нагрузка", systemImage: "gauge.with.dots.needle.67percent")
+                    }
+                }
                 if paused || !notice.isEmpty { statusSection }
                 trafficSection
                 if filterActive { activeFilterSection }
                 listSection
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Соединения")
+            .navigationTitle("Статистика")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
             .onAppear {

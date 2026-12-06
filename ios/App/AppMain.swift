@@ -67,7 +67,7 @@ struct RootView: View {
                 .tabItem { Label("Маршрут", systemImage: "arrow.triangle.branch") }
                 .tag(1)
             ConnectionsView()
-                .tabItem { Label("Соединения", systemImage: "arrow.left.arrow.right") }
+                .tabItem { Label("Статистика", systemImage: "chart.bar.xaxis") }
                 .tag(2)
             SettingsView()
                 .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
@@ -83,7 +83,7 @@ struct RootView: View {
         .environmentObject(tunnel)
         .task {
             // Сбор статистики трафика стартует вместе с приложением: иначе при
-            // закрытой вкладке «Соединения» ничего не копилось.
+            // закрытой вкладке «Статистика» ничего не копилось.
             TrafficSampler.shared.attach(engine: engine, tunnel: tunnel, store: store)
         }
         .accentColor(Theme.accent)

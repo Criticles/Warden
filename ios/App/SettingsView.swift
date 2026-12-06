@@ -24,7 +24,6 @@ struct SettingsView: View {
                 failoverSection
                 subscriptionsSection
                 appearanceSection
-                loadSection
                 coreDataSection
                 // При нижней панели шторки нет — «О приложении» открывается отсюда.
                 if prefs.menuStyle == .tabs {
@@ -166,18 +165,6 @@ struct SettingsView: View {
             Text("Серверы и замеры")
         } footer: {
             Text("«Автовыбор» подключает сервер с лучшим пингом после серии проверок. В «Протоколах» отмечается, что принимать из подписки: выключенное не импортируется.")
-        }
-    }
-
-    private var loadSection: some View {
-        Section {
-            NavigationLink {
-                LoadView()
-            } label: {
-                Label("Нагрузка", systemImage: "gauge.with.dots.needle.67percent")
-            }
-        } footer: {
-            Text("Память и ЦП приложения, память расширения туннеля и свободная память телефона — обновляется раз в секунду.")
         }
     }
 
