@@ -1197,7 +1197,11 @@ struct ProfilesView: View {
             probeLine = "туннель поднимается — дождитесь «Подключено»"
             return
         }
-        engine.runCheck(profile: profile)
+        if tunnel.isConnected {
+            Task { await tunnelPing(profile) }
+        } else {
+            engine.runCheck(profile: profile)
+        }
     }
 
     /// Серия замеров ядром туннеля, пачками по настройке параллельности.
@@ -1448,10 +1452,14 @@ struct ProfilesView: View {
 
     private func startSeries(_ targets: [Profile]) {
         guard !targets.isEmpty else { return }
-        // Замер всегда своим ядром, даже при поднятом VPN: его сокеты привязаны
-        // к физическому интерфейсу, поэтому пакет идёт прямо к серверу. Схема
-        // «мерить пробными входами туннеля» на 25 серверах давала гонку: серия
-        // завершалась мгновенно без результатов, а в журнал сыпались ответы 504.
+        // При поднятом VPN мерим расширением: у каждого сервера в конфиге туннеля
+        // свой пробный вход, поэтому VPN остаётся поднятым и переключать его не надо.
+        // Ядро приложения в этот момент не поднимаем — оно видит utun как выходной
+        // интерфейс и падает с «missing default interface», а все пробы отваливаются.
+        if tunnel.isConnected {
+            Task { await tunnelSeries(targets) }
+            return
+        }
         engine.runCheckAll(profiles: targets) { [engine, store, prefs] in
             guard prefs.autoFastest else { return }
             var best: (id: UUID, millis: Int)?
