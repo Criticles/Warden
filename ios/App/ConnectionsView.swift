@@ -34,6 +34,9 @@ struct ConnectionsView: View {
     @State private var recentlyClosed: [ClashApi.Connection] = []
     @State private var closedAt: [String: Date] = [:]
     @State private var notice = ""
+    /// Порядок списка. Выбор запоминается: обычно человек один раз решает,
+    /// что ему важнее — объём, свежесть или адрес.
+    @AppStorage("connections.sort") private var sort: ConnectionsSort = .traffic
 
     /// Опрос Clash API — только пока экран на виду. Раньше это был Timer.publish: он
     /// продолжал стучаться в 19090 и после ухода с вкладки, в том числе во время серии
@@ -66,13 +69,32 @@ struct ConnectionsView: View {
             merged.append(item)
         }
         return merged.sorted { left, right in
+            // Активные всегда сверху: по ним и смотрят в первую очередь.
             let leftActive = activeIDs.contains(left.id)
             let rightActive = activeIDs.contains(right.id)
             if leftActive != rightActive { return leftActive }
-            if leftActive { return left.download + left.upload > right.download + right.upload }
-            let leftClosed = closedAt[left.id] ?? .distantPast
-            let rightClosed = closedAt[right.id] ?? .distantPast
-            return leftClosed > rightClosed
+            return ordered(left, right)
+        }
+    }
+
+    /// Сравнение внутри группы по выбранному порядку.
+    private func ordered(_ left: ClashApi.Connection, _ right: ClashApi.Connection) -> Bool {
+        switch sort {
+        case .traffic:
+            return left.download + left.upload > right.download + right.upload
+        case .newest:
+            return (left.start ?? .distantPast) > (right.start ?? .distantPast)
+        case .oldest:
+            return (left.start ?? .distantFuture) < (right.start ?? .distantFuture)
+        case .host:
+            return left.destination.localizedCaseInsensitiveCompare(right.destination) == .orderedAscending
+        case .exit:
+            let leftExit = exitName(left)
+            let rightExit = exitName(right)
+            if leftExit != rightExit {
+                return leftExit.localizedCaseInsensitiveCompare(rightExit) == .orderedAscending
+            }
+            return left.destination.localizedCaseInsensitiveCompare(right.destination) == .orderedAscending
         }
     }
 
@@ -185,6 +207,17 @@ struct ConnectionsView: View {
                 } label: {
                     Label(filterActive ? "Фильтр (включён)" : "Фильтр",
                           systemImage: "line.3.horizontal.decrease.circle")
+                }
+                Menu {
+                    ForEach(ConnectionsSort.allCases) { item in
+                        Button {
+                            sort = item
+                        } label: {
+                            Label(item.title, systemImage: sort == item ? "checkmark" : item.icon)
+                        }
+                    }
+                } label: {
+                    Label("Сортировка: " + sort.title, systemImage: "arrow.up.arrow.down")
                 }
                 Divider()
                 Button {
