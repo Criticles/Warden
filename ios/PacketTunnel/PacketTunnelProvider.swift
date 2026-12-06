@@ -437,23 +437,42 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return stored?[Shared.xrayLinkKey] as? String
     }
 
+    /// Уровень журнала ядра в расширении всегда `warn`.
+    ///
+    /// Конфиг приходит из четырёх мест, и в некоторых уже стоит info/debug — тогда
+    /// один сеанс даёт тысячи строк, журнал забивается и хвост с причиной смерти
+    /// туннеля теряется. Ошибки и предупреждения при этом остаются.
+    private func quietLog(_ json: String) -> String {
+        guard !json.isEmpty,
+              var config = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
+        else { return json }
+        // Уровень приходит от приложения: warn по умолчанию, debug — если включён
+        // «Подробный журнал». Так набор строк одинаковый при любом источнике конфига.
+        let level = (protocolConfiguration as? NETunnelProviderProtocol)?
+            .providerConfiguration?[Shared.logLevelKey] as? String ?? "warn"
+        config["log"] = ["level": level, "timestamp": true]
+        guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
+              let text = String(data: data, encoding: .utf8) else { return json }
+        return text
+    }
+
     private func resolveConfig(options: [String: NSObject]?) throws -> String {
         if let inline = options?[Shared.configKey] as? String, !inline.isEmpty {
             TunnelLog.write("config: из options")
-            return inline
+            return quietLog(inline)
         }
         if let stored = (protocolConfiguration as? NETunnelProviderProtocol)?
             .providerConfiguration?[Shared.configKey] as? String, !stored.isEmpty {
             TunnelLog.write("config: из providerConfiguration")
-            return stored
+            return quietLog(stored)
         }
         if let fromDisk = P0Config.loadFromContainer(), !fromDisk.isEmpty {
             TunnelLog.write("config: из App Group")
-            return fromDisk
+            return quietLog(fromDisk)
         }
         TunnelLog.write("config: не найден, беру встроенный P0")
         P0Config.prepareInContainer()
-        return P0Config.json
+        return quietLog(P0Config.json)
     }
 
     private func startService(config: String) throws {

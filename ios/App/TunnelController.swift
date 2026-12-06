@@ -165,18 +165,23 @@ final class TunnelController: ObservableObject {
                                 xrayLink: String? = nil) async throws -> NETunnelProviderManager {
         let payload = (config?.isEmpty == false ? config : nil) ?? P0Config.json
         P0Config.prepareInContainer()
-        TunnelLog.write("config: " + (config == nil ? "P0-заглушка" : "профиль, \(payload.count) байт"))
-        TunnelLog.clear()
+        // Журнал больше не чистим: строка о смерти прошлого туннеля — единственный след
+        // причины, и стирать её при следующем запуске нельзя. Файл ротируется по размеру.
+        TunnelLog.write("config: " + (config == nil ? "P0-заглушка" : "профиль, \(payload.count) байт)"))
 
         let manager = self.manager ?? NETunnelProviderManager()
         let proto = NETunnelProviderProtocol()
         proto.providerBundleIdentifier = Shared.tunnelBundleID
         proto.serverAddress = "127.0.0.1"
+        // Журнал ядра: как в Throne — по умолчанию только предупреждения и ошибки.
+        // Подробный режим включается тумблером в настройках и живёт до перезапуска туннеля.
+        let level = UserDefaults.standard.bool(forKey: "prefs.coreDebug") ? "debug" : "warn"
         if core == "xray", let link = xrayLink {
             // sing-box конфиг тут не нужен: расширение соберёт конфиг Xray само.
-            proto.providerConfiguration = [Shared.coreKey: "xray", Shared.xrayLinkKey: link]
+            proto.providerConfiguration = [Shared.coreKey: "xray", Shared.xrayLinkKey: link,
+                                           Shared.logLevelKey: level]
         } else {
-            proto.providerConfiguration = [Shared.configKey: payload]
+            proto.providerConfiguration = [Shared.configKey: payload, Shared.logLevelKey: level]
         }
         manager.protocolConfiguration = proto
         manager.localizedDescription = "Warden"

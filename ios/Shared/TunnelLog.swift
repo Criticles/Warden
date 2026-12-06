@@ -20,7 +20,19 @@ enum TunnelLog {
             } else {
                 try? text.write(to: url, atomically: true, encoding: .utf8)
             }
+            // Хвост важнее начала: причина смерти туннеля всегда в последних строках,
+            // а разросшийся файл до них не долистать и он не влезает в экспорт.
+            Self.trimIfNeeded(url)
         }
+    }
+
+    /// Оставляем последние строки, если файл распух (≈ 512 КБ).
+    private static func trimIfNeeded(_ url: URL) {
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        guard let size, size > 512_000,
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let tail = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(4000)
+        try? tail.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
     static func read() -> String {
