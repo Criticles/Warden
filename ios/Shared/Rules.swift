@@ -1186,29 +1186,43 @@ final class RuleStore: ObservableObject {
                   FileManager.default.fileExists(atPath: url.path) else { continue }
             paths[set.name] = url.path
         }
-        // Вложенные наборы: работают сразу после установки, без скачивания.
-        // Ключи те же, что ждёт preferenceLayer в ConfigBuilder.
-        let bundled: [String: String] = [
-            "geosite-ads": "geosite-category-ads-all",
-            "geosite-ru": "geosite-category-ru",
-            "geoip-ru": "geoip-ru",
-        ]
-        // Наборы лежат в бандле приложения. Расширение видит их через ../../
-        // (Warden.app/PlugIns/PacketTunnel.appex → Warden.app), поэтому проверяем оба места.
-        let appBundleURL = Bundle.main.bundleURL
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        for (key, file) in bundled where paths[key] == nil {
-            var candidates: [URL] = []
-            for bundle in [Bundle.main, Bundle(for: ProfileStore.self)] {
-                if let url = bundle.url(forResource: file, withExtension: "srs") {
-                    candidates.append(url)
+        // Наборы из бандла приложения: работают сразу после установки, без скачивания.
+        // Имя файла — имя набора, поэтому правила из Throne (`geoip-ai`, `geosite-openai`,
+        // `geosite-tiktok` и прочие) находят свой файл и не блокируют подключение.
+        // Сами файлы взяты из кэша Throne на ПК — те же `.srs`, что грузит десктоп.
+        var bundledFiles: [String: String] = [:]
+        var directories: [URL] = []
+        for bundle in [Bundle.main, Bundle(for: ProfileStore.self)] {
+            if let url = bundle.resourceURL { directories.append(url) }
+            if let urls = bundle.urls(forResourcesWithExtension: "srs", subdirectory: nil) {
+                for url in urls where bundledFiles[url.deletingPathExtension().lastPathComponent] == nil {
+                    bundledFiles[url.deletingPathExtension().lastPathComponent] = url.path
                 }
             }
-            candidates.append(appBundleURL.appendingPathComponent("\(file).srs"))
-            if let found = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
-                paths[key] = found.path
+        }
+        // Расширение видит бандл приложения через ../../ (Warden.app/PlugIns/PacketTunnel.appex).
+        directories.append(Bundle.main.bundleURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent())
+        for directory in directories {
+            guard let files = try? FileManager.default.contentsOfDirectory(at: directory,
+                                                                          includingPropertiesForKeys: nil)
+            else { continue }
+            for file in files where file.pathExtension == "srs" {
+                let key = file.deletingPathExtension().lastPathComponent
+                if bundledFiles[key] == nil { bundledFiles[key] = file.path }
             }
+        }
+        // Старые имена наборов, которые встречаются в правилах Throne.
+        let aliases: [String: String] = [
+            "geosite-ads": "geosite-category-ads-all",
+            "geosite-ru": "geosite-category-ru",
+        ]
+        for (key, file) in bundledFiles where paths[key] == nil {
+            paths[key] = file
+        }
+        for (key, file) in aliases where paths[key] == nil {
+            if let found = bundledFiles[file] { paths[key] = found }
         }
         return paths
     }
