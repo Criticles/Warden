@@ -89,18 +89,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Причина остановки туннеля человеческим языком: `reason 10` ничего не говорит,
     /// а это самое важное, что остаётся в журнале после обрыва.
     private static func stopReasonText(_ reason: NEProviderStopReason) -> String {
-        switch reason {
-        case .none: return "без причины"
-        case .userInitiated: return "выключен пользователем"
-        case .providerFailed: return "ядро/провайдер упал"
-        case .noNetworkAvailable: return "нет сети"
-        case .unrecoverableNetworkChange: return "сеть сменилась и не восстановилась"
-        case .providerDisabled: return "расширение отключено системой"
-        case .authenticationCanceled: return "отменена авторизация"
-        case .configurationFailed: return "ошибка конфигурации"
-        case .idleTimeout: return "закрыт по простою"
-        case .configurationRemoved: return "конфигурация удалена"
-        case .superseded: return "заменён новым подключением"
+        // По rawValue, а не по именам случаев: часть значений (например, 10 —
+        // «заменён новым подключением») в SDK не объявлена и не компилируется.
+        switch reason.rawValue {
+        case 0: return "без причины"
+        case 1: return "выключен пользователем"
+        case 2: return "ядро/провайдер упал"
+        case 3: return "нет сети"
+        case 4: return "сеть сменилась и не восстановилась"
+        case 5: return "расширение отключено системой"
+        case 6: return "отменена авторизация"
+        case 7: return "ошибка конфигурации"
+        case 8: return "закрыт по простою"
+        case 9: return "конфигурация удалена"
+        case 10: return "заменён новым подключением"
         default: return "система остановила туннель"
         }
     }
