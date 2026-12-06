@@ -1208,7 +1208,11 @@ final class RuleStore: ObservableObject {
             guard let files = try? FileManager.default.contentsOfDirectory(at: directory,
                                                                           includingPropertiesForKeys: nil)
             else { continue }
-            for file in files where file.pathExtension == "srs" {
+            // Бинарные наборы (.srs) приоритетнее JSON-версий того же имени.
+            let ordered = files.sorted { a, b in
+                (a.pathExtension == "srs" ? 0 : 1) < (b.pathExtension == "srs" ? 0 : 1)
+            }
+            for file in ordered where ["srs", "json"].contains(file.pathExtension) {
                 let key = file.deletingPathExtension().lastPathComponent
                 if bundledFiles[key] == nil { bundledFiles[key] = file.path }
             }
@@ -1217,6 +1221,9 @@ final class RuleStore: ObservableObject {
         let aliases: [String: String] = [
             "geosite-ads": "geosite-category-ads-all",
             "geosite-ru": "geosite-category-ru",
+            // Так эти наборы называются в правилах Throne.
+            "geosite-spotify@ads": "geosite-spotify",
+            "geosite-category-ads": "geosite-category-ads-all",
         ]
         for (key, file) in bundledFiles where paths[key] == nil {
             paths[key] = file

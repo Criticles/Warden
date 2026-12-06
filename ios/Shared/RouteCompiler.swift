@@ -65,7 +65,10 @@ enum RouteCompiler {
     static func ruleSetDefinitions(_ used: Set<String>, context: Context) -> [[String: Any]] {
         used.sorted().compactMap { tag in
             guard let path = availableSetPath(tag, context: context) else { return nil }
-            return ["type": "local", "tag": tag, "format": "binary", "path": path]
+            // Наборы из .dat-категорий лежат в бандле как JSON (`source`),
+            // остальные — бинарные `.srs`. Ядро формат по расширению не угадывает.
+            let format = path.hasSuffix(".json") ? "source" : "binary"
+            return ["type": "local", "tag": tag, "format": format, "path": path]
         }
     }
 

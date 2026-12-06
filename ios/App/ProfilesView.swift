@@ -1077,12 +1077,12 @@ struct ProfilesView: View {
         // Сборка для LiveContainer: прав на туннель нет, всегда работаем ядром в приложении.
         return false
         #else
-        // Правила с несуществующим набором роняют ядро на старте — не начинаем.
+        // Недостающие наборы Throne просто пропускает — ведём себя так же: правило
+        // без набора не попадает в конфиг, остальная маршрутизация работает.
+        // Иначе один несуществующий набор блокировал весь VPN.
         let missing = rules.missingRuleSets(paths: rules.ruleSetPaths())
-        if let first = missing.first {
-            tunnelProblem = "В правилах маршрутизации нет набора «\(first)». Подключение отменено, чтобы ядро не упало: скачайте набор в «Маршруте» или уберите это правило."
-            probeLine = ""
-            return false
+        if !missing.isEmpty {
+            TunnelLog.write("маршрут: нет наборов \(missing.joined(separator: ", ")) — их правила пропущены")
         }
         tunnelProblem = nil
         // Xray (XHTTP) поднимает само расширение, на своём ядре: sing-box такой
