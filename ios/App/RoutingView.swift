@@ -68,11 +68,6 @@ struct RoutingView: View {
             }
             .padding(.vertical, 2)
 
-            Picker("Если ни одно правило не совпало", selection: $prefs.finalAction) {
-                ForEach(RuleAction.allCases) { action in
-                    Text(action.title).tag(action)
-                }
-            }
             Toggle("Не пускать локальную сеть в туннель", isOn: $prefs.bypassLocalNetwork)
             Toggle("Блокировать рекламу и трекеры", isOn: $prefs.blockAds)
         } header: {
