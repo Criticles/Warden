@@ -64,9 +64,16 @@ enum RouteCompiler {
     /// Объявления наборов для `route.rule_set`: локальный файл, который уже лежит на диске.
     static func ruleSetDefinitions(_ used: Set<String>, context: Context) -> [[String: Any]] {
         used.sorted().compactMap { tag in
-            guard let path = context.ruleSetPaths[tag] else { return nil }
+            guard let path = availableSetPath(tag, context: context) else { return nil }
             return ["type": "local", "tag": tag, "format": "binary", "path": path]
         }
+    }
+
+    /// Путь к набору, только если файл правда на месте.
+    static func availableSetPath(_ tag: String, context: Context) -> String? {
+        guard let path = context.ruleSetPaths[tag],
+              FileManager.default.fileExists(atPath: path) else { return nil }
+        return path
     }
 
     static func destination(_ name: String, context: Context) -> Target? {
@@ -91,8 +98,9 @@ enum RouteCompiler {
         for attr in folder.attrs where !RouteAttribute.unavailable.contains(attr.attr)
             && attr.attr != "outbound" {
             if attr.attr == "rule_set" {
-                // Берём только наборы, чьи файлы уже скачаны: ядро читает их с диска.
-                let known = attr.values.filter { context.ruleSetPaths[$0] != nil }
+                // Берём только наборы, чьи файлы действительно лежат на диске: ядро
+                // читает их при старте, и отсутствующий файл роняет весь конфиг.
+                let known = attr.values.filter { availableSetPath($0, context: context) != nil }
                 if !known.isEmpty { body["rule_set"] = known }
                 continue
             }

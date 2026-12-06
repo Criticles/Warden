@@ -535,7 +535,8 @@ struct ProfilesView: View {
                     Text(folderID == nil ? "Все серверы" : store.folderName(folderID))
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(String(visible.count) + "/" + String(aliveCount))
+                    // Было «28/25» — читалось как «28 из 25». Теперь явно: всего и живых.
+                    Text("\(visible.count) · живых \(aliveCount)")
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Spacer(minLength: 4)
@@ -1076,12 +1077,12 @@ struct ProfilesView: View {
         // Сборка для LiveContainer: прав на туннель нет, всегда работаем ядром в приложении.
         return false
         #else
-        // Правила с несуществующим набором роняют ядро на старте — не начинаем.
+        // Правило с ненайденным набором сборщик вырезает точечно, ядро из-за него
+        // не падает. Раньше здесь подключение отменялось целиком — и один забытый
+        // набор (например, geoip-ai) блокировал любой сервер.
         let missing = rules.missingRuleSets(paths: rules.ruleSetPaths())
         if let first = missing.first {
-            tunnelProblem = "В правилах маршрутизации нет набора «\(first)». Подключение отменено, чтобы ядро не упало: скачайте набор в «Маршруте» или уберите это правило."
-            probeLine = ""
-            return false
+            TunnelLog.write("маршрут: набора «\(first)» нет — правило пропущено, туннель поднимаю")
         }
         tunnelProblem = nil
         // Xray (XHTTP) поднимает само расширение, на своём ядре: sing-box такой
