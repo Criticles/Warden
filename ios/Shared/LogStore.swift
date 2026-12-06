@@ -98,9 +98,13 @@ final class LogStore: ObservableObject {
     /// `connection upload finished` на каждое соединение) — по такому журналу ничего
     /// не найти. Оставляем INFO, WARN и ERROR: старт, соединения, ошибки.
     private static func isWorthKeeping(_ line: String) -> Bool {
-        // Строки расширения приходят с префиксом «туннель: » — снимаем его,
-        // иначе фильтр не видел уровня и в журнал лез весь DEBUG.
+        // Строки расширения приходят как «[2026-…Z] core: DEBUG[…] …» — сначала
+        // снимаем отметку времени, потом префикс «туннель: ». Иначе фильтр не видел
+        // уровня, и в журнал лез весь DEBUG: тысячи строк за сеанс.
         var text = line
+        if text.hasPrefix("[") , let close = text.firstIndex(of: "]") {
+            text = String(text[text.index(after: close)...]).trimmingCharacters(in: .whitespaces)
+        }
         if text.hasPrefix("туннель: ") { text.removeFirst("туннель: ".count) }
         guard text.hasPrefix("core: ") else { return true }
         if text.contains("TRACE[") || text.contains("DEBUG[") { return false }

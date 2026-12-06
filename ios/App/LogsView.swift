@@ -145,8 +145,11 @@ struct LogsView: View {
         let stamp = Self.fileStamp.string(from: Date())
         let name = "warden-log-\(suffix)-" + stamp + ".txt"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        // Если журнал распух — отправляем хвост: причина обрыва всегда в конце,
+        // а начало из тысяч строк пакетов только мешает.
+        let body = text.count > 400_000 ? String(text.suffix(400_000)) : text
         do {
-            try text.write(to: url, atomically: true, encoding: .utf8)
+            try body.write(to: url, atomically: true, encoding: .utf8)
             exportItem = ExportFile(url: url)
         } catch {
             logs.append("экспорт не удался: " + error.localizedDescription)
