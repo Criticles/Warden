@@ -154,6 +154,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let snapshot = await ClashApi.snapshot()
         var stats = TunnelStats()
         stats.at = Date()
+        // Память расширения: приложение показывает её в «Нагрузке», иначе лимит
+        // iOS виден только по факту вылета туннеля.
+        stats.memoryBytes = Int64(Usage.memoryBytes())
         stats.downTotal = snapshot.totals.download
         stats.upTotal = snapshot.totals.upload
         stats.connections = snapshot.list.map { item in
