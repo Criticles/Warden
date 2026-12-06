@@ -28,8 +28,9 @@ enum TunnelLog {
 
     /// Оставляем последние строки, если файл распух (≈ 512 КБ).
     private static func trimIfNeeded(_ url: URL) {
-        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        guard let size, size > 512_000,
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attributes?[.size] as? Int) ?? 0
+        guard size > 512_000,
               let text = try? String(contentsOf: url, encoding: .utf8) else { return }
         let tail = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(4000)
         try? tail.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
