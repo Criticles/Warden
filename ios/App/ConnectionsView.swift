@@ -412,7 +412,7 @@ struct ConnectionsView: View {
                     .font(.footnote.weight(.medium))
                     .lineLimit(1)
                 HStack(spacing: 4) {
-                    Text(folderName(item))
+                    Text(ruleLine(item))
                         .font(.caption2)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
@@ -449,6 +449,70 @@ struct ConnectionsView: View {
         var text = item.network.isEmpty ? "—" : item.network
         if !item.process.isEmpty { text += "(\(item.process))" }
         return text
+    }
+
+    /// Сработавшее правило словами: «профиль маршрутизации (папка: атрибуты)».
+    ///
+    /// Ядро отдаёт сухую строку вида `rule_set [geoip-ru] => route(direct)`, по ней
+    /// не понять, какая это папка в профиле. Ищем папку по имени набора.
+    private func ruleLine(_ item: ClashApi.Connection) -> String {
+        if item.isService { return "Служебное подключение" }
+        let plan = rules.plan.name.isEmpty ? "Маршрут" : rules.plan.name
+        if let (folder, names) = matchedFolder(item) {
+            // Значения режем до двух: строка живёт в одну линию рядом с выходом.
+            let attributes = folder.attrs
+                .filter { !$0.values.isEmpty }
+                .map { attribute -> String in
+                    let head = attribute.attr == "rule_set" ? "" : attribute.attr + ": "
+                    let shown = attribute.values.prefix(2).joined(separator: ", ")
+                    let tail = attribute.values.count > 2 ? ", …" : ""
+                    return head + shown + tail
+                }
+            var inside = folder.name
+            if !attributes.isEmpty { inside += " — " + attributes.joined(separator: "; ") }
+            if names.isEmpty == false, folder.attrs.allSatisfy({ $0.values.isEmpty }) {
+                inside += " — " + names.joined(separator: ", ")
+            }
+            return plan + " (" + inside + ")"
+        }
+        if item.rule.isEmpty || item.rule.lowercased() == "final"
+            || item.rule.lowercased() == "match" {
+            return plan + " (по умолчанию)"
+        }
+        return plan + " (" + item.rule + ")"
+    }
+
+    /// Папка профиля, в чьём правиле сработал этот набор/значение.
+    private func matchedFolder(_ item: ClashApi.Connection) -> (RoutePlanRule, [String])? {
+        var names: [String] = []
+        if let parsed = parsedRule(item), parsed.attr == "rule_set" {
+            names += parsed.value
+                .replacingOccurrences(of: "[", with: "")
+                .replacingOccurrences(of: "]", with: "")
+                .split(whereSeparator: { $0 == " " || $0 == "," })
+                .map(String.init)
+        }
+        if !item.rulePayload.isEmpty {
+            names += item.rulePayload.split(separator: " ").map(String.init)
+        }
+        if !names.isEmpty {
+            for folder in rules.plan.rules {
+                for attribute in folder.attrs where attribute.attr == "rule_set" {
+                    if attribute.values.contains(where: { names.contains($0) }) {
+                        return (folder, names)
+                    }
+                }
+            }
+        }
+        if let parsed = parsedRule(item) {
+            for folder in rules.plan.rules {
+                for attribute in folder.attrs
+                where attribute.attr == parsed.attr && attribute.values.contains(parsed.value) {
+                    return (folder, [])
+                }
+            }
+        }
+        return nil
     }
 
     /// Имя папки из профиля маршрутизации, чьё значение сработало:
