@@ -1386,6 +1386,56 @@ enum ConfigBuilder {
     /// Что пишем в журнал перед стартом endpoint-профиля: узел, к которому реально пойдёт
     /// хендшейк. Ядро печатает только «sending handshake initiation» без адреса, поэтому без
     /// этой строки разбор мёртвого WARP-профиля упирается в догадки.
+    /// Адрес сервера для простого TCP-замера: хост и порт, без транспорта.
+    static func serverAddress(_ profile: Profile) -> (host: String, port: Int)? {
+        switch profile.kind {
+        case .vless:
+            guard let link = try? VLESSLink.parse(profile.payload) else { return nil }
+            return (link.host, link.port)
+        case .vmess:
+            guard let link = VMessLink.parse(profile.payload) else { return nil }
+            return (link.host, link.port)
+        case .trojan:
+            guard let link = TrojanLink.parse(profile.payload) else { return nil }
+            return (link.host, link.port)
+        case .shadowsocks:
+            guard let link = ShadowsocksLink.parse(profile.payload) else { return nil }
+            return (link.host, link.port)
+        case .tuic:
+            guard let link = TUICLink.parse(profile.payload) else { return nil }
+            return (link.host, link.port)
+        case .hysteria2:
+            guard let link = Hysteria2Link.parse(profile.payload) else { return nil }
+            return (link.host, link.port)
+        case .mieru:
+            guard let link = MieruLink.parse(profile.payload) else { return nil }
+            return (link.host, link.port)
+        case .wireguard, .amneziawg:
+            guard let wg = WireGuardConfig.parse(profile.payload) else { return nil }
+            return (wg.host, wg.port)
+        case .custom:
+            guard let data = profile.payload.data(using: .utf8),
+                  let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            else { return nil }
+            let outbounds = root["outbounds"] as? [[String: Any]] ?? []
+            for item in outbounds {
+                let server = (item["server"] as? String) ?? ""
+                let port = (item["server_port"] as? NSNumber)?.intValue ?? 0
+                if !server.isEmpty, port > 0 { return (server, port) }
+            }
+            let endpoints = root["endpoints"] as? [[String: Any]] ?? []
+            for item in endpoints {
+                guard let peers = item["peers"] as? [[String: Any]], let peer = peers.first else { continue }
+                let server = (peer["address"] as? String) ?? ""
+                let port = (peer["port"] as? NSNumber)?.intValue ?? 0
+                if !server.isEmpty, port > 0 { return (server, port) }
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
     static func endpointPeerLine(_ profile: Profile) -> String? {
         guard let host = endpointHost(profile) else { return nil }
         if isIPAddress(host) { return "узел: \(host)" }

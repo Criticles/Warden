@@ -1198,9 +1198,42 @@ struct ProfilesView: View {
             return
         }
         if tunnel.isConnected {
-            Task { await tunnelPing(profile) }
+            Task { await tcpSeries([profile]) }
         } else {
             engine.runCheck(profile: profile)
+        }
+    }
+
+    /// Серия простых TCP-замеров: без ядра, пачками по настройке параллельности.
+    private func tcpSeries(_ targets: [Profile]) async {
+        let limit = prefs.pingConcurrency > 0 ? prefs.pingConcurrency : 8
+        var queue = targets
+        while !queue.isEmpty && !Task.isCancelled {
+            let batch = Array(queue.prefix(limit))
+            queue.removeFirst(batch.count)
+            await withTaskGroup(of: (UUID, Int?, ServerGeo.Entry?).self) { group in
+                for profile in batch {
+                    group.addTask {
+                        guard let address = ConfigBuilder.serverAddress(profile) else { return (profile.id, nil, nil) }
+                        async let geo = ServerGeo.entry(for: address.host)
+                        let millis = await TcpPing.measure(host: address.host, port: address.port)
+                        return (profile.id, millis, await geo)
+                    }
+                }
+                for await (id, millis, geo) in group {
+                    guard let profile = targets.first(where: { $0.id == id }) else { continue }
+                    engine.markProbing(profile)
+                    var result = ProbeResult()
+                    result.ok = millis != nil
+                    result.millis = millis
+                    // Страна и адрес — по самому серверу, без подключения через него.
+                    result.ip = geo?.ip
+                    result.country = geo?.country
+                    result.countryCode = geo?.code
+                    result.error = millis == nil ? "нет ответа (TCP)" : nil
+                    engine.applyProbe(result, for: profile)
+                }
+            }
         }
     }
 
@@ -1452,12 +1485,12 @@ struct ProfilesView: View {
 
     private func startSeries(_ targets: [Profile]) {
         guard !targets.isEmpty else { return }
-        // При поднятом VPN мерим расширением: у каждого сервера в конфиге туннеля
-        // свой пробный вход, поэтому VPN остаётся поднятым и переключать его не надо.
-        // Ядро приложения в этот момент не поднимаем — оно видит utun как выходной
-        // интерфейс и падает с «missing default interface», а все пробы отваливаются.
+        // При поднятом VPN мерим простым TCP-подключением к серверу: ни ядро, ни
+        // пробные входы не нужны, сокет идёт через Wi-Fi/LTE мимо туннеля.
+        // Схема с пробными входами на 25 серверах давала 504 и пустые серии,
+        // а ядро приложения не находило выходной интерфейс.
         if tunnel.isConnected {
-            Task { await tunnelSeries(targets) }
+            Task { await tcpSeries(targets) }
             return
         }
         engine.runCheckAll(profiles: targets) { [engine, store, prefs] in
