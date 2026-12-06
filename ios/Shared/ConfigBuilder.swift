@@ -698,7 +698,8 @@ enum ConfigBuilder {
         }
 
         var config: [String: Any] = [
-            "log": ["level": "info", "timestamp": true],
+            // Как в Throne: в обычной работе журнал ядра — только предупреждения и ошибки.
+            "log": ["level": "warn", "timestamp": true],
             "dns": dnsConfig().block,
             "inbounds": [inbound()],
             "outbounds": outbounds + [["type": "direct", "tag": "direct"]],
