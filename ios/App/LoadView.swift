@@ -53,10 +53,9 @@ struct LoadView: View {
 
             Section {
                 row("Память", stats?.memoryBytes.map { size(UInt64(max(0, $0))) } ?? "—")
-                row("Состояние", stats == nil ? "туннель выключен" : "работает")
-                if let stats {
-                    row("Снимок", "\(Int(Date().timeIntervalSince(stats.at))) с назад")
-                }
+                // Свежесть данных не отдельной строкой: если расширение перестало
+                // писать снимок, это и есть состояние — цифрам верить нельзя.
+                row("Состояние", stateText)
             } header: {
                 Text("Расширение (VPN)")
             } footer: {
@@ -73,6 +72,13 @@ struct LoadView: View {
         .navigationTitle("Нагрузка")
         .onAppear(perform: start)
         .onDisappear(perform: stop)
+    }
+
+    private var stateText: String {
+        guard let stats else { return "туннель выключен" }
+        let age = Int(Date().timeIntervalSince(stats.at))
+        if age > 10 { return "нет данных \(age) с" }
+        return "работает"
     }
 
     private func row(_ title: String, _ value: String) -> some View {
