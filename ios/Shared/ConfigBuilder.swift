@@ -411,6 +411,31 @@ enum ConfigBuilder {
         return (text, built.tags, selector, built.probePorts)
     }
 
+    /// Привязывает исходящие сокеты конфига к физическому интерфейсу.
+    ///
+    /// Нужно для замера серверов при поднятом VPN: без привязки ядро приложения
+    /// отправило бы пакет в `utun`, и замер шёл бы через сам туннель.
+    /// `direct`/`block`/селектор наружу не ходят — их не трогаем.
+    static func bindingToPhysical(_ json: String, interface: String?) -> String {
+        guard let interface, !interface.isEmpty,
+              var config = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
+        else { return json }
+        for key in ["outbounds", "endpoints"] {
+            guard let items = config[key] as? [[String: Any]] else { continue }
+            config[key] = items.map { item -> [String: Any] in
+                let type = item["type"] as? String ?? ""
+                guard type != "direct", type != "block", type != "selector", type != "urltest"
+                else { return item }
+                var copy = item
+                copy["bind_interface"] = interface
+                return copy
+            }
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
+              let text = String(data: data, encoding: .utf8) else { return json }
+        return text
+    }
+
     /// Есть ли у эндпоинта с этим тегом собственный IPv6-адрес.
     private static func ipv6Available(for tag: String, in config: [String: Any]) -> Bool {
         let groups = (config["endpoints"] as? [[String: Any]] ?? [])

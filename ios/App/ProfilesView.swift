@@ -1172,23 +1172,14 @@ struct ProfilesView: View {
         engine.applyProbe(result, for: profile)
     }
 
-    /// Один пинг: через туннель, если он поднят, иначе своим ядром.
+    /// Один пинг — всегда своим ядром приложения, напрямую в физический интерфейс.
+    /// Так замер работает и при поднятом VPN, и не зависит от пула туннеля.
     private func ping(_ profile: Profile) {
         if tunnel.isConnecting {
             probeLine = "туннель поднимается — дождитесь «Подключено»"
             return
         }
-        if tunnel.isConnected {
-            // Пробный вход существует только у серверов пула туннеля (выбранный + приоритетные).
-            // Раньше на «чужой» сервер пинг молча ничего не делал.
-            guard TunnelMeta.read()?.tags[profile.id.uuidString] != nil else {
-                probeLine = "\(profile.name): вне пула туннеля — подключитесь к нему или добавьте в приоритет"
-                return
-            }
-            Task { await tunnelPing(profile) }
-        } else {
-            engine.runCheck(profile: profile)
-        }
+        engine.runCheck(profile: profile)
     }
 
     private func connect(_ profile: Profile) async {
@@ -1414,16 +1405,10 @@ struct ProfilesView: View {
 
     private func startSeries(_ targets: [Profile]) {
         guard !targets.isEmpty else { return }
-        if tunnel.isConnected {
-            // Замеры делает расширение на своих пробных входах: VPN остаётся поднятым,
-            // пинг каждого сервера идёт мимо активного выхода. Но входы есть только
-            // у серверов пула туннеля — остальные в этом режиме не измерить.
-            let pool = TunnelMeta.read()?.tags ?? [:]
-            let known = targets.filter { pool[$0.id.uuidString] != nil }
-            guard !known.isEmpty else { return }
-            Task { await tunnelSeries(known) }
-            return
-        }
+        // Замер всегда своим ядром приложения, даже при поднятом VPN: его исходящие
+        // сокеты привязаны к физическому интерфейсу (`bind_interface`), поэтому пакет
+        // идёт прямо к серверу, а не в туннель. Раньше в туннеле мерились только
+        // серверы пула, остальные оставались без цифр.
         engine.runCheckAll(profiles: targets) { [engine, store, prefs] in
             guard prefs.autoFastest else { return }
             var best: (id: UUID, millis: Int)?
@@ -1463,20 +1448,6 @@ struct ProfilesView: View {
             return
         }
         engine.runSpeedAll(profiles: visible)
-    }
-
-    /// Серия пингов через расширение: последовательно, чтобы не забить канал.
-    private func tunnelSeries(_ targets: [Profile]) async {
-        for profile in targets {
-            await tunnelPing(profile)
-        }
-        guard prefs.autoFastest else { return }
-        var best: (id: UUID, millis: Int)?
-        for row in engine.bulk {
-            guard row.result?.ok == true, let millis = row.result?.millis else { continue }
-            if best == nil || millis < best!.millis { best = (row.id, millis) }
-        }
-        if let best { store.select(best.id) }
     }
 
     private func shareLink(_ profile: Profile) -> String? {

@@ -35,6 +35,37 @@ enum InterfaceList {
         return Iterator(systemInterfaces())
     }
 
+    /// Имя физического интерфейса (Wi-Fi или сотовая сеть), мимо туннеля.
+    ///
+    /// По нему ядро привязывает исходящие сокеты (`bind_interface` → `IP_BOUND_IF`),
+    /// поэтому замер серверов идёт напрямую даже при поднятом VPN. Без привязки
+    /// пакеты ушли бы в `utun` и вернулись в тот же туннель.
+    static func physicalName() -> String? {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return nil }
+        defer { freeifaddrs(head) }
+
+        var names: Set<String> = []
+        var pointer: UnsafeMutablePointer<ifaddrs>? = first
+        while let entry = pointer {
+            defer { pointer = entry.pointee.ifa_next }
+            guard let cName = entry.pointee.ifa_name,
+                  let address = entry.pointee.ifa_addr else { continue }
+            guard address.pointee.sa_family == UInt8(AF_INET) else { continue }
+            let flags = Int32(bitPattern: entry.pointee.ifa_flags)
+            guard (flags & Int32(IFF_UP)) != 0, (flags & Int32(IFF_LOOPBACK)) == 0 else { continue }
+            let name = String(cString: cName)
+            // utun/ipsec — это туннели, awdl/llw — служебные каналы AirDrop.
+            guard !name.hasPrefix("utun"), !name.hasPrefix("ipsec"),
+                  !name.hasPrefix("awdl"), !name.hasPrefix("llw"), !name.hasPrefix("anpi") else { continue }
+            names.insert(name)
+        }
+        if names.contains("en0") { return "en0" }
+        if let cellular = names.first(where: { $0.hasPrefix("pdp_ip") }) { return cellular }
+        if let wired = names.first(where: { $0.hasPrefix("en") }) { return wired }
+        return names.sorted().first
+    }
+
     /// Резервный путь: если NWPath ещё не готов (только что подняли туннель),
     /// перебираем интерфейсы через getifaddrs.
     private static func systemInterfaces() -> [LibboxNetworkInterface] {
