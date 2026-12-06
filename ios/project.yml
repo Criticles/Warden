@@ -19,7 +19,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_STYLE: Manual
     ENABLE_BITCODE: NO
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     # Иконка — собственная (W, бирюзовый градиент): светлая, тёмная и тонированная.
@@ -108,6 +108,11 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.criticles.warden
         PRODUCT_NAME: Warden
         TARGETED_DEVICE_FAMILY: "1"
+        # Ручная подпись: automatic каждый прогон CI создавал новый сертификат
+        # разработчика, аккаунт упёрся в лимит и архивы перестали собираться.
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Apple Distribution"
+        PROVISIONING_PROFILE_SPECIFIER: $(PROFILE_APP)
 
   PacketTunnel:
     type: app-extension
@@ -141,5 +146,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.criticles.warden.tunnel
         PRODUCT_NAME: PacketTunnel
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Apple Distribution"
+        PROVISIONING_PROFILE_SPECIFIER: $(PROFILE_TUNNEL)
         # Xcode требует YES для любого таргета-расширения и всех библиотек, которые он линкует.
         APPLICATION_EXTENSION_API_ONLY: YES

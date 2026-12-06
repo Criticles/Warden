@@ -283,6 +283,23 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
           echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
 
+      - name: Профили подписи
+        if: steps.sign.outputs.enabled == '1'
+        env:
+          PROFILE_APP: ${{ secrets.PROFILE_APP_B64 }}
+          PROFILE_TUNNEL: ${{ secrets.PROFILE_TUNNEL_B64 }}
+        run: |
+          set -euo pipefail
+          DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$DIR"
+          # Профили лежат в секретах base64-строками: имя файла — UUID профиля,
+          # иначе Xcode его не находит и требует automatic signing.
+          echo -n "$PROFILE_APP" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
+          echo -n "$PROFILE_TUNNEL" | base64 --decode > "$RUNNER_TEMP/tunnel.mobileprovision"
+          cp "$RUNNER_TEMP/app.mobileprovision" "$DIR/764ad2f5-9112-4cbf-af8a-f82d8f4b5516.mobileprovision"
+          cp "$RUNNER_TEMP/tunnel.mobileprovision" "$DIR/10f1cc2f-eb06-4757-831c-8b161ff101af.mobileprovision"
+          ls -l "$DIR"
+
       - name: Ключ App Store Connect
         if: steps.sign.outputs.enabled == '1'
         env:
@@ -304,13 +321,12 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath build/Warden.xcarchive \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/private_keys/AuthKey_${{ secrets.ASC_KEY_ID }}.p8" \
-            -authenticationKeyID "${{ secrets.ASC_KEY_ID }}" \
-            -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}" \
             DEVELOPMENT_TEAM="${{ secrets.TEAM_ID }}" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
-            CODE_SIGN_STYLE=Automatic \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROFILE_APP="764ad2f5-9112-4cbf-af8a-f82d8f4b5516" \
+            PROFILE_TUNNEL="10f1cc2f-eb06-4757-831c-8b161ff101af" \
             | tee build/archive.log
 
       - name: Export .ipa
@@ -324,7 +340,12 @@ jobs:
           <plist version="1.0">
           <dict>
             <key>method</key><string>app-store-connect</string>
-            <key>signingStyle</key><string>automatic</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.criticles.warden</key><string>764ad2f5-9112-4cbf-af8a-f82d8f4b5516</string>
+              <key>com.criticles.warden.tunnel</key><string>10f1cc2f-eb06-4757-831c-8b161ff101af</string>
+            </dict>
             <key>uploadSymbols</key><true/>
             <key>stripSwiftSymbols</key><true/>
           </dict>
