@@ -139,6 +139,9 @@ extension RootView {
     /// с реальным конфигом. В LiveContainer расширения нет — там запуск не пройдёт,
     /// это ожидаемо и в лог просто попадёт ошибка.
     private func autoConnectIfNeeded() async {
+        // Сначала спрашиваем систему: локальный флаг устаревает, пока приложение
+        // не работало, и автоподключение поднимало второй туннель поверх живого.
+        await tunnel.reload()
         guard prefs.autoConnect, !tunnel.isConnected, let profile = store.selected else { return }
         guard let config = TunnelSetup.prepare(selected: profile, store: store, rules: rules, prefs: prefs) else { return }
         TunnelLog.write("autoConnect: \(profile.name)")

@@ -66,6 +66,10 @@ final class TunnelController: ObservableObject {
         guard !busy else { return }
         busy = true
         defer { busy = false }
+        // Живой статус важнее локального флага: после возврата в приложение он
+        // может быть устаревшим, и мы поднимали второй туннель поверх работающего —
+        // iOS в ответ убивал старый с «заменён новым подключением».
+        await reload()
         if isConnected || isConnecting {
             // Как в Karing: ручное отключение снимает «по требованию», иначе iOS
             // тут же поднимает туннель обратно и выключить VPN невозможно.
@@ -77,6 +81,12 @@ final class TunnelController: ObservableObject {
         }
         do {
             let manager = try await prepareManager(config: config)
+            // Повторная проверка после подготовки: пользователь мог нажать дважды.
+            let live = manager.connection.status
+            if live == .connected || live == .connecting || live == .reasserting {
+                TunnelLog.write("toggle: туннель уже поднимается (\(live.rawValue)) — второй старт не нужен")
+                return
+            }
             try manager.connection.startVPNTunnel()
         } catch {
             let described = Self.describe(error)
