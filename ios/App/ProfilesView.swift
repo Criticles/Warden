@@ -1080,9 +1080,17 @@ struct ProfilesView: View {
         // Недостающие наборы Throne просто пропускает — ведём себя так же: правило
         // без набора не попадает в конфиг, остальная маршрутизация работает.
         // Иначе один несуществующий набор блокировал весь VPN.
-        let missing = rules.missingRuleSets(paths: rules.ruleSetPaths())
+        var missing = rules.missingRuleSets(paths: rules.ruleSetPaths())
         if !missing.isEmpty {
-            TunnelLog.write("маршрут: нет наборов \(missing.joined(separator: ", ")) — их правила пропущены")
+            // Как в Throne: набор догружается сам по имени правила, пользователь
+            // ничего не скачивает вручную.
+            TunnelLog.write("маршрут: догружаю наборы — " + missing.joined(separator: ", "))
+            for name in missing.prefix(12) { await rules.ensureSet(named: name) }
+            missing = rules.missingRuleSets(paths: rules.ruleSetPaths())
+        }
+        if !missing.isEmpty {
+            TunnelLog.write("маршрут: наборов нет — " + missing.joined(separator: ", ")
+                + "; их правила пропущены")
         }
         tunnelProblem = nil
         // Xray (XHTTP) поднимает само расширение, на своём ядре: sing-box такой

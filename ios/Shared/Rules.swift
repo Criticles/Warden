@@ -1116,6 +1116,43 @@ final class RuleStore: ObservableObject {
         }
     }
 
+    /// Каталог наборов, скачанных по имени правила (как это делает Throne на ПК).
+    private static var byNameDirectory: URL? {
+        guard let base = rulesDirectory else { return nil }
+        let directory = base.appendingPathComponent("sets", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    /// Источник набора по его имени. Русская сборка правил — та же, что грузит Throne:
+    /// в ней есть `geoip-ru-blocked`, `geosite-ru-blocked`, `geosite-ru-available-only-inside`.
+    static func catalogURL(for name: String) -> URL? {
+        let folder: String
+        if name.hasPrefix("geosite-") { folder = "rule-set-geosite" }
+        else if name.hasPrefix("geoip-") { folder = "rule-set-geoip" }
+        else { return nil }
+        return URL(string: "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat"
+                   + "/release/sing-box/" + folder + "/" + name + ".srs")
+    }
+
+    /// Скачивает набор по имени, если файла ещё нет. `true` — файл на месте.
+    @discardableResult
+    func ensureSet(named name: String) async -> Bool {
+        guard let directory = Self.byNameDirectory else { return false }
+        let target = directory.appendingPathComponent(name + ".srs")
+        if FileManager.default.fileExists(atPath: target.path) { return true }
+        guard let url = Self.catalogURL(for: name) else { return false }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200, data.count > 32 else { return false }
+            try data.write(to: target, options: .atomic)
+            return true
+        } catch {
+            status = name + ": " + error.localizedDescription
+            return false
+        }
+    }
+
     /// Обновляем устаревшие наборы — вызывается при запуске приложения.
     func autoUpdateIfNeeded() async {
         let now = Date()
@@ -1185,6 +1222,15 @@ final class RuleStore: ObservableObject {
             guard let url = fileURL(for: set),
                   FileManager.default.fileExists(atPath: url.path) else { continue }
             paths[set.name] = url.path
+        }
+        // Наборы, скачанные по имени (каталог `sets/`): свежие версии важнее вшитых.
+        if let byName = Self.byNameDirectory,
+           let files = try? FileManager.default.contentsOfDirectory(at: byName,
+                                                                    includingPropertiesForKeys: nil) {
+            for file in files where ["srs", "json"].contains(file.pathExtension) {
+                let key = file.deletingPathExtension().lastPathComponent
+                if paths[key] == nil { paths[key] = file.path }
+            }
         }
         // Наборы из бандла приложения: работают сразу после установки, без скачивания.
         // Имя файла — имя набора, поэтому правила из Throne (`geoip-ai`, `geosite-openai`,
