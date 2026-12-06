@@ -81,6 +81,14 @@ struct ProfilesView: View {
     private var rowsByID: [UUID: DevEngine.BulkRow] {
         var map: [UUID: DevEngine.BulkRow] = [:]
         for row in engine.bulk { map[row.id] = row }
+        // Прошлые удачные замеры с диска: без них после перезапуска приложения
+        // все строки снова показывают «Пинг», хотя серверы уже измерялись.
+        for profile in store.profiles where map[profile.id]?.result == nil {
+            guard let cached = ProbeCache.result(for: profile.id) else { continue }
+            map[profile.id] = DevEngine.BulkRow(id: profile.id, name: profile.name,
+                                                badge: profile.badge ?? profile.kind.title,
+                                                result: cached, note: nil, done: true)
+        }
         return map
     }
 
@@ -404,15 +412,27 @@ struct ProfilesView: View {
     private var connectionLine: String {
         if !probeLine.isEmpty { return probeLine }
         if let result = activeRow?.result, result.ok {
-            let country = Probe.countryName(code: result.countryCode, fallback: result.country) ?? ""
-            let millis = result.millis.map { String($0) + " мс" } ?? ""
-            let raw = result.ip ?? ""
-            let ip = raw.isEmpty ? "" : (revealIP ? raw : masked(raw))
-            return [country, ip, millis].filter { !$0.isEmpty }.joined(separator: " · ")
+            return probeLineText(result, ageMinutes: nil)
+        }
+        // Замер этого сеанса не сохранился (приложение перезапустилось), но прошлый
+        // есть на диске: показываем его с пометкой давности вместо голого «подключено».
+        if let profile = store.selected, let cached = ProbeCache.result(for: profile.id) {
+            return probeLineText(cached, ageMinutes: ProbeCache.ageMinutes(for: profile.id))
         }
         // Туннель поднят, но замер ещё не пришёл — это не «нет соединения».
         if tunnel.isConnected { return "подключено" }
         return "нет соединения"
+    }
+
+    /// Строка «страна · IP · пинг» из результата замера.
+    private func probeLineText(_ result: ProbeResult, ageMinutes: Int?) -> String {
+        let country = Probe.countryName(code: result.countryCode, fallback: result.country) ?? ""
+        let millis = result.millis.map { String($0) + " мс" } ?? ""
+        let raw = result.ip ?? ""
+        let ip = raw.isEmpty ? "" : (revealIP ? raw : masked(raw))
+        var parts = [country, ip, millis].filter { !$0.isEmpty }
+        if let ageMinutes, ageMinutes >= 3 { parts.append("замер \(ageMinutes) мин назад") }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: - Быстрый сервер

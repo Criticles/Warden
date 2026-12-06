@@ -867,6 +867,9 @@ final class DevEngine: ObservableObject {
 
     /// Записать результат пробы в строку списка, создав её при необходимости.
     private func setBulk(_ profile: Profile, result: ProbeResult) {
+        // Удачный замер запоминаем на диск: после перезапуска приложения карточка
+        // сервера должна показывать страну, IP и пинг, а не только «подключено».
+        ProbeCache.store(profile.id, result: result)
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
             bulk[index].result = result
             bulk[index].done = true

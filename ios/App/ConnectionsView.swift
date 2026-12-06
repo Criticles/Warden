@@ -458,22 +458,10 @@ struct ConnectionsView: View {
     private func ruleLine(_ item: ClashApi.Connection) -> String {
         if item.isService { return "Служебное подключение" }
         let plan = rules.plan.name.isEmpty ? "Маршрут" : rules.plan.name
-        if let (folder, names) = matchedFolder(item) {
-            // Значения режем до двух: строка живёт в одну линию рядом с выходом.
-            let attributes = folder.attrs
-                .filter { !$0.values.isEmpty }
-                .map { attribute -> String in
-                    let head = attribute.attr == "rule_set" ? "" : attribute.attr + ": "
-                    let shown = attribute.values.prefix(2).joined(separator: ", ")
-                    let tail = attribute.values.count > 2 ? ", …" : ""
-                    return head + shown + tail
-                }
-            var inside = folder.name
-            if !attributes.isEmpty { inside += " — " + attributes.joined(separator: "; ") }
-            if names.isEmpty == false, folder.attrs.allSatisfy({ $0.values.isEmpty }) {
-                inside += " — " + names.joined(separator: ", ")
-            }
-            return plan + " (" + inside + ")"
+        if let (folder, _) = matchedFolder(item) {
+            // Только профиль и папка: значения атрибутов в строке не нужны,
+            // они занимают место и мешают главному — куда ушло соединение.
+            return plan + " (" + folder.name + ")"
         }
         if item.rule.isEmpty || item.rule.lowercased() == "final"
             || item.rule.lowercased() == "match" {
