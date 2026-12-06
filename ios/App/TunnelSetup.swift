@@ -29,13 +29,21 @@ enum TunnelSetup {
             return built.json
         }
 
+        // Как в Throne: в конфиг туннеля кладём ВСЕ серверы, которые умеет sing-box.
+        // Тогда пинг всех идёт тем же ядром, что держит VPN, — второе ядро не нужно,
+        // а замер идёт напрямую, потому что sing-box не заворачивает свои сокеты в свой tun.
         var pool = [profile]
-        for id in PriorityStore.shared.order where pool.count < 12 {
-            guard let next = store.profiles.first(where: { $0.id == id }),
-                  next.id != profile.id,
-                  ConfigBuilder.poolableKinds.contains(next.kind) else { continue }
+        let capable = store.profiles.filter { ConfigBuilder.poolableKinds.contains($0.kind) }
+        for id in PriorityStore.shared.order {
+            guard let next = capable.first(where: { $0.id == id }), next.id != profile.id else { continue }
             pool.append(next)
         }
+        for item in capable where !pool.contains(where: { $0.id == item.id }) {
+            pool.append(item)
+        }
+        // Предел: конфиг расширения живёт в лимите памяти iOS.
+        let cap = 64
+        if pool.count > cap { pool = Array(pool.prefix(cap)) }
         guard let built = try? ConfigBuilder.tunnelConfig(profiles: pool, selected: profile,
                                                           plan: rules.plan,
                                                           quickPlan: rules.quickPlan,

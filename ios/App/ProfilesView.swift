@@ -1172,14 +1172,40 @@ struct ProfilesView: View {
         engine.applyProbe(result, for: profile)
     }
 
-    /// Один пинг — всегда своим ядром приложения, напрямую в физический интерфейс.
-    /// Так замер работает и при поднятом VPN, и не зависит от пула туннеля.
+    /// Один пинг: через ядро туннеля, если VPN поднят, иначе своим ядром приложения.
     private func ping(_ profile: Profile) {
         if tunnel.isConnecting {
             probeLine = "туннель поднимается — дождитесь «Подключено»"
             return
         }
-        engine.runCheck(profile: profile)
+        if tunnel.isConnected {
+            Task { await tunnelPing(profile) }
+        } else {
+            engine.runCheck(profile: profile)
+        }
+    }
+
+    /// Серия замеров ядром туннеля, пачками по настройке параллельности.
+    private func tunnelSeries(_ targets: [Profile]) async {
+        let limit = max(1, prefs.pingConcurrency)
+        var queue = targets
+        while !queue.isEmpty && !Task.isCancelled {
+            let size = min(limit, queue.count)
+            let batch = Array(queue.prefix(size))
+            queue.removeFirst(size)
+            await withTaskGroup(of: Void.self) { group in
+                for profile in batch {
+                    group.addTask { @MainActor in await self.tunnelPing(profile) }
+                }
+            }
+        }
+        guard prefs.autoFastest else { return }
+        var best: (id: UUID, millis: Int)?
+        for row in engine.bulk {
+            guard row.result?.ok == true, let millis = row.result?.millis else { continue }
+            if best == nil || millis < best!.millis { best = (row.id, millis) }
+        }
+        if let best { store.select(best.id) }
     }
 
     private func connect(_ profile: Profile) async {
@@ -1405,10 +1431,12 @@ struct ProfilesView: View {
 
     private func startSeries(_ targets: [Profile]) {
         guard !targets.isEmpty else { return }
-        // Замер всегда своим ядром приложения, даже при поднятом VPN: его исходящие
-        // сокеты привязаны к физическому интерфейсу (`bind_interface`), поэтому пакет
-        // идёт прямо к серверу, а не в туннель. Раньше в туннеле мерились только
-        // серверы пула, остальные оставались без цифр.
+        if tunnel.isConnected {
+            // Как в Throne: все серверы лежат в конфиге туннеля, поэтому замер идёт
+            // тем же ядром, что держит VPN. Второго ядра нет, VPN остаётся поднятым.
+            Task { await tunnelSeries(targets) }
+            return
+        }
         engine.runCheckAll(profiles: targets) { [engine, store, prefs] in
             guard prefs.autoFastest else { return }
             var best: (id: UUID, millis: Int)?
