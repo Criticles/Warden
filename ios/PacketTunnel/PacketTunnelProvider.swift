@@ -258,6 +258,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     TunnelLog.write("сторож: " + current + " не отвечает — переключился на " + next)
                     Self.markDead(current)
                     noteLogged = false
+                    // Соединения мёртвого выхода закрываем: они уже не оживут,
+                    // а приложения переподключатся сами, через новый сервер.
+                    _ = await ClashApi.closeConnections(on: current)
                 }
             }
         }
@@ -371,7 +374,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         case "switch":
             let tag = object["tag"] as? String ?? ""
             let selector = object["selector"] as? String ?? "proxy"
+            let previous = await ClashApi.selected(in: selector)
             let ok = await ClashApi.select(tag: tag, in: selector)
+            // Соединения прежнего выхода закрываем после переключения: иначе
+            // «застрявшие» сокеты продолжают висеть и тянуть новый сервер в никуда.
+            if ok, let previous, previous != tag {
+                let closed = await ClashApi.closeConnections(on: previous)
+                if closed > 0 {
+                    TunnelLog.write("переключение: закрыто \(closed) соединений на \(previous)")
+                }
+            }
             return Self.json(["ok": ok])
         case "probe":
             // Полная проба через пробный вход этого сервера: задержка, выходной IP и страна.

@@ -105,6 +105,28 @@ enum ClashApi {
         return code == 200 || code == 204
     }
 
+    /// Закрыть соединения, идущие через конкретный выход.
+    ///
+    /// При смене сервера старые сокеты продолжают жить на прежнем выходе. Если тот
+    /// «застрял» (так бывает с CDN Meta), новые соединения на новом сервере ждут
+    /// впустую, и сайт не открывается, пока не переключишь сервер туда-обратно.
+    /// Закрываем только соединения старого тега — рабочие не трогаем.
+    @discardableResult
+    static func closeConnections(on tag: String) async -> Int {
+        guard !tag.isEmpty else { return 0 }
+        let items = await connections().filter { $0.chain.contains(tag) }
+        var closed = 0
+        for item in items {
+            guard let url = URL(string: "http://127.0.0.1:\(port)/connections/\(item.id)") else { continue }
+            let req = request(url, method: "DELETE")
+            guard let (_, response) = try? await session.data(for: req),
+                  let code = (response as? HTTPURLResponse)?.statusCode,
+                  code == 200 || code == 204 else { continue }
+            closed += 1
+        }
+        return closed
+    }
+
     /// Какой тег сейчас выбран в селекторе.
     static func selected(in selector: String) async -> String? {
         guard let url = URL(string: "http://127.0.0.1:\(port)/proxies/\(selector)") else { return nil }
