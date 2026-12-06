@@ -535,8 +535,7 @@ struct ProfilesView: View {
                     Text(folderID == nil ? "Все серверы" : store.folderName(folderID))
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    // Было «28/25» — читалось как «28 из 25». Теперь явно: всего и живых.
-                    Text("\(visible.count) · живых \(aliveCount)")
+                    Text(String(visible.count) + "/" + String(aliveCount))
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Spacer(minLength: 4)
@@ -1187,7 +1186,9 @@ struct ProfilesView: View {
 
     /// Серия замеров ядром туннеля, пачками по настройке параллельности.
     private func tunnelSeries(_ targets: [Profile]) async {
-        let limit = max(1, prefs.pingConcurrency)
+        // 0 в настройке значит «все сразу» — как и в замере своим ядром.
+        // Раньше max(1, 0) превращал это в «по одному», и серия растягивалась на минуты.
+        let limit = prefs.pingConcurrency > 0 ? prefs.pingConcurrency : targets.count
         var queue = targets
         while !queue.isEmpty && !Task.isCancelled {
             let size = min(limit, queue.count)
