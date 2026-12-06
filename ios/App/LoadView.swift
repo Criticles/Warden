@@ -9,23 +9,46 @@ struct LoadView: View {
     @State private var appMemory: UInt64 = 0
     @State private var appCPU: Double = 0
     @State private var freeMemory: UInt64?
-    @State private var battery: Float?
-    @State private var batteryState: UIDevice.BatteryState = .unknown
     @State private var stats: TunnelStats?
     @State private var timer: Timer?
     @State private var sampler = LoadSampler()
+    /// История за две минуты: один замер в секунду.
+    @State private var cpuHistory: [Double] = []
+    @State private var memoryHistory: [Double] = []
+    private let historyLimit = 120
 
     private var totalMemory: UInt64 { Usage.deviceTotalBytes }
+    private var memoryMB: Double { Double(appMemory) / 1_048_576 }
 
     var body: some View {
         List {
             Section {
-                row("Память", size(appMemory))
-                row("ЦП", String(format: "%.0f %%", appCPU))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("ЦП").foregroundColor(.secondary)
+                        Spacer()
+                        Text(String(format: "%.0f %%", appCPU))
+                            .font(.title2).monospacedDigit()
+                    }
+                    Sparkline(values: cpuHistory, color: .teal)
+                    Text("100 % — одно ядро целиком, за 2 минуты")
+                        .font(.caption2).foregroundColor(.secondary)
+                }
+                .padding(.vertical, 4)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Память").foregroundColor(.secondary)
+                        Spacer()
+                        Text(String(format: "%.1f МБ", memoryMB))
+                            .font(.title2).monospacedDigit()
+                    }
+                    Sparkline(values: memoryHistory, color: .orange)
+                    Text("За 2 минуты").font(.caption2).foregroundColor(.secondary)
+                }
+                .padding(.vertical, 4)
             } header: {
                 Text("Приложение")
-            } footer: {
-                Text("ЦП — сумма по всем ядрам, 100 % = одно ядро целиком.")
             }
 
             Section {
@@ -43,7 +66,6 @@ struct LoadView: View {
             Section {
                 row("Свободно", freeMemory.map(size) ?? "—")
                 row("Всего", size(totalMemory))
-                row("Батарея", batteryText)
             } header: {
                 Text("Телефон")
             }
@@ -51,17 +73,6 @@ struct LoadView: View {
         .navigationTitle("Нагрузка")
         .onAppear(perform: start)
         .onDisappear(perform: stop)
-    }
-
-    private var batteryText: String {
-        guard let battery else { return "—" }
-        let percent = Int((battery * 100).rounded())
-        switch batteryState {
-        case .charging: return "\(percent) % · заряжается"
-        case .full: return "\(percent) % · заряжено"
-        case .unplugged: return "\(percent) % · от батареи"
-        default: return "\(percent) %"
-        }
     }
 
     private func row(_ title: String, _ value: String) -> some View {
@@ -77,7 +88,6 @@ struct LoadView: View {
     }
 
     private func start() {
-        UIDevice.current.isBatteryMonitoringEnabled = true
         sample()
         // 1 с: чаще — рябь в цифрах, реже — не видно пиков при подключении.
         let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
@@ -89,7 +99,6 @@ struct LoadView: View {
     private func stop() {
         timer?.invalidate()
         timer = nil
-        UIDevice.current.isBatteryMonitoringEnabled = false
     }
 
     @MainActor
@@ -98,8 +107,42 @@ struct LoadView: View {
         appCPU = sampler.cpuPercent()
         freeMemory = Usage.deviceFreeBytes()
         stats = TunnelStats.read()
-        let level = UIDevice.current.batteryLevel
-        battery = level >= 0 ? level : nil
-        batteryState = UIDevice.current.batteryState
+        cpuHistory.append(appCPU)
+        memoryHistory.append(memoryMB)
+        if cpuHistory.count > historyLimit { cpuHistory.removeFirst(cpuHistory.count - historyLimit) }
+        if memoryHistory.count > historyLimit { memoryHistory.removeFirst(memoryHistory.count - historyLimit) }
+    }
+}
+
+/// График без фреймворка Charts: минимальная iOS у приложения — 15, а Charts требует 16.
+/// Шкала подстраивается под данные, иначе плавный рост памяти выглядел бы прямой линией.
+private struct Sparkline: View {
+    var values: [Double]
+    var color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            let low = values.min() ?? 0
+            let high = values.max() ?? 1
+            let span = max(high - low, max(high, 1) * 0.15)
+            Path { path in
+                for (index, value) in values.enumerated() {
+                    let x = values.count > 1
+                        ? geo.size.width * CGFloat(index) / CGFloat(values.count - 1)
+                        : 0
+                    let ratio = CGFloat(max(0, min(1, (value - low) / span)))
+                    let y = geo.size.height - 4 - (geo.size.height - 8) * ratio
+                    if index == 0 {
+                        path.move(to: CGPoint(x: x, y: y))
+                    } else {
+                        path.addLine(to: CGPoint(x: x, y: y))
+                    }
+                }
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+        }
+        .frame(height: 56)
+        .background(color.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
