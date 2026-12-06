@@ -77,12 +77,32 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         Self.deadLock.unlock()
         TunnelStats.clear()
         let lived = Int(Date().timeIntervalSince(startedAt))
-        TunnelLog.write("stopTunnel: reason \(reason.rawValue), жил \(lived) с, память \(Self.footprintMB) МБ")
+        TunnelLog.write("stopTunnel: \(Self.stopReasonText(reason)) (\(reason.rawValue)), "
+            + "жил \(lived) с, память \(Self.footprintMB) МБ")
         XrayTunnel.stop()
         commandServer?.close()
         commandServer = nil
         platform = nil
         completionHandler()
+    }
+
+    /// Причина остановки туннеля человеческим языком: `reason 10` ничего не говорит,
+    /// а это самое важное, что остаётся в журнале после обрыва.
+    private static func stopReasonText(_ reason: NEProviderStopReason) -> String {
+        switch reason {
+        case .none: return "без причины"
+        case .userInitiated: return "выключен пользователем"
+        case .providerFailed: return "ядро/провайдер упал"
+        case .noNetworkAvailable: return "нет сети"
+        case .unrecoverableNetworkChange: return "сеть сменилась и не восстановилась"
+        case .providerDisabled: return "расширение отключено системой"
+        case .authenticationCanceled: return "отменена авторизация"
+        case .configurationFailed: return "ошибка конфигурации"
+        case .idleTimeout: return "закрыт по простою"
+        case .configurationRemoved: return "конфигурация удалена"
+        case .superseded: return "заменён новым подключением"
+        default: return "система остановила туннель"
+        }
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
@@ -450,6 +470,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // «Подробный журнал». Так набор строк одинаковый при любом источнике конфига.
         let level = (protocolConfiguration as? NETunnelProviderProtocol)?
             .providerConfiguration?[Shared.logLevelKey] as? String ?? "warn"
+        if level != "warn" {
+            TunnelLog.write("журнал: уровень \(level) — включён подробный режим")
+        }
         config["log"] = ["level": level, "timestamp": true]
         guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8) else { return json }

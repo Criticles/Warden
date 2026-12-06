@@ -37,9 +37,12 @@ final class LogStore: ObservableObject {
     private var pendingApp = ""
     private var flushScheduled = false
 
-    /// Канал определяется по префиксу: ядра всегда пишут «core: …» или «turnable: …».
+    /// Канал определяется по префиксу: ядра всегда пишут «core: …» или «turnable: …»,
+    /// а всё из расширения туннеля приходит с префиксом «туннель: » — это тоже ядро,
+    /// иначе вкладка «Ядра» оставалась пустой, пока VPN поднят.
     private static func channel(for line: String) -> Channel {
-        if line.hasPrefix("core: ") || line.hasPrefix("turnable: ") || line.hasPrefix("xray: ") {
+        if line.hasPrefix("core: ") || line.hasPrefix("turnable: ") || line.hasPrefix("xray: ")
+            || line.hasPrefix("туннель: ") {
             return .core
         }
         return .app
@@ -95,8 +98,12 @@ final class LogStore: ObservableObject {
     /// `connection upload finished` на каждое соединение) — по такому журналу ничего
     /// не найти. Оставляем INFO, WARN и ERROR: старт, соединения, ошибки.
     private static func isWorthKeeping(_ line: String) -> Bool {
-        guard line.hasPrefix("core: ") else { return true }
-        if line.contains("TRACE[") || line.contains("DEBUG[") { return false }
+        // Строки расширения приходят с префиксом «туннель: » — снимаем его,
+        // иначе фильтр не видел уровня и в журнал лез весь DEBUG.
+        var text = line
+        if text.hasPrefix("туннель: ") { text.removeFirst("туннель: ".count) }
+        guard text.hasPrefix("core: ") else { return true }
+        if text.contains("TRACE[") || text.contains("DEBUG[") { return false }
         return true
     }
 
