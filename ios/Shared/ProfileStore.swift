@@ -807,6 +807,7 @@ final class ProfileStore: ObservableObject {
         // Папки уже нет (её удалили во время импорта) — не плодим сирот.
         if let folderID, !folders.contains(where: { $0.id == folderID }) { return 0 }
         var added = 0
+        var duplicates = 0
         for candidate in incoming {
             var profile = candidate
             // Папка — свойство импорта, а не сервера: при обновлении той же подписки
@@ -831,14 +832,17 @@ final class ProfileStore: ObservableObject {
                     profiles[index].folderID = folderID
                     save()
                 }
-                log("    дубль, пропущен: \(profile.name) [\(key)]")
+                // По строке на каждый дубль не пишем: при обновлении подписки их
+                // два десятка, и они вытесняют из журнала всё остальное.
+                duplicates += 1
                 continue
             }
             if markingSubscription { profile.fromSubscription = true }
             profiles.append(profile)
-            log("    принят: \(profile.name) [\(key)]")
             added += 1
         }
+        if added > 0 { log("    новых: \(added)") }
+        if duplicates > 0 { log("    без изменений (уже были): \(duplicates)") }
         if selectedID == nil {
             selectedID = profiles.first?.id
             defaults.set(selectedID?.uuidString, forKey: selectedKey)
