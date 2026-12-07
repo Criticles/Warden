@@ -23,6 +23,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var lastConfig = ""
     private var coreFailures = 0
     private var coreRestarts = 0
+    /// Наблюдение за связью через VPN: сообщаем, когда она пропала и вернулась.
+    private var signalTask: Task<Void, Never>?
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         TunnelLog.write("startTunnel: begin")
@@ -67,6 +69,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.startStats()
                 self.startWatchdog()
                 self.startRecovery()
+                self.startSignalMonitor()
                 TunnelLog.write("startTunnel: service started, libbox \(LibboxVersion()), память \(Self.footprintMB) МБ")
                 completionHandler(nil)
             } catch {
@@ -83,6 +86,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         statsTimer = nil
         watchdogTask?.cancel()
         watchdogTask = nil
+        signalTask?.cancel()
+        signalTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
         Self.deadLock.lock()
@@ -186,6 +191,35 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         statsTimer = timer
     }
 
+    /// Связь через VPN: раз в 45 секунд проба через выход активного сервера.
+    ///
+    /// Нужна, чтобы понимать, что происходит на самом деле: пропал интернет вообще,
+    /// умер сервер или зависло ядро. Баннер приходит на смену состояния, а не по таймеру.
+    private func startSignalMonitor() {
+        signalTask?.cancel()
+        signalTask = Task { [weak self] in
+            var healthy = true
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 45_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                guard let meta = TunnelMeta.read() else { continue }
+                let tag = await ClashApi.selected(in: "proxy")
+                    ?? meta.tags[meta.selectedID] ?? ""
+                guard let port = meta.ports[tag] else { continue }
+                let alive = await Probe.timed(port: port, timeout: 5) != nil
+                guard alive != healthy else { continue }
+                healthy = alive
+                let name = meta.names[tag] ?? tag
+                let body = alive
+                    ? "Связь вернулась: \(name) отвечает"
+                    : "Связь пропала: \(name) не отвечает. Проверьте сеть — VPN может быть ни при чём"
+                TunnelLog.write("связь: \(alive ? "вернулась" : "пропала") (\(name))")
+                Self.notifyWatchdog(title: alive ? "Warden: VPN на связи" : "Warden: связь через VPN пропала",
+                                    body: body, tag: tag)
+            }
+        }
+    }
+
     /// Ядро перестало отвечать? Туннель при этом «подключён», а трафика нет:
     /// это самый частый вид «VPN есть, интернета нет». Перезапускаем сервис
     /// по последнему конфигу, не трогая сам туннель и адреса/DNS.
@@ -200,6 +234,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         coreFailures = 0
         coreRestarts += 1
         TunnelLog.write("ядро не отвечает — перезапуск сервиса №\(coreRestarts)")
+        Self.notifyWatchdog(title: "Warden: ядро зависло",
+                            body: "Ядро не отвечало — поднимаю сервис заново")
         do {
             _ = try commandServer?.closeService()
             try startService(config: lastConfig)
@@ -213,6 +249,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
            let next = Self.nextTag(after: current, in: meta.priority),
            await ClashApi.select(tag: next, in: "proxy") {
             TunnelLog.write("ядро перезапускалось \(coreRestarts) раз — переключился на \(next)")
+            Self.notifyWatchdog(title: "Warden: смена сервера",
+                                body: "Ядро падало трижды — перешёл на \(meta.names[next] ?? next)",
+                                tag: next)
             _ = await ClashApi.closeConnections(on: current)
         }
     }
@@ -312,6 +351,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 guard let next = Self.nextTag(after: current, in: meta.priority) else { continue }
                 if await ClashApi.select(tag: next, in: "proxy") {
                     TunnelLog.write("сторож: " + current + " не отвечает — переключился на " + next)
+                    let currentName = meta.names[current] ?? current
+                    let nextName = meta.names[next] ?? next
+                    Self.notifyWatchdog(title: "Warden: смена сервера",
+                                        body: "\(currentName) не отвечает — переключился на \(nextName)",
+                                        tag: next)
                     Self.markDead(current)
                     noteLogged = false
                     // Соединения мёртвого выхода закрываем: они уже не оживут,
@@ -384,6 +428,37 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
             }
         }
+    }
+
+    /// Уведомление о событии сторожа: переключение сервера, перезапуск ядра.
+    ///
+    /// Расширение может показать баннер само, но система вправе его не пропустить —
+    /// поэтому событие дублируется в App Group и попадёт в журнал приложения.
+    private static var lastNotifyAt = Date.distantPast
+    private static func notifyWatchdog(title: String, body: String, tag: String = "") {
+        // Один баннер не чаще раза в минуту: при флаппинге иначе завалит экран.
+        guard Date().timeIntervalSince(lastNotifyAt) > 60 else {
+            TunnelLog.write("сторож: \(title) — \(body) (без баннера, слишком часто)")
+            return
+        }
+        lastNotifyAt = Date()
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: "warden.watchdog." + UUID().uuidString,
+                                            content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error {
+                TunnelLog.write("уведомление: не показалось — " + error.localizedDescription)
+            }
+        }
+        var event = TunnelEvent()
+        event.at = Date()
+        event.title = title
+        event.body = body
+        event.tag = tag
+        TunnelEventsStore.append(event)
     }
 
     /// Баннер «сервер вернулся». Из расширения система может его не показать —
