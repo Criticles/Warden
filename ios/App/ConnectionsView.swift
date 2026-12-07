@@ -116,6 +116,38 @@ struct ConnectionsView: View {
         }
     }
 
+    /// Одна строка списка = один адрес, а не один сокет.
+    ///
+    /// Ядро отдаёт каждое TCP/UDP-соединение отдельно, поэтому браузер с пятью
+    /// параллельными запросами к одному CDN выглядел пятью одинаковыми строками.
+    /// Группируем по адресу, сети, выходу и процессу, а количество показываем значком.
+    fileprivate struct ConnectionGroup: Identifiable {
+        let items: [ClashApi.Connection]
+        var id: String { items[0].id }
+        var head: ClashApi.Connection { items[0] }
+
+        var key: String {
+            let item = head
+            return [item.host, item.ip, String(item.port), item.network,
+                    item.chain.joined(separator: ">"), item.process].joined(separator: "|")
+        }
+    }
+
+    private var grouped: [ConnectionGroup] {
+        var order: [String] = []
+        var buckets: [String: [ClashApi.Connection]] = [:]
+        for item in visible {
+            let key = [item.host, item.ip, String(item.port), item.network,
+                       item.chain.joined(separator: ">"), item.process].joined(separator: "|")
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(item)
+        }
+        return order.compactMap { key in
+            guard let items = buckets[key] else { return nil }
+            return ConnectionGroup(items: items)
+        }
+    }
+
     private var totalUp: Int64 {
         var total: Int64 = 0
         for item in shown { total += Int64(item.upload) }
@@ -158,10 +190,11 @@ struct ConnectionsView: View {
             }
             .sheet(item: $activeSheet) { sheet in
                 switch sheet {
-                case .detail(let item):
-                    ConnectionDetailView(connection: item,
-                                         folderName: folderName(item),
-                                         exitName: exitName(item)) { attr, value, title in
+                case .detailGroup(let group):
+                    ConnectionDetailView(connection: group.head,
+                                         count: group.items.count,
+                                         folderName: folderName(group.head),
+                                         exitName: exitName(group.head)) { attr, value, title in
                         activeSheet = nil
                         LogStore.shared.append("соединения: переносим «" + value + "» в правило")
                         // Один и тот же лист на одном уровне: закрылись подробности —
@@ -382,16 +415,16 @@ struct ConnectionsView: View {
                     }
                 }
             }
-            ForEach(visible, id: \.id) { item in
+            ForEach(grouped) { group in
                 Button {
-                    activeSheet = .detail(item)
+                    activeSheet = .detailGroup(group)
                 } label: {
-                    connectionRow(item: item)
+                    connectionRow(group: group)
                 }
                 .buttonStyle(.plain)
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button {
-                        insertFromRow(item)
+                        insertFromRow(group.head)
                     } label: {
                         Label("В правило", systemImage: "arrow.triangle.branch")
                     }
@@ -433,17 +466,32 @@ struct ConnectionsView: View {
     }
 
     /// Строка: точка активности, адрес с портом, сколько живёт, правило и выход.
-    private func connectionRow(item: ClashApi.Connection) -> some View {
-        let active = activeIDs.contains(item.id)
+    private func connectionRow(group: ConnectionGroup) -> some View {
+        let item = group.head
+        let count = group.items.count
+        let active = group.items.contains { activeIDs.contains($0.id) }
+        // Живёт столько же, сколько самое старое соединение группы.
+        let oldest = group.items.compactMap(\.start).min()
         return HStack(alignment: .center, spacing: 8) {
             Circle()
                 .fill(active ? Color.green : Color(uiColor: .tertiaryLabel))
                 .frame(width: 8, height: 8)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.destination)
-                    .font(.footnote.weight(.medium))
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(item.destination)
+                        .font(.footnote.weight(.medium))
+                        .lineLimit(1)
+                    if count > 1 {
+                        // Несколько сокетов к одному адресу — одна строка и счётчик.
+                        Text("×" + String(count))
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color(uiColor: .tertiarySystemFill))
+                            .clipShape(Capsule())
+                    }
+                }
                 HStack(spacing: 4) {
                     Text(ruleLine(item))
                         .font(.caption2)
@@ -460,7 +508,7 @@ struct ConnectionsView: View {
 
             Spacer(minLength: 8)
 
-            Text(durationText(item))
+            Text(durationText(item, start: oldest))
                 .font(.caption2)
                 .monospacedDigit()
                 .foregroundColor(active ? .secondary : Color(uiColor: .tertiaryLabel))
@@ -474,8 +522,8 @@ struct ConnectionsView: View {
     }
 
     /// Активное — до сейчас, остановленное — до момента, когда пропало из опроса.
-    private func durationText(_ item: ClashApi.Connection) -> String {
-        Self.duration(item.start, to: closedAt[item.id] ?? Date())
+    private func durationText(_ item: ClashApi.Connection, start: Date? = nil) -> String {
+        Self.duration(start ?? item.start, to: closedAt[item.id] ?? Date())
     }
 
     private func networkText(_ item: ClashApi.Connection) -> String {
@@ -796,6 +844,8 @@ struct ConnectionsView: View {
 /// Листы экрана «Соединения»: подробности, фильтр и файл экспорта.
 enum ConnectionsSheet: Identifiable {
     case detail(ClashApi.Connection)
+    /// Подробности адреса, к которому открыто несколько соединений.
+    case detailGroup(ConnectionGroup)
     case filter
     case insert(RouteInsertPrefill)
     case export(URL)
@@ -803,6 +853,7 @@ enum ConnectionsSheet: Identifiable {
     var id: String {
         switch self {
         case .detail(let item): return "detail-" + item.id
+        case .detailGroup(let group): return "detailGroup-" + group.id
         case .filter: return "filter"
         case .insert(let prefill): return "insert-" + prefill.id.uuidString
         case .export(let url): return "export-" + url.lastPathComponent
@@ -885,6 +936,8 @@ struct ConnectionDetailView: View {
     @Environment(\.presentationMode) private var presentation
 
     let connection: ClashApi.Connection
+    /// Сколько соединений сведено в одну строку списка (обычно 1).
+    var count: Int = 1
     /// Имя папки маршрута и человеческое имя выхода — считает список.
     let folderName: String
     let exitName: String
@@ -926,6 +979,16 @@ struct ConnectionDetailView: View {
                             subtitle: "протокол → правило")
                     }
                     .disabled(connection.proto.isEmpty)
+                    if count > 1 {
+                        // Одна строка списка — несколько сокетов к этому адресу.
+                        HStack {
+                            Text("Соединений с этим адресом")
+                            Spacer()
+                            Text(String(count))
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                    }
                 } header: {
                     Text("Перенести в правило")
                 } footer: {
