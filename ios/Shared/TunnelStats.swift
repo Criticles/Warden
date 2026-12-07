@@ -112,6 +112,9 @@ struct TunnelMeta: Codable {
     var failoverInterval = 10
     /// Теги серверов в порядке приоритета: первый — самый желанный.
     var priority: [String] = []
+    /// Из кого сторож выбирает замену: только серверы, указанные пользователем
+    /// в «Приоритете серверов». Пусто — сторож не переключается вовсе.
+    var failoverPool: [String] = []
 
     static let fileName = "tunnel-meta.json"
 

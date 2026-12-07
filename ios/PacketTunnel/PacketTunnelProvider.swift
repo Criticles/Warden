@@ -28,6 +28,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var signalTask: Task<Void, Never>?
     /// После серии перезапусков ядро больше не трогаем до нового подключения.
     private var coreRestartDisabled = false
+    /// Замок на перебор серверов: монитор связи и сторож трафика не должны
+    /// переключать параллельно — иначе двойные пробы и гонка за селектор.
+    private let failoverGate = FailoverGate()
+    /// Момент последней смены сети: после неё пробы врут, решения откладываем.
+    private var lastNetChangeAt = Date.distantPast
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         TunnelLog.write("startTunnel: begin")
@@ -200,10 +205,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// трафик, и тот, что проверяет связь по таймеру. Возвращает имена серверов.
     private func failoverFromCurrent(meta: TunnelMeta) async -> (from: String, to: String)? {
         guard let current = await ClashApi.selected(in: meta.selector) else { return nil }
+        // Перебираем только серверы, которые пользователь указал в «Приоритете»:
+        // остальные серверы пула сторож не трогает. Пустой список сюда не доходит —
+        // оба монитора проверяют его раньше.
         // Прежде чем уходить, проверяем кандидата напрямую. Если и он не отвечает,
         // дело почти наверняка не в сервере, а в сети оператора: менять выход
         // бессмысленно, а перебор списка только рвёт соединения.
-        for candidate in Self.nextTags(after: current, in: meta.priority, limit: 2) {
+        for candidate in meta.failoverPool where candidate != current {
             guard await Self.isAlive(tag: candidate, meta: meta) else { continue }
             guard await ClashApi.select(tag: candidate, in: meta.selector) else { continue }
             Self.markDead(current)
@@ -211,18 +219,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return (meta.names[current] ?? current, meta.names[candidate] ?? candidate)
         }
         return nil
-    }
-
-    /// Следующие серверы по кругу приоритета — кандидаты на переключение.
-    private static func nextTags(after tag: String, in order: [String], limit: Int) -> [String] {
-        guard order.count > 1 else { return [] }
-        let start = order.firstIndex(of: tag).map { ($0 + 1) % order.count } ?? 0
-        var result: [String] = []
-        for step in 0..<order.count where result.count < limit {
-            let candidate = order[(start + step) % order.count]
-            if candidate != tag, !result.contains(candidate) { result.append(candidate) }
-        }
-        return result
     }
 
     /// Связь через VPN: раз в 45 секунд проба через выход активного сервера.
@@ -237,6 +233,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             var failed = 0
             var networkWarnedAt = Date.distantPast
             var noServersWarnedAt = Date.distantPast
+            var emptyPoolWarnedAt = Date.distantPast
             var lastProbeAt = Date.distantPast
             while !Task.isCancelled {
                 // Пока всё хорошо — проверяем реже, чтобы не будить радио зря.
@@ -251,6 +248,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     waited += 1
                     if Self.networkSignature() != sigBefore {
                         TunnelLog.write("связь: сеть изменилась (" + sigBefore + " → " + Self.networkSignature() + ")")
+                        self?.lastNetChangeAt = Date()
                         break
                     }
                 }
@@ -287,6 +285,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     continue
                 }
 
+                // Grace-период после смены сети или старта туннеля: первые секунды
+                // пробы дают ложные провалы — не считаем их и решений не принимаем.
+                if self.inNetGrace() { continue }
+
                 failed += 1
                 if healthy {
                     healthy = false
@@ -321,7 +323,28 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     continue
                 }
 
-                if let moved = await self.failoverFromCurrent(meta: meta) {
+                // Приоритет пуст: сторож не знает, куда идти, и не должен трогать
+                // случайные серверы подписки. Говорим об этом один раз в пять минут.
+                guard !meta.failoverPool.isEmpty else {
+                    failed = 0
+                    if Date().timeIntervalSince(emptyPoolWarnedAt) > 300 {
+                        emptyPoolWarnedAt = Date()
+                        TunnelLog.write("связь: приоритет пуст — переключение не настроено")
+                        Self.notifyWatchdog(title: "Warden: переключение не настроено",
+                                            body: "\(name) не отвечает, а «Приоритет серверов» пуст — сторож не знает, куда переключаться")
+                    }
+                    continue
+                }
+
+                // Перебор уже идёт из другого монитора — второй ход пропускаем,
+                // чтобы не плодить параллельные пробы и гонку за селектор.
+                guard await self.failoverGate.tryEnter() else {
+                    TunnelLog.write("связь: перебор уже идёт — пропускаю ход")
+                    continue
+                }
+                let moved = await self.failoverFromCurrent(meta: meta)
+                await self.failoverGate.exit()
+                if let moved {
                     failed = 0
                     healthy = true
                     TunnelLog.write("связь: \(moved.from) не отвечает — переключился на \(moved.to)")
@@ -334,13 +357,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     // иначе при мёртвом пуле баннеры идут каждые 20 секунд.
                     if Date().timeIntervalSince(noServersWarnedAt) > 300 {
                         noServersWarnedAt = Date()
-                        TunnelLog.write("связь: нет рабочих серверов в пуле")
+                        TunnelLog.write("связь: нет рабочих серверов в приоритете")
                         Self.notifyWatchdog(title: "Warden: похоже, проблема в сети",
-                                            body: "Не отвечает ни текущий сервер, ни резервные. Скорее всего дело в сети оператора, а не в серверах")
+                                            body: "Не отвечает ни текущий сервер, ни серверы из «Приоритета». Скорее всего дело в сети оператора, а не в серверах")
                     }
                 }
             }
         }
+    }
+
+    /// Grace-период: сеть сменилась или туннель поднялся меньше 15 секунд назад.
+    /// Первые секунды после такого пробы дают ложные провалы — решений не принимаем.
+    private func inNetGrace() -> Bool {
+        Date().timeIntervalSince(lastNetChangeAt) < 15 || Date().timeIntervalSince(startedAt) < 15
     }
 
     /// «Отпечаток» сети: какие физические интерфейсы подняты и с какими адресами.
@@ -480,6 +509,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             var streak = 0
             var previous: (up: Int64, down: Int64)?
             var checkedAt = Date.distantPast
+            /// «Отпечаток» сети на прошлом ходе: смена сети обнуляет серию.
+            var lastSignature = Self.networkSignature()
             var noteLogged = false
             /// Когда сторож ушёл с сервера, выбранного пользователем.
             var switchedAwayAt: Date?
@@ -490,10 +521,22 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             var offeredTag = ""
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
-                guard let meta = TunnelMeta.read(), meta.failoverEnabled else { continue }
+                guard let meta = TunnelMeta.read(), meta.failoverEnabled,
+                      !meta.failoverPool.isEmpty else { continue }
                 let interval = TimeInterval(max(10, meta.failoverInterval))
                 guard Date().timeIntervalSince(checkedAt) >= interval else { continue }
                 checkedAt = Date()
+
+                // Сеть сменилась — пробы врут: сбрасываем серию и ждём, пока устаканится.
+                let signature = Self.networkSignature()
+                if signature != lastSignature {
+                    lastSignature = signature
+                    lastNetChangeAt = Date()
+                    streak = 0
+                    TunnelLog.write("сторож: сеть изменилась — серия обрыва сброшена")
+                }
+                guard Date().timeIntervalSince(lastNetChangeAt) >= 15,
+                      Date().timeIntervalSince(startedAt) >= 15 else { continue }
 
                 let snapshot = await ClashApi.snapshot()
                 let up = snapshot.totals.upload
@@ -510,6 +553,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     streak = 0
                     noteLogged = false
                     deadRun = 0
+                    continue
+                }
+                // Отправка тоже встала: это тишина или чистая загрузка (стрим,
+                // скачивание), а не обрыв — судить о сервере по таким окнам нельзя.
+                if sent == 0 {
+                    streak = 0
                     continue
                 }
                 guard let current = await ClashApi.selected(in: "proxy") else { continue }
@@ -538,20 +587,28 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 streak += 1
                 guard streak >= max(1, meta.failoverProbes) else { continue }
                 streak = 0
-                if let moved = await failoverFromCurrent(meta: meta) {
+                // Перебор уже идёт из другого монитора — второй ход пропускаем,
+                // чтобы не плодить параллельные пробы и гонку за селектор.
+                guard await failoverGate.tryEnter() else {
+                    TunnelLog.write("сторож: перебор уже идёт — пропускаю ход")
+                    continue
+                }
+                let moved = await failoverFromCurrent(meta: meta)
+                await failoverGate.exit()
+                if let moved {
                     TunnelLog.write("сторож: " + moved.from + " не отвечает — переключился на " + moved.to)
                     Self.notifyWatchdog(title: "Warden: смена сервера",
                                         body: "\(moved.from) не отвечает — переключился на \(moved.to)")
                     noteLogged = false
                     switchedAwayAt = switchedAwayAt ?? Date()
                     deadRun += 1
-                    // Обошли весь список и все молчат — говорим прямо, а не молчим.
-                    if deadRun >= max(1, meta.priority.count),
+                    // Обошли весь пользовательский список и все молчат — говорим прямо.
+                    if deadRun >= max(1, meta.failoverPool.count),
                        Date().timeIntervalSince(deadReportedAt) > 600 {
                         deadReportedAt = Date()
-                        TunnelLog.write("сторож: все \(deadRun) серверов не отвечают")
+                        TunnelLog.write("сторож: все \(deadRun) серверов приоритета не отвечают")
                         Self.notifyWatchdog(title: "Warden: нет рабочих серверов",
-                                            body: "Проверены все серверы — ни один не отвечает. Проверьте сеть или зайдите в приложение")
+                                            body: "Серверы из «Приоритета» молчат — ни один не отвечает. Проверьте сеть или зайдите в приложение")
                     }
                 }
             }
@@ -559,21 +616,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     /// Сервер отвечает? Сначала полная проба через его вход, иначе задержка через Clash API.
+    /// Один провал не считаем: разовый таймаут не должен объявлять сервер мёртвым.
+    /// После паузы пробуем ещё раз и только по двум молчаниям признаём мёртвым.
     private static func isAlive(tag: String, meta: TunnelMeta) async -> Bool {
+        if await Self.aliveOnce(tag: tag, meta: meta) { return true }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        return await Self.aliveOnce(tag: tag, meta: meta)
+    }
+
+    private static func aliveOnce(tag: String, meta: TunnelMeta) async -> Bool {
         if let port = meta.ports[tag] {
             let result = await Probe.timed(port: port, timeout: 5)
             return result?.ok == true
         }
         let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace", timeout: 4000)
         return delay != nil
-    }
-
-    /// Следующий сервер в порядке приоритета, по кругу.
-    private static func nextTag(after tag: String, in order: [String]) -> String? {
-        guard order.count > 1 else { return nil }
-        guard let index = order.firstIndex(of: tag) else { return order.first }
-        let next = order[(index + 1) % order.count]
-        return next == tag ? nil : next
     }
 
     // MARK: - Возврат сервера
@@ -882,5 +939,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         try commandServer.startOrReloadService(config, options: LibboxOverrideOptions())
         TunnelLog.write("startService: конфиг принят (\(config.count) символов)")
+    }
+}
+
+/// Последовательный доступ к перебору серверов: «занято» — второй монитор
+/// пропускает ход. Актор, потому что два наблюдателя могут сработать одновременно.
+actor FailoverGate {
+    private var busy = false
+
+    /// Захватить перебор. false — уже идёт, вызывающий пропускает свой ход.
+    func tryEnter() -> Bool {
+        guard !busy else { return false }
+        busy = true
+        return true
+    }
+
+    /// Отпустить перебор. Вызывается строго после успешного tryEnter.
+    func exit() {
+        busy = false
     }
 }

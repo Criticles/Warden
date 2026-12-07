@@ -65,14 +65,18 @@ enum TunnelSetup {
             if let tag = built.tags[pair.key] { result[tag] = pair.value }
         }
         // Порядок переключения: приоритет пользователя, затем остальные серверы пула.
-        var ordered: [String] = []
+        // Сторож выбирает замену ТОЛЬКО из указанного пользователем списка —
+        // остальные серверы пула нужны для пинга, но не для автопереключения.
+        var listed: [String] = []
         for id in PriorityStore.shared.order {
-            if let tag = built.tags[id], !ordered.contains(tag) { ordered.append(tag) }
+            if let tag = built.tags[id], !listed.contains(tag) { listed.append(tag) }
         }
+        var ordered = listed
         for item in pool {
             if let tag = built.tags[item.id], !ordered.contains(tag) { ordered.append(tag) }
         }
         meta.priority = ordered
+        meta.failoverPool = listed
         meta.failoverEnabled = prefs.autoFailover
         meta.failoverProbes = max(1, prefs.failoverProbes)
         meta.failoverInterval = max(10, prefs.failoverInterval)
@@ -94,12 +98,14 @@ enum TunnelSetup {
     /// Пользователь поменял порядок приоритета — обновляем список тегов у расширения.
     static func syncPriority(order: [UUID]) {
         guard var meta = TunnelMeta.read() else { return }
-        var ordered: [String] = []
+        var listed: [String] = []
         for id in order {
-            if let tag = meta.tags[id.uuidString], !ordered.contains(tag) { ordered.append(tag) }
+            if let tag = meta.tags[id.uuidString], !listed.contains(tag) { listed.append(tag) }
         }
+        var ordered = listed
         for tag in meta.priority where !ordered.contains(tag) { ordered.append(tag) }
         meta.priority = ordered
+        meta.failoverPool = listed
         TunnelMeta.write(meta)
     }
 }
