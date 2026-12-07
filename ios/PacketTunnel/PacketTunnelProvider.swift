@@ -207,8 +207,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 guard let meta = TunnelMeta.read() else { continue }
                 let tag = await ClashApi.selected(in: "proxy")
                     ?? meta.tags[meta.selectedID] ?? ""
-                guard let port = meta.ports[tag] else { continue }
-                let alive = await Probe.timed(port: port, timeout: 5) != nil
+                guard !tag.isEmpty else { continue }
+                let alive: Bool
+                if let port = meta.ports[tag] {
+                    alive = await Probe.timed(port: port, timeout: 5) != nil
+                } else {
+                    // Пробного входа нет (например, конфиг цепочки) — спрашиваем задержку
+                    // у Clash API. Молча пропускать проверку нельзя: тогда «подключён,
+                    // но не работает» остаётся невидимым.
+                    TunnelLog.write("связь: у \(tag) нет пробного входа — проверяю через Clash API")
+                    let millis = await ClashApi.delay(tag: tag, url: "https://www.cloudflare.com/cdn-cgi/trace",
+                                                      timeout: 5_000)
+                    alive = millis != nil
+                }
                 guard alive != healthy else { continue }
                 healthy = alive
                 let name = meta.names[tag] ?? tag
@@ -320,6 +331,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             var noteLogged = false
             /// Когда сторож ушёл с сервера, выбранного пользователем.
             var switchedAwayAt: Date?
+            /// Сколько серверов подряд оказались нерабочими в текущем обходе.
+            var deadRun = 0
+            var deadReportedAt = Date.distantPast
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard let meta = TunnelMeta.read(), meta.failoverEnabled else { continue }
@@ -341,6 +355,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 if sent > 0 && received > 0 {
                     streak = 0
                     noteLogged = false
+                    deadRun = 0
                     continue
                 }
                 guard let current = await ClashApi.selected(in: "proxy") else { continue }
@@ -386,6 +401,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     Self.markDead(current)
                     noteLogged = false
                     switchedAwayAt = switchedAwayAt ?? Date()
+                    deadRun += 1
+                    // Обошли весь список и все молчат — говорим прямо, а не молчим.
+                    if deadRun >= max(1, meta.priority.count),
+                       Date().timeIntervalSince(deadReportedAt) > 600 {
+                        deadReportedAt = Date()
+                        TunnelLog.write("сторож: все \(deadRun) серверов не отвечают")
+                        Self.notifyWatchdog(title: "Warden: нет рабочих серверов",
+                                            body: "Проверены все серверы — ни один не отвечает. Проверьте сеть или зайдите в приложение")
+                    }
                     // Соединения мёртвого выхода закрываем: они уже не оживут,
                     // а приложения переподключатся сами, через новый сервер.
                     _ = await ClashApi.closeConnections(on: current)
