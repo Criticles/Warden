@@ -318,6 +318,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             var previous: (up: Int64, down: Int64)?
             var checkedAt = Date.distantPast
             var noteLogged = false
+            /// Когда сторож ушёл с сервера, выбранного пользователем.
+            var switchedAwayAt: Date?
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard let meta = TunnelMeta.read(), meta.failoverEnabled else { continue }
@@ -342,6 +344,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     continue
                 }
                 guard let current = await ClashApi.selected(in: "proxy") else { continue }
+
+                // Возврат на выбранный сервер: через 10 минут после ухода пробуем его
+                // снова — если ожил, возвращаемся, о чём и сообщаем.
+                let preferred = meta.tags[meta.selectedID] ?? ""
+                if !preferred.isEmpty, preferred != current,
+                   let away = switchedAwayAt, Date().timeIntervalSince(away) >= 600,
+                   await Self.isAlive(tag: preferred, meta: meta) {
+                    if await ClashApi.select(tag: preferred, in: "proxy") {
+                        let name = meta.names[preferred] ?? preferred
+                        TunnelLog.write("сторож: вернулся на выбранный сервер " + name)
+                        Self.notifyWatchdog(title: "Warden: вернулся на свой сервер",
+                                            body: "«\(name)» снова работает — вернул выход на него",
+                                            tag: preferred)
+                        _ = await ClashApi.closeConnections(on: current)
+                        switchedAwayAt = nil
+                        streak = 0
+                        continue
+                    }
+                }
+
                 if await Self.isAlive(tag: current, meta: meta) {
                     if !noteLogged {
                         TunnelLog.write("сторож: " + current + " — трафик в одну сторону, сервер отвечает")
@@ -363,6 +385,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                                         tag: next)
                     Self.markDead(current)
                     noteLogged = false
+                    switchedAwayAt = switchedAwayAt ?? Date()
                     // Соединения мёртвого выхода закрываем: они уже не оживут,
                     // а приложения переподключатся сами, через новый сервер.
                     _ = await ClashApi.closeConnections(on: current)

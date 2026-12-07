@@ -616,7 +616,7 @@ struct ProfilesView: View {
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
             .contentShape(Rectangle())
-            .onTapGesture { store.select(profile.id) }
+            .onTapGesture { tap(profile) }
             .onLongPressGesture { sheet = .details(profile) }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button(role: .destructive) {
@@ -1260,6 +1260,28 @@ struct ProfilesView: View {
             if best == nil || millis < best!.millis { best = (row.id, millis) }
         }
         if let best { store.select(best.id) }
+    }
+
+    /// Тап по серверу: выбираем его, а если VPN уже поднят — сразу переключаем выход.
+    /// Раньше тап только менял галочку, и «нажал Германию, а остался в Финке» было нормой.
+    private func tap(_ profile: Profile) {
+        store.select(profile.id)
+        guard tunnel.isConnected else { return }
+        Task { await switchExit(to: profile) }
+    }
+
+    /// Переключение выхода в живом туннеле через селектор — без перезапуска VPN.
+    private func switchExit(to profile: Profile) async {
+        guard let tag = TunnelMeta.read()?.tags[profile.id.uuidString] else {
+            // Профиля нет в конфиге туннеля (например, Xray) — честно пересобираем.
+            await connect(profile)
+            return
+        }
+        if await tunnel.switchServer(tag: tag) {
+            probeLine = "выход: " + profile.name
+        } else {
+            probeLine = "переключиться не удалось — в журнале причина"
+        }
     }
 
     private func connect(_ profile: Profile) async {
