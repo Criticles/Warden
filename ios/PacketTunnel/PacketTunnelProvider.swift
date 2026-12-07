@@ -1,3 +1,4 @@
+import Darwin
 import Libbox
 import NetworkExtension
 import UserNotifications
@@ -214,69 +215,126 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         signalTask?.cancel()
         signalTask = Task { [weak self] in
             var healthy = true
-            /// Сколько проб подряд не прошло: этому же счётчику доверяем решение
-            /// о переключении, чтобы «связь пропала» не оставалось просто словами.
+            /// Сколько проб подряд не прошло. Переключение — со второго провала.
             var failed = 0
+            var lastSwitchAt = Date.distantPast
+            var switches: [Date] = []
+            var networkWarnedAt = Date.distantPast
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 45_000_000_000)
+                // Пока всё хорошо — проверяем реже, чтобы не будить радио зря.
+                // Связь пропала — каждые 10 секунд, как просил.
+                try? await Task.sleep(nanoseconds: healthy ? 15_000_000_000 : 10_000_000_000)
                 guard let self, !Task.isCancelled else { return }
                 guard let meta = TunnelMeta.read() else { continue }
-                let tag = await ClashApi.selected(in: "proxy")
+                let tag = await ClashApi.selected(in: meta.selector)
                     ?? meta.tags[meta.selectedID] ?? ""
                 guard !tag.isEmpty else { continue }
                 let alive: Bool
                 if let port = meta.ports[tag] {
-                    alive = await Probe.timed(port: port, timeout: 5) != nil
+                    alive = await Probe.timed(port: port, timeout: 4) != nil
                 } else {
-                    // Пробного входа нет (например, конфиг цепочки) — спрашиваем задержку
-                    // у Clash API. Молча пропускать проверку нельзя: тогда «подключён,
-                    // но не работает» остаётся невидимым.
-                    TunnelLog.write("связь: у \(tag) нет пробного входа — проверяю через Clash API")
-                    let millis = await ClashApi.delay(tag: tag, url: "https://www.cloudflare.com/cdn-cgi/trace",
+                    // Пробного входа нет (цепочка) — спрашиваем задержку у Clash API.
+                    let millis = await ClashApi.delay(tag: tag,
+                                                      url: "https://www.cloudflare.com/cdn-cgi/trace",
                                                       timeout: 5_000)
                     alive = millis != nil
                 }
+                let name = meta.names[tag] ?? tag
+
                 if alive {
                     failed = 0
-                    guard !healthy else { continue }
-                    healthy = true
-                    let name = meta.names[tag] ?? tag
-                    TunnelLog.write("связь: вернулась (\(name))")
-                    Self.notifyWatchdog(title: "Warden: VPN на связи",
-                                        body: "Связь вернулась: \(name) отвечает", tag: tag)
-                    continue
-                }
-
-                // Проба не прошла. Трафик сам по себе может быть нулевым (пауза
-                // в видео), поэтому переключаем только после двух провалов подряд
-                // и только если автопереход включён.
-                failed += 1
-                if healthy {
-                    healthy = false
-                    TunnelLog.write("связь: пропала (\(meta.names[tag] ?? tag))")
-                }
-                let name = meta.names[tag] ?? tag
-                guard failed >= 2, meta.failoverEnabled else {
-                    if failed == 1 {
-                        Self.notifyWatchdog(title: "Warden: связь через VPN пропала",
-                                            body: "Связь пропала: \(name) не отвечает. Проверяю ещё раз через 45 секунд",
-                                            tag: tag)
+                    if !healthy {
+                        healthy = true
+                        TunnelLog.write("связь: вернулась (\(name))")
+                        Self.notifyWatchdog(title: "Warden: VPN на связи",
+                                            body: "Связь вернулась: \(name) отвечает", tag: tag)
                     }
                     continue
                 }
+
+                failed += 1
+                if healthy {
+                    healthy = false
+                    TunnelLog.write("связь: проба не прошла (\(name)) — повтор через 10 с")
+                }
+                guard failed >= 2 else { continue }
+
+                // Защита от ложных срабатываний: сначала убеждаемся, что сеть
+                // на телефоне вообще есть. Смена сервера при пропавшей сети
+                // только рвёт соединения и прячет настоящую причину.
+                guard Self.hasPhysicalNetwork() else {
+                    failed = 0
+                    if Date().timeIntervalSince(networkWarnedAt) > 300 {
+                        networkWarnedAt = Date()
+                        TunnelLog.write("связь: нет ни Wi-Fi, ни сотовой — переключение не нужно")
+                        Self.notifyWatchdog(title: "Warden: нет сети",
+                                            body: "Пропали и Wi-Fi, и сотовая — сервер тут ни при чём")
+                    }
+                    continue
+                }
+
+                guard meta.failoverEnabled else {
+                    // Автопереход выключен: сообщаем, но ничего не меняем.
+                    if Date().timeIntervalSince(networkWarnedAt) > 300 {
+                        networkWarnedAt = Date()
+                        TunnelLog.write("связь: \(name) не отвечает, автопереход выключен")
+                        Self.notifyWatchdog(title: "Warden: связь через VPN пропала",
+                                            body: "\(name) не отвечает. Автопереход выключен — сервер не меняю",
+                                            tag: tag)
+                    }
+                    failed = 0
+                    continue
+                }
+
+                // Антидребезг: не чаще одного переключения в минуту и не больше
+                // четырёх за десять минут — иначе при «мигающем» сервере
+                // устройство будет метаться по всему списку.
+                switches = switches.filter { Date().timeIntervalSince($0) < 600 }
+                guard Date().timeIntervalSince(lastSwitchAt) > 60, switches.count < 4 else {
+                    if switches.count >= 4, Date().timeIntervalSince(lastSwitchAt) > 60 {
+                        TunnelLog.write("связь: слишком частые переключения — жду")
+                    }
+                    failed = 0
+                    continue
+                }
+
                 if let moved = await self.failoverFromCurrent(meta: meta) {
                     failed = 0
                     healthy = true
+                    lastSwitchAt = Date()
+                    switches.append(lastSwitchAt)
                     TunnelLog.write("связь: \(moved.from) не отвечает — переключился на \(moved.to)")
                     Self.notifyWatchdog(title: "Warden: смена сервера",
                                         body: "\(moved.from) не отвечает — переключился на \(moved.to)",
                                         tag: tag)
                 } else {
+                    failed = 0
                     Self.notifyWatchdog(title: "Warden: нет рабочих серверов",
                                         body: "Связи нет ни через один сервер. Проверьте сеть или зайдите в приложение")
                 }
             }
         }
+    }
+
+    /// Есть ли у телефона живой физический канал: Wi-Fi (`en*`) или сотовая (`pdp_ip*`).
+    /// Туннельные и служебные интерфейсы не считаем — это наши же utun.
+    static func hasPhysicalNetwork() -> Bool {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return false }
+        defer { freeifaddrs(head) }
+        var pointer: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = pointer {
+            let flags = Int32(current.pointee.ifa_flags)
+            let name = String(cString: current.pointee.ifa_name)
+            let up = (flags & IFF_UP) != 0
+            let loopback = (flags & IFF_LOOPBACK) != 0
+            if up, !loopback, current.pointee.ifa_addr != nil,
+               name.hasPrefix("en") || name.hasPrefix("pdp_ip") {
+                return true
+            }
+            pointer = current.pointee.ifa_next
+        }
+        return false
     }
 
     /// Ядро перестало отвечать? Туннель при этом «подключён», а трафика нет:
