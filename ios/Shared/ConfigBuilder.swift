@@ -393,6 +393,15 @@ enum ConfigBuilder {
                 config["dns"] = dns
             }
         }
+        // Правило, ведущее в выбранный сервер, переводим на селектор. Иначе после
+        // смены сервера трафик продолжает идти в прежний тег: в «Соединениях» видно
+        // `route(s0)`, а через мёртвый или заблокированный s0 сайт не открывается.
+        if let selectedTag, var rules = route["rules"] as? [[String: Any]] {
+            for index in rules.indices where (rules[index]["outbound"] as? String) == selectedTag {
+                rules[index]["outbound"] = selector
+            }
+            route["rules"] = rules
+        }
         config["route"] = route
 
         // WireGuard/AmneziaWG без IPv6 внутри не могут отправить IPv6-пакет:
