@@ -217,9 +217,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             var healthy = true
             /// Сколько проб подряд не прошло. Переключение — со второго провала.
             var failed = 0
-            var lastSwitchAt = Date.distantPast
-            var switches: [Date] = []
             var networkWarnedAt = Date.distantPast
+            var noServersWarnedAt = Date.distantPast
             while !Task.isCancelled {
                 // Пока всё хорошо — проверяем реже, чтобы не будить радио зря.
                 // Связь пропала — каждые 10 секунд, как просил.
@@ -286,31 +285,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     continue
                 }
 
-                // Антидребезг: не чаще одного переключения в минуту и не больше
-                // четырёх за десять минут — иначе при «мигающем» сервере
-                // устройство будет метаться по всему списку.
-                switches = switches.filter { Date().timeIntervalSince($0) < 600 }
-                guard Date().timeIntervalSince(lastSwitchAt) > 60, switches.count < 4 else {
-                    if switches.count >= 4, Date().timeIntervalSince(lastSwitchAt) > 60 {
-                        TunnelLog.write("связь: слишком частые переключения — жду")
-                    }
-                    failed = 0
-                    continue
-                }
-
                 if let moved = await self.failoverFromCurrent(meta: meta) {
                     failed = 0
                     healthy = true
-                    lastSwitchAt = Date()
-                    switches.append(lastSwitchAt)
                     TunnelLog.write("связь: \(moved.from) не отвечает — переключился на \(moved.to)")
                     Self.notifyWatchdog(title: "Warden: смена сервера",
                                         body: "\(moved.from) не отвечает — переключился на \(moved.to)",
                                         tag: tag)
                 } else {
                     failed = 0
-                    Self.notifyWatchdog(title: "Warden: нет рабочих серверов",
-                                        body: "Связи нет ни через один сервер. Проверьте сеть или зайдите в приложение")
+                    // Обход списка не удался: сообщаем, но не чаще раза в пять минут,
+                    // иначе при мёртвом пуле баннеры идут каждые 20 секунд.
+                    if Date().timeIntervalSince(noServersWarnedAt) > 300 {
+                        noServersWarnedAt = Date()
+                        TunnelLog.write("связь: нет рабочих серверов в пуле")
+                        Self.notifyWatchdog(title: "Warden: нет рабочих серверов",
+                                            body: "Связи нет ни через один сервер. Проверьте сеть или зайдите в приложение")
+                    }
                 }
             }
         }

@@ -324,7 +324,13 @@ final class Prefs: ObservableObject {
         proxyLogin = defaults.string(forKey: "prefs.proxyLogin") ?? ""
         proxyPassword = defaults.string(forKey: "prefs.proxyPassword") ?? ""
         pingConcurrency = defaults.object(forKey: "prefs.pingConcurrency") as? Int ?? 0
-        autoFailover = defaults.object(forKey: "prefs.autoFailover") as? Bool ?? false
+        // Автопереход включён по умолчанию: без него сторож только сообщает,
+        // а человек ждёт, что VPN сам уйдёт с умершего сервера.
+        if defaults.object(forKey: "prefs.failoverDefault.v1") == nil {
+            defaults.set(true, forKey: "prefs.autoFailover")
+            defaults.set(true, forKey: "prefs.failoverDefault.v1")
+        }
+        autoFailover = defaults.object(forKey: "prefs.autoFailover") as? Bool ?? true
         failoverProbes = defaults.object(forKey: "prefs.failoverProbes") as? Int ?? 3
         coreDebug = defaults.object(forKey: "prefs.coreDebug") as? Bool ?? false
         failoverInterval = defaults.object(forKey: "prefs.failoverInterval") as? Int ?? 10
