@@ -11,12 +11,14 @@ enum Theme {
     /// Палитра акцентов. Первый — по умолчанию: зелёный из «майнкрафта», как просил.
     /// Дальше пять готовых цветов; свой цвет выбирается системным пикером в настройках.
     static let accents: [Accent] = [
-        Accent(id: "minecraft", title: "Майнкрафт", color: Color(red: 0.369, green: 0.678, blue: 0.290)),
-        Accent(id: "teal", title: "Бирюза", color: Color(red: 0.055, green: 0.529, blue: 0.580)),
+        // Выбранный цвет: #0E9B94. Бирюзу #0E8794 из палитры убрал — она почти
+        // такой же тон и рядом с дефолтом выглядела дублем.
+        Accent(id: "primary", title: "Основной", color: Color(red: 0.055, green: 0.608, blue: 0.580)),
         Accent(id: "blue", title: "Синий", color: Color(red: 0.204, green: 0.478, blue: 0.957)),
         Accent(id: "purple", title: "Фиолетовый", color: Color(red: 0.545, green: 0.349, blue: 0.918)),
         Accent(id: "orange", title: "Оранжевый", color: Color(red: 0.957, green: 0.580, blue: 0.161)),
         Accent(id: "coral", title: "Коралл", color: Color(red: 0.941, green: 0.337, blue: 0.361)),
+        Accent(id: "emerald", title: "Изумруд", color: Color(red: 0.153, green: 0.753, blue: 0.420)),
     ]
 
     /// Сколько готовых цветов показывать в настройках, не считая своего.
