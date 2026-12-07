@@ -193,6 +193,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         statsTimer = timer
     }
 
+    /// Уйти с текущего сервера на следующий по приоритету.
+    ///
+    /// Один и тот же путь для двух сторожей: тот, что смотрит на односторонний
+    /// трафик, и тот, что проверяет связь по таймеру. Возвращает имена серверов.
+    private func failoverFromCurrent(meta: TunnelMeta) async -> (from: String, to: String)? {
+        guard let current = await ClashApi.selected(in: meta.selector),
+              let next = Self.nextTag(after: current, in: meta.priority),
+              await ClashApi.select(tag: next, in: meta.selector) else { return nil }
+        Self.markDead(current)
+        _ = await ClashApi.closeConnections(on: current)
+        return (meta.names[current] ?? current, meta.names[next] ?? next)
+    }
+
     /// Связь через VPN: раз в 45 секунд проба через выход активного сервера.
     ///
     /// Нужна, чтобы понимать, что происходит на самом деле: пропал интернет вообще,
@@ -201,6 +214,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         signalTask?.cancel()
         signalTask = Task { [weak self] in
             var healthy = true
+            /// Сколько проб подряд не прошло: этому же счётчику доверяем решение
+            /// о переключении, чтобы «связь пропала» не оставалось просто словами.
+            var failed = 0
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 45_000_000_000)
                 guard let self, !Task.isCancelled else { return }
@@ -220,15 +236,45 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                                                       timeout: 5_000)
                     alive = millis != nil
                 }
-                guard alive != healthy else { continue }
-                healthy = alive
+                if alive {
+                    failed = 0
+                    guard !healthy else { continue }
+                    healthy = true
+                    let name = meta.names[tag] ?? tag
+                    TunnelLog.write("связь: вернулась (\(name))")
+                    Self.notifyWatchdog(title: "Warden: VPN на связи",
+                                        body: "Связь вернулась: \(name) отвечает", tag: tag)
+                    continue
+                }
+
+                // Проба не прошла. Трафик сам по себе может быть нулевым (пауза
+                // в видео), поэтому переключаем только после двух провалов подряд
+                // и только если автопереход включён.
+                failed += 1
+                if healthy {
+                    healthy = false
+                    TunnelLog.write("связь: пропала (\(meta.names[tag] ?? tag))")
+                }
                 let name = meta.names[tag] ?? tag
-                let body = alive
-                    ? "Связь вернулась: \(name) отвечает"
-                    : "Связь пропала: \(name) не отвечает. Проверьте сеть — VPN может быть ни при чём"
-                TunnelLog.write("связь: \(alive ? "вернулась" : "пропала") (\(name))")
-                Self.notifyWatchdog(title: alive ? "Warden: VPN на связи" : "Warden: связь через VPN пропала",
-                                    body: body, tag: tag)
+                guard failed >= 2, meta.failoverEnabled else {
+                    if failed == 1 {
+                        Self.notifyWatchdog(title: "Warden: связь через VPN пропала",
+                                            body: "Связь пропала: \(name) не отвечает. Проверяю ещё раз через 45 секунд",
+                                            tag: tag)
+                    }
+                    continue
+                }
+                if let moved = await self.failoverFromCurrent(meta: meta) {
+                    failed = 0
+                    healthy = true
+                    TunnelLog.write("связь: \(moved.from) не отвечает — переключился на \(moved.to)")
+                    Self.notifyWatchdog(title: "Warden: смена сервера",
+                                        body: "\(moved.from) не отвечает — переключился на \(moved.to)",
+                                        tag: tag)
+                } else {
+                    Self.notifyWatchdog(title: "Warden: нет рабочих серверов",
+                                        body: "Связи нет ни через один сервер. Проверьте сеть или зайдите в приложение")
+                }
             }
         }
     }
@@ -386,15 +432,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 streak += 1
                 guard streak >= max(1, meta.failoverProbes) else { continue }
                 streak = 0
-                guard let next = Self.nextTag(after: current, in: meta.priority) else { continue }
-                if await ClashApi.select(tag: next, in: "proxy") {
-                    TunnelLog.write("сторож: " + current + " не отвечает — переключился на " + next)
-                    let currentName = meta.names[current] ?? current
-                    let nextName = meta.names[next] ?? next
+                if let moved = await failoverFromCurrent(meta: meta) {
+                    TunnelLog.write("сторож: " + moved.from + " не отвечает — переключился на " + moved.to)
                     Self.notifyWatchdog(title: "Warden: смена сервера",
-                                        body: "\(currentName) не отвечает — переключился на \(nextName)",
-                                        tag: next)
-                    Self.markDead(current)
+                                        body: "\(moved.from) не отвечает — переключился на \(moved.to)")
                     noteLogged = false
                     switchedAwayAt = switchedAwayAt ?? Date()
                     deadRun += 1
@@ -406,9 +447,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                         Self.notifyWatchdog(title: "Warden: нет рабочих серверов",
                                             body: "Проверены все серверы — ни один не отвечает. Проверьте сеть или зайдите в приложение")
                     }
-                    // Соединения мёртвого выхода закрываем: они уже не оживут,
-                    // а приложения переподключатся сами, через новый сервер.
-                    _ = await ClashApi.closeConnections(on: current)
                 }
             }
         }
