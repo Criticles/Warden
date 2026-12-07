@@ -19,6 +19,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let deadLock = NSLock()
     private var recoveryTask: Task<Void, Never>?
     private var startedAt = Date()
+    /// Последний рабочий конфиг: по нему поднимаем сервис заново, если ядро зависло.
+    private var lastConfig = ""
+    private var coreFailures = 0
+    private var coreRestarts = 0
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         TunnelLog.write("startTunnel: begin")
@@ -46,7 +50,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 } else {
                     try self.setupCore()
                     let config = try self.resolveConfig(options: options)
-                    try self.startService(config: config)
+                    self.lastConfig = config
+                    // Первый старт иногда срывается на гонке за портом Clash API
+                    // (ядро приложения гасится не мгновенно). Одна повторная попытка
+                    // через полсекунды снимает этот сбой — туннель не падает.
+                    do {
+                        try self.startService(config: config)
+                    } catch {
+                        TunnelLog.write("startService не удался (\(Self.describe(error))), повтор")
+                        Thread.sleep(forTimeInterval: 0.5)
+                        try self.startService(config: config)
+                    }
                 }
                 self.startedAt = Date()
                 self.startHeartbeat()
@@ -172,7 +186,49 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         statsTimer = timer
     }
 
+    /// Ядро перестало отвечать? Туннель при этом «подключён», а трафика нет:
+    /// это самый частый вид «VPN есть, интернета нет». Перезапускаем сервис
+    /// по последнему конфигу, не трогая сам туннель и адреса/DNS.
+    private func checkCoreHealth() async {
+        guard !lastConfig.isEmpty else { return }
+        if await ClashApi.alive() {
+            coreFailures = 0
+            return
+        }
+        coreFailures += 1
+        guard coreFailures >= 3 else { return }
+        coreFailures = 0
+        coreRestarts += 1
+        TunnelLog.write("ядро не отвечает — перезапуск сервиса №\(coreRestarts)")
+        do {
+            _ = try commandServer?.closeService()
+            try startService(config: lastConfig)
+            TunnelLog.write("ядро поднято заново, память \(Self.footprintMB) МБ")
+        } catch {
+            TunnelLog.write("перезапуск ядра не удался: \(Self.describe(error))")
+        }
+        // Три перезапуска подряд — дело не в ядре, а в сервере: уходим на следующий.
+        if coreRestarts >= 3, coreRestarts % 3 == 0, let meta = TunnelMeta.read(),
+           let current = await ClashApi.selected(in: "proxy"),
+           let next = Self.nextTag(after: current, in: meta.priority),
+           await ClashApi.select(tag: next, in: "proxy") {
+            TunnelLog.write("ядро перезапускалось \(coreRestarts) раз — переключился на \(next)")
+            _ = await ClashApi.closeConnections(on: current)
+        }
+    }
+
+    private static func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        return "\(ns.localizedDescription) [\(ns.domain) \(ns.code)]"
+    }
+
     private func refreshStats() async {
+        await checkCoreHealth()
+        // Память у предела расширения — предупреждаем в журнале заранее,
+        // а не по факту вылета туннеля системой.
+        if Self.footprintMB >= 42 {
+            TunnelLog.write("память расширения \(Self.footprintMB) МБ — близко к лимиту")
+        }
         let snapshot = await ClashApi.snapshot()
         var stats = TunnelStats()
         stats.at = Date()

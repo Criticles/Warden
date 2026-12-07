@@ -127,6 +127,16 @@ enum ClashApi {
         return closed
     }
 
+    /// Ядро живо? Дешёвый запрос к Clash API: если он не отвечает, сервис внутри
+    /// расширения умер или завис, хотя сам туннель ещё «подключён».
+    static func alive() async -> Bool {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/version") else { return false }
+        guard let (_, response) = try? await session.data(for: request(url)),
+              let code = (response as? HTTPURLResponse)?.statusCode
+        else { return false }
+        return code == 200
+    }
+
     /// Какой тег сейчас выбран в селекторе.
     static func selected(in selector: String) async -> String? {
         guard let url = URL(string: "http://127.0.0.1:\(port)/proxies/\(selector)") else { return nil }
