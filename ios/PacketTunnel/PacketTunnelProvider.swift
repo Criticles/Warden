@@ -219,12 +219,30 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             var failed = 0
             var networkWarnedAt = Date.distantPast
             var noServersWarnedAt = Date.distantPast
+            var lastProbeAt = Date.distantPast
             while !Task.isCancelled {
                 // Пока всё хорошо — проверяем реже, чтобы не будить радио зря.
-                // Связь пропала — каждые 10 секунд, как просил.
-                try? await Task.sleep(nanoseconds: healthy ? 15_000_000_000 : 10_000_000_000)
+                // Связь пропала — каждые 10 секунд. Но если сеть сменилась
+                // (появилась, пропала, Wi-Fi ↔ LTE), проверяем сразу: ждать
+                // 15 секунд после появления сети бессмысленно.
+                let sigBefore = Self.networkSignature()
+                let wait = healthy ? 15 : 10
+                var waited = 0.0
+                while waited < Double(wait), !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    waited += 1
+                    if Self.networkSignature() != sigBefore {
+                        TunnelLog.write("связь: сеть изменилась (" + sigBefore + " → " + Self.networkSignature() + ")")
+                        break
+                    }
+                }
+                if Task.isCancelled { return }
                 guard let self, !Task.isCancelled else { return }
                 guard let meta = TunnelMeta.read() else { continue }
+                // Автопереход выключен — только наблюдаем, раз в минуту.
+                let probeGap = meta.failoverEnabled ? 5.0 : 60.0
+                guard Date().timeIntervalSince(lastProbeAt) >= probeGap else { continue }
+                lastProbeAt = Date()
                 let tag = await ClashApi.selected(in: meta.selector)
                     ?? meta.tags[meta.selectedID] ?? ""
                 guard !tag.isEmpty else { continue }
@@ -305,6 +323,27 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
             }
         }
+    }
+
+    /// «Отпечаток» сети: какие физические интерфейсы подняты и с какими адресами.
+    /// По нему видно, что связь появилась, пропала или переехала на другую сеть.
+    static func networkSignature() -> String {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return "нет" }
+        defer { freeifaddrs(head) }
+        var parts: [String] = []
+        var pointer: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = pointer {
+            let flags = Int32(current.pointee.ifa_flags)
+            let name = String(cString: current.pointee.ifa_name)
+            let up = (flags & IFF_UP) != 0
+            let loopback = (flags & IFF_LOOPBACK) != 0
+            if up, !loopback, name.hasPrefix("en") || name.hasPrefix("pdp_ip") {
+                parts.append(name)
+            }
+            pointer = current.pointee.ifa_next
+        }
+        return parts.isEmpty ? "нет" : parts.sorted().joined(separator: ",")
     }
 
     /// Есть ли у телефона живой физический канал: Wi-Fi (`en*`) или сотовая (`pdp_ip*`).
