@@ -262,6 +262,11 @@ enum ConfigBuilder {
                     "sniffer": ["tls", "http", "quic"],
                     "timeout": "300ms"])
 
+        // QUIC (UDP/443) не пускаем: VLESS/Reality на UDP через сервер часто молчит,
+        // и приложение висит на спиннере, ожидая HTTP/3. С отказом клиент сразу
+        // падает на TCP и всё открывается. Отказ — только для UDP, TCP на 443 живёт.
+        pre.append(["network": ["udp"], "port": 443, "action": "reject"])
+
         // Локальная сеть — напрямую: иначе принтер и роутер уезжают в туннель.
         if bypassLAN {
             pre.append(["ip_is_private": true, "outbound": "direct"])
