@@ -199,12 +199,30 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Один и тот же путь для двух сторожей: тот, что смотрит на односторонний
     /// трафик, и тот, что проверяет связь по таймеру. Возвращает имена серверов.
     private func failoverFromCurrent(meta: TunnelMeta) async -> (from: String, to: String)? {
-        guard let current = await ClashApi.selected(in: meta.selector),
-              let next = Self.nextTag(after: current, in: meta.priority),
-              await ClashApi.select(tag: next, in: meta.selector) else { return nil }
-        Self.markDead(current)
-        _ = await ClashApi.closeConnections(on: current)
-        return (meta.names[current] ?? current, meta.names[next] ?? next)
+        guard let current = await ClashApi.selected(in: meta.selector) else { return nil }
+        // Прежде чем уходить, проверяем кандидата напрямую. Если и он не отвечает,
+        // дело почти наверняка не в сервере, а в сети оператора: менять выход
+        // бессмысленно, а перебор списка только рвёт соединения.
+        for candidate in Self.nextTags(after: current, in: meta.priority, limit: 2) {
+            guard await Self.isAlive(tag: candidate, meta: meta) else { continue }
+            guard await ClashApi.select(tag: candidate, in: meta.selector) else { continue }
+            Self.markDead(current)
+            _ = await ClashApi.closeConnections(on: current)
+            return (meta.names[current] ?? current, meta.names[candidate] ?? candidate)
+        }
+        return nil
+    }
+
+    /// Следующие серверы по кругу приоритета — кандидаты на переключение.
+    private static func nextTags(after tag: String, in order: [String], limit: Int) -> [String] {
+        guard order.count > 1 else { return [] }
+        let start = order.firstIndex(of: tag).map { ($0 + 1) % order.count } ?? 0
+        var result: [String] = []
+        for step in 0..<order.count where result.count < limit {
+            let candidate = order[(start + step) % order.count]
+            if candidate != tag, !result.contains(candidate) { result.append(candidate) }
+        }
+        return result
     }
 
     /// Связь через VPN: раз в 45 секунд проба через выход активного сервера.
@@ -317,8 +335,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     if Date().timeIntervalSince(noServersWarnedAt) > 300 {
                         noServersWarnedAt = Date()
                         TunnelLog.write("связь: нет рабочих серверов в пуле")
-                        Self.notifyWatchdog(title: "Warden: нет рабочих серверов",
-                                            body: "Связи нет ни через один сервер. Проверьте сеть или зайдите в приложение")
+                        Self.notifyWatchdog(title: "Warden: похоже, проблема в сети",
+                                            body: "Не отвечает ни текущий сервер, ни резервные. Скорее всего дело в сети оператора, а не в серверах")
                     }
                 }
             }
