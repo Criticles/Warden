@@ -978,17 +978,25 @@ struct ConnectionDetailView: View {
     let exitName: String
     let onInsert: (_ attr: String, _ value: String, _ title: String) -> Void
 
+    /// Домен, найденный по адресу, если ядро домена не знает.
+    @State private var resolved: String?
+
+    /// Что считать доменом: значение из ядра, иначе найденное по адресу.
+    private var domain: String {
+        connection.host.isEmpty ? (resolved ?? "") : connection.host
+    }
+
     var body: some View {
         NavigationView {
             List {
                 Section {
                     Button {
-                        insert(attr: "domain", value: connection.host, title: "домен → правило")
+                        insert(attr: "domain", value: domain, title: "домен → правило")
                     } label: {
-                        row(title: connection.host.isEmpty ? "—" : connection.host,
-                            subtitle: "домен → правило")
+                        row(title: domain.isEmpty ? "—" : domain,
+                            subtitle: connection.host.isEmpty ? "домен (найден по адресу) → правило" : "домен → правило")
                     }
-                    .disabled(connection.host.isEmpty)
+                    .disabled(domain.isEmpty)
 
                     Button {
                         insert(attr: "ip_cidr", value: connection.ip, title: "IP → правило")
@@ -1028,6 +1036,37 @@ struct ConnectionDetailView: View {
                     Text("Перенести в правило")
                 } footer: {
                     Text("Нажмите на домен — откроется выбор профиля и папки: значение ляжет в выбранную папку своим атрибутом.")
+                }
+
+                Section {
+                    HStack {
+                        Text("Адрес")
+                        Spacer()
+                        Text(connection.ip.isEmpty ? "—" : connection.ip)
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                    if !connection.host.isEmpty {
+                        HStack {
+                            Text("Домен из ядра")
+                            Spacer()
+                            Text(connection.host)
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                    } else if let resolved {
+                        HStack {
+                            Text("Домен по адресу")
+                            Spacer()
+                            Text(resolved)
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                } footer: {
+                    Text(connection.host.isEmpty && resolved == nil
+                         ? "Домен не найден: у адреса нет обратной записи, остаётся IP."
+                         : "")
                 }
 
                 Section {
@@ -1120,6 +1159,13 @@ struct ConnectionDetailView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("Соединение")
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                // Домен ищем при открытии: в списке он уже есть, но сюда можно
+                // попасть и по старой строке, где ядро домена не знало.
+                guard connection.host.isEmpty else { return }
+                let found = await HostNames.shared.resolve(connection.ip)
+                await MainActor.run { resolved = found }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Закрыть") { presentation.wrappedValue.dismiss() }
