@@ -329,7 +329,7 @@ enum ConfigBuilder {
 
         let defaults = UserDefaults.standard
         let storedMTU = defaults.integer(forKey: "prefs.tunMTU")
-        let mtu = storedMTU == 0 ? 9000 : storedMTU
+        let mtu = storedMTU == 0 ? 1420 : storedMTU
         let stack = defaults.string(forKey: "prefs.tunStack") ?? "gvisor"
         let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? true
         var addresses = ["172.19.0.1/30"]
@@ -476,7 +476,7 @@ enum ConfigBuilder {
 
         let defaults = UserDefaults.standard
         let storedMTU = defaults.integer(forKey: "prefs.tunMTU")
-        let mtu = storedMTU == 0 ? 9000 : storedMTU
+        let mtu = storedMTU == 0 ? 1420 : storedMTU
         let stack = defaults.string(forKey: "prefs.tunStack") ?? "gvisor"
         let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? true
 
@@ -514,7 +514,7 @@ enum ConfigBuilder {
 
         let defaults = UserDefaults.standard
         let storedMTU = defaults.integer(forKey: "prefs.tunMTU")
-        let mtu = storedMTU == 0 ? 9000 : storedMTU
+        let mtu = storedMTU == 0 ? 1420 : storedMTU
         let stack = defaults.string(forKey: "prefs.tunStack") ?? "gvisor"
         let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? true
 
