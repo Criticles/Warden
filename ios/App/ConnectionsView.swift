@@ -484,35 +484,6 @@ struct ConnectionsView: View {
         return text
     }
 
-    /// Правило ядра словами: `route(s0)` → «→ DE marianne-martindale».
-    ///
-    /// Внутренние теги (`s0`, `s1`…) ничего не говорят: пользователь знает серверы
-    /// по именам. Если имени нет — оставляем тег как есть.
-    private func prettyRule(_ text: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: "route\\(([^)]+)\\)") else { return text }
-        var result = text
-        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
-        for match in matches.reversed() {
-            guard let tagRange = Range(match.range(at: 1), in: text) else { continue }
-            let tag = String(text[tagRange])
-            let target: String
-            if tag == "proxy" {
-                target = "выбранный сервер"
-            } else {
-                target = name(forTag: tag) ?? tag
-            }
-            guard let fullRange = Range(match.range, in: result) else { continue }
-            result.replaceSubrange(fullRange, with: "→ " + target)
-        }
-        return result
-    }
-
-    private func name(forTag tag: String) -> String? {
-        if let name = tunnelTagNames[tag], !name.isEmpty { return name }
-        if let name = engine.tagNames[tag], !name.isEmpty { return name }
-        if let name = TunnelMeta.read()?.names[tag], !name.isEmpty { return name }
-        return nil
-    }
 
     /// Сработавшее правило словами: «профиль маршрутизации (папка: атрибуты)».
     ///
@@ -1003,7 +974,9 @@ struct ConnectionDetailView: View {
                     HStack {
                         Text("Условие")
                         Spacer()
-                        Text(connection.isService ? "замер пинга" : prettyRule(connection.rule))
+                        Text(connection.isService ? "замер пинга"
+                             : RuleText.pretty(connection.rule,
+                                               names: TunnelMeta.read()?.names ?? [:]))
                             .font(.footnote)
                             .foregroundColor(.secondary)
                     }
