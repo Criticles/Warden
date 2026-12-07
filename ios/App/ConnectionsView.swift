@@ -843,7 +843,8 @@ struct ConnectionsFilterSheet: View {
                     Picker("Правило", selection: $rule) {
                         Text("все").tag("")
                         ForEach(rules, id: \.self) { name in
-                            Text(name).tag(name)
+                            // В списке фильтров тоже по-человечески: final → «Outbounds по умолчанию».
+                            Text(RuleText.pretty(name, names: [:])).tag(name)
                         }
                     }
                     Picker("Выходной сервер", selection: $outbound) {
