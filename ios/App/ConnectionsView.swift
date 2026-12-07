@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// Одна строка списка соединений = один адрес, а не один сокет.
+///
+/// Ядро отдаёт каждый TCP/UDP-сокет отдельно, поэтому браузер с несколькими
+/// запросами к одному CDN выглядел одинаковыми строками. Тип объявлен на уровне
+/// файла: его используют и список, и лист подробностей.
+struct ConnectionGroup: Identifiable {
+    let items: [ClashApi.Connection]
+    var id: String { items[0].id }
+    var head: ClashApi.Connection { items[0] }
+
+    var key: String {
+        let item = head
+        return [item.host, item.ip, String(item.port), item.network,
+                item.chain.joined(separator: ">"), item.process].joined(separator: "|")
+    }
+}
+
 /// Соединения как в настольном клиенте: адрес и порт, откуда, протокол, объём,
 /// сработавшее правило и через какой сервер. Фильтры — правило, сеть и поиск;
 /// нажатие открывает адрес, а из него можно сразу добавить правило в профиль маршрутизации.
@@ -123,18 +140,6 @@ struct ConnectionsView: View {
     /// Ядро отдаёт каждое TCP/UDP-соединение отдельно, поэтому браузер с пятью
     /// параллельными запросами к одному CDN выглядел пятью одинаковыми строками.
     /// Группируем по адресу, сети, выходу и процессу, а количество показываем значком.
-    fileprivate struct ConnectionGroup: Identifiable {
-        let items: [ClashApi.Connection]
-        var id: String { items[0].id }
-        var head: ClashApi.Connection { items[0] }
-
-        var key: String {
-            let item = head
-            return [item.host, item.ip, String(item.port), item.network,
-                    item.chain.joined(separator: ">"), item.process].joined(separator: "|")
-        }
-    }
-
     private var grouped: [ConnectionGroup] {
         var order: [String] = []
         var buckets: [String: [ClashApi.Connection]] = [:]
