@@ -197,6 +197,17 @@ struct ConnectionsView: View {
             }
             .sheet(item: $activeSheet) { sheet in
                 switch sheet {
+                case .detail(let item):
+                    ConnectionDetailView(connection: item,
+                                         folderName: folderName(item),
+                                         exitName: exitName(item)) { attr, value, title in
+                        activeSheet = nil
+                        LogStore.shared.append("соединения: переносим «" + value + "» в правило")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            activeSheet = .insert(RouteInsertPrefill(title: title, attr: attr,
+                                                                     value: value))
+                        }
+                    }
                 case .detailGroup(let group):
                     ConnectionDetailView(connection: group.head,
                                          count: group.items.count,
