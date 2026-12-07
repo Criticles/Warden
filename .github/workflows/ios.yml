@@ -389,6 +389,22 @@ jobs:
             exit 1
           fi
 
+      - name: Отдать сборку тестировщикам
+        # Загрузка в App Store Connect сама по себе не делает сборку видимой:
+        # её нужно положить в группу TestFlight, иначе висит «Сборки устарели».
+        if: steps.sign.outputs.enabled == '1' && (github.event_name != 'workflow_dispatch' || inputs.upload_to_testflight)
+        continue-on-error: true
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/asc"
+          "$RUNNER_TEMP/asc/bin/pip" install --quiet cryptography
+          ASC_KEY_PATH="$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
+            "$RUNNER_TEMP/asc/bin/python" scripts/asc_beta.py \
+              --build "${{ github.run_number }}" --wait 1200
+
       - name: Погасить старые сборки
         # Удалять сборки App Store Connect не даёт (`builds` — только UPDATE),
         # поэтому старые гасим в TestFlight. Оставляем три последние.
