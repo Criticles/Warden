@@ -389,9 +389,9 @@ jobs:
             exit 1
           fi
 
-      - name: Удалить старые сборки
-        # В TestFlight копятся десятки сборок, и свежую не найти. Оставляем три
-        # последние, остальные удаляем через App Store Connect API.
+      - name: Погасить старые сборки
+        # Удалять сборки App Store Connect не даёт (`builds` — только UPDATE),
+        # поэтому старые гасим в TestFlight. Оставляем три последние.
         if: steps.sign.outputs.enabled == '1' && (github.event_name != 'workflow_dispatch' || inputs.upload_to_testflight)
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}

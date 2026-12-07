@@ -49,9 +49,12 @@ def token() -> str:
     return (header + b"." + payload + b"." + sig).decode()
 
 
-def call(method: str, path: str):
-    request = urllib.request.Request(API + path, method=method,
-                                     headers={"Authorization": "Bearer " + token()})
+def call(method: str, path: str, body: dict | None = None):
+    data = json.dumps(body).encode() if body is not None else None
+    headers = {"Authorization": "Bearer " + token()}
+    if data:
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(API + path, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             raw = response.read()
@@ -88,6 +91,7 @@ def main() -> int:
 
     builds = [b for b in builds_for_bundle(BUNDLE_ID)
               if b["attributes"].get("version")
+              and not b["attributes"].get("expired")   # уже погашенные не считаем
               and int(b["attributes"]["version"]) >= args.min_build]
     if len(builds) <= args.keep:
         print(f"сборок {len(builds)} — удалять нечего")
@@ -105,8 +109,11 @@ def main() -> int:
         if not args.apply:
             print(f"  {number}: будет удалена ({state})")
             continue
-        status, body = call("DELETE", f"/v1/builds/{build['id']}")
-        print(f"  {number}: {'удалена' if status in (200, 204) else f'ошибка {status} {body}'}")
+        # Удалять сборки App Store Connect не разрешает (`builds` — только UPDATE).
+        # Зато можно «погасить» сборку в TestFlight: атрибут expired.
+        payload = {"data": {"type": "builds", "id": build["id"], "attributes": {"expired": True}}}
+        status, body = call("PATCH", f"/v1/builds/{build['id']}", payload)
+        print(f"  {number}: {'погашена' if status in (200, 204) else f'ошибка {status} {body}'}")
     if not args.apply:
         print("проверка: запусти с --apply, чтобы удалить")
     return 0
