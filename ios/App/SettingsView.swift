@@ -250,42 +250,52 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             VStack(alignment: .leading, spacing: 10) {
                 Text("Акцент").font(.caption).foregroundColor(.secondary)
-                HStack(spacing: 14) {
+                // Шесть готовых цветов и свой — одной сеткой: в строку семь кружков
+                // уже не помещаются на узких экранах, а переносить их по одному некрасиво.
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 7),
+                          spacing: 10) {
                     ForEach(Theme.accents) { item in
                         Button {
                             prefs.accentID = item.id
                         } label: {
                             ZStack {
-                                Circle().fill(item.color).frame(width: 30, height: 30)
+                                Circle().fill(item.color).frame(width: 28, height: 28)
                                 if prefs.accentID == item.id {
                                     Circle()
                                         .stroke(Color.primary.opacity(0.55), lineWidth: 2)
-                                        .frame(width: 38, height: 38)
+                                        .frame(width: 34, height: 34)
                                     Image(systemName: "checkmark")
-                                        .font(.system(size: 13, weight: .bold))
+                                        .font(.system(size: 12, weight: .bold))
                                         .foregroundColor(.white)
                                 }
                             }
-                            .frame(width: 40, height: 40)
+                            .frame(width: 36, height: 36)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(item.title)
                     }
-                    // Свой цвет остаётся: пресеты сократили, но выбирать произвольный
-                    // по-прежнему можно.
+                    // Свой цвет: тот же кружок, но с «+», пока цвет не выбран вручную.
                     ColorPicker("", selection: Binding(
                         get: { Theme.color(hex: prefs.customAccentHex) },
                         set: { prefs.customAccentHex = Theme.hex(from: $0); prefs.accentID = "custom" }
                     ), supportsOpacity: false)
                     .labelsHidden()
-                    .frame(width: 40, height: 40)
+                    .frame(width: 36, height: 36)
                     .overlay(
-                        Circle()
-                            .stroke(Color.primary.opacity(prefs.accentID == "custom" ? 0.55 : 0.15),
-                                    lineWidth: prefs.accentID == "custom" ? 2 : 1)
-                            .frame(width: 38, height: 38)
-                            .allowsHitTesting(false)
+                        ZStack {
+                            Circle()
+                                .stroke(Color.primary.opacity(prefs.accentID == "custom" ? 0.55 : 0.2),
+                                        lineWidth: prefs.accentID == "custom" ? 2 : 1)
+                                .frame(width: 34, height: 34)
+                            if prefs.accentID != "custom" {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(.primary.opacity(0.55))
+                            }
+                        }
+                        .allowsHitTesting(false)
                     )
+                    .accessibilityLabel("Свой цвет")
                 }
             }
             VStack(alignment: .leading, spacing: 10) {

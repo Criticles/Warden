@@ -335,10 +335,21 @@ final class Prefs: ObservableObject {
         // остался бы без выбранного акцента.
         // «custom» — не пресет, а выбранный вручную цвет: его тоже считаем известным.
         let known = Set(Theme.accents.map { $0.id } + ["custom"])
-        let saved = defaults.string(forKey: "prefs.accent") ?? "coral"
-        if !known.contains(saved) { defaults.set("coral", forKey: "prefs.accent") }
-        let storedAccent = defaults.string(forKey: "prefs.accent") ?? "coral"
-        let storedCustom = defaults.string(forKey: "prefs.accentCustom") ?? "#F0575C"
+        // По умолчанию — «майнкрафт»: если акцент не выбран или сохранён неизвестный.
+        let fallback = Theme.defaultAccent.id
+        // Разовая миграция: раньше по умолчанию был коралл, потом бирюза. Кто свой
+        // цвет не выбирал вручную, получает новый дефолт один раз.
+        if defaults.object(forKey: "prefs.accentMigrated.v3") == nil {
+            let current = defaults.string(forKey: "prefs.accent") ?? fallback
+            if current != "custom" {
+                defaults.set(fallback, forKey: "prefs.accent")
+            }
+            defaults.set(true, forKey: "prefs.accentMigrated.v3")
+        }
+        let saved = defaults.string(forKey: "prefs.accent") ?? fallback
+        if !known.contains(saved) { defaults.set(fallback, forKey: "prefs.accent") }
+        let storedAccent = defaults.string(forKey: "prefs.accent") ?? fallback
+        let storedCustom = defaults.string(forKey: "prefs.accentCustom") ?? Theme.hex(from: Theme.defaultAccent.color)
         accentID = storedAccent
         customAccentHex = storedCustom
         // Читаем локальные копии: свойства ещё не все инициализированы, `self` тут недоступен.

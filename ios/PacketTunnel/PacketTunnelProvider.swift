@@ -578,9 +578,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return Self.json(["delays": result])
         case "switch":
             let tag = object["tag"] as? String ?? ""
-            let selector = object["selector"] as? String ?? "proxy"
+            let selector = object["selector"] as? String
+                ?? TunnelMeta.read()?.selector ?? "proxy"
             let previous = await ClashApi.selected(in: selector)
-            let ok = await ClashApi.select(tag: tag, in: selector)
+            var ok = await ClashApi.select(tag: tag, in: selector)
+            // Проверяем результат, а не только код ответа: селектор может
+            // ответить 200 и оставить прежний выбор, если тега в нём нет.
+            if ok {
+                let now = await ClashApi.selected(in: selector)
+                if let now, now != tag {
+                    TunnelLog.write("переключение: селектор оставил \(now) вместо \(tag)")
+                    ok = false
+                }
+            }
             // Соединения прежнего выхода закрываем после переключения: иначе
             // «застрявшие» сокеты продолжают висеть и тянуть новый сервер в никуда.
             if ok, let previous, previous != tag {
@@ -589,7 +599,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     TunnelLog.write("переключение: закрыто \(closed) соединений на \(previous)")
                 }
             }
-            return Self.json(["ok": ok])
+            return ok ? Self.json(["ok": true])
+                      : Self.json(["ok": false, "error": "селектор \(selector) не принял \(tag)"])
         case "probe":
             // Полная проба через пробный вход этого сервера: задержка, выходной IP и страна.
             let tag = object["tag"] as? String ?? ""

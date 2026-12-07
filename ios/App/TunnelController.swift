@@ -259,9 +259,16 @@ final class TunnelController: ObservableObject {
 
     /// Переключить выход в селекторе расширения — без перезапуска туннеля.
     @discardableResult
-    func switchServer(tag: String) async -> Bool {
-        let reply = await send(["cmd": "switch", "tag": tag])
-        return reply?["ok"] as? Bool ?? false
+    func switchServer(tag: String, selector: String? = nil) async -> Bool {
+        var command: [String: Any] = ["cmd": "switch", "tag": tag]
+        if let selector, !selector.isEmpty { command["selector"] = selector }
+        let reply = await send(command)
+        let ok = reply?["ok"] as? Bool ?? false
+        if !ok {
+            let reason = reply?["error"] as? String ?? "селектор не принял тег"
+            TunnelLog.write("переключение: \(tag) не принят — \(reason)")
+        }
+        return ok
     }
 
     /// Туннель упал сам (не мы его выключили) — предупреждаем пользователя.

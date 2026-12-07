@@ -53,6 +53,7 @@ enum TunnelSetup {
 
         var meta = TunnelMeta()
         meta.selectedID = profile.id.uuidString
+        meta.selector = built.selector
         meta.tags = built.tags.reduce(into: [String: String]()) { result, pair in
             result[pair.key.uuidString] = pair.value
         }

@@ -1272,16 +1272,28 @@ struct ProfilesView: View {
 
     /// Переключение выхода в живом туннеле через селектор — без перезапуска VPN.
     private func switchExit(to profile: Profile) async {
-        guard let tag = TunnelMeta.read()?.tags[profile.id.uuidString] else {
-            // Профиля нет в конфиге туннеля (например, Xray) — честно пересобираем.
+        let meta = TunnelMeta.read()
+        if let tag = meta?.tags[profile.id.uuidString],
+           await tunnel.switchServer(tag: tag, selector: meta?.selector) {
+            // Запоминаем выбор: сторож считает этот сервер «своим» и вернётся на него.
+            if var updated = meta {
+                updated.selectedID = profile.id.uuidString
+                TunnelMeta.write(updated)
+            }
+            probeLine = "выход: " + profile.name
+            return
+        }
+        // Селектор не принял тег (профиля нет в пуле, это Xray или иной транспорт) —
+        // пересобираем туннель на нужном сервере. Молча оставлять прежний выход нельзя:
+        // человек нажал сервер и ждёт, что трафик пойдёт через него.
+        guard let config = TunnelSetup.prepare(selected: profile, store: store,
+                                               rules: rules, prefs: prefs) else {
             await connect(profile)
             return
         }
-        if await tunnel.switchServer(tag: tag) {
-            probeLine = "выход: " + profile.name
-        } else {
-            probeLine = "переключиться не удалось — в журнале причина"
-        }
+        probeLine = "переключаю туннель на " + profile.name
+        TunnelLog.write("переключение: селектор не принял тег — пересобираю туннель на " + profile.name)
+        await tunnel.restart(with: config)
     }
 
     private func connect(_ profile: Profile) async {
