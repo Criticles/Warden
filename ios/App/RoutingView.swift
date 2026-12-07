@@ -28,6 +28,8 @@ struct RoutingView: View {
         }
         .navigationViewStyle(.stack)
         .sheet(isPresented: $showGeoSheet) { geoSheet }
+        // Ушли с экрана настроек — самое время применить накопленные правки.
+        .onDisappear { NotificationCenter.default.post(name: .wardenApplyConfig, object: nil) }
     }
 
     private var advancedSection: some View {

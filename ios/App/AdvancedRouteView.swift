@@ -85,6 +85,8 @@ struct AdvancedRouteView: View {
             previewSection
         }
         .navigationTitle(name.isEmpty ? "Профиль" : name)
+        // Ушли с экрана настроек — самое время применить накопленные правки.
+        .onDisappear { NotificationCenter.default.post(name: .wardenApplyConfig, object: nil) }
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $sheet) { item in
             switch item {

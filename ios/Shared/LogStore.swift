@@ -240,4 +240,7 @@ extension Notification.Name {
     /// Маршрутизация или правила изменились: поднятый туннель держит старый конфиг,
     /// его нужно пересобрать и перезапустить.
     static let wardenConfigDirty = Notification.Name("warden.configDirty")
+    /// Пора применить отложенные изменения маршрута: ушли из настроек,
+    /// свернули приложение или сменили режим.
+    static let wardenApplyConfig = Notification.Name("warden.applyConfig")
 }

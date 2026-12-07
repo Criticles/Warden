@@ -126,6 +126,8 @@ struct RouteProfilesView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Профили маршрутизации")
         .navigationBarTitleDisplayMode(.inline)
+        // Ушли с экрана настроек — самое время применить накопленные правки.
+        .onDisappear { NotificationCenter.default.post(name: .wardenApplyConfig, object: nil) }
         .sheet(item: $sheet) { item in
             switch item {
             case .newName:

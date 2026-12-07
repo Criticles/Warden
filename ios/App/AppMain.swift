@@ -26,6 +26,8 @@ struct RootView: View {
     /// и автоподключению при запуске.
     @StateObject private var tunnel = TunnelController()
     private let upkeep = Timer.publish(every: 1800, on: .main, in: .common).autoconnect()
+    /// Изменения маршрута есть, но туннель их ещё не получил.
+    @State private var configPending = false
     /// Запрос из баннера «Вернуться на свой сервер».
     @ObservedObject private var notifications = NotificationRouter.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -50,16 +52,33 @@ struct RootView: View {
             }
         }
         // Правила и маршрут меняются на любой вкладке: следим в корне, а не в «Серверах».
+        // Но НЕ перезапускаем туннель на каждое изменение: раньше переключатели
+        // в настройках пересобирали конфиг десяток раз подряд. Теперь копим и
+        // применяем один раз — при выходе из настроек, при сворачивании приложения
+        // или сразу при смене режима.
         .onReceive(NotificationCenter.default.publisher(for: .wardenConfigDirty)) { _ in
-            Task { await reloadTunnel() }
+            configPending = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .wardenApplyConfig)) { _ in
+            Task { await applyPendingConfig(reason: "вышли из настроек") }
+        }
+        .onChange(of: prefs.routingMode) { _ in
+            // Режим меняет смысл всего конфига — применяем сразу, не дожидаясь выхода.
+            Task {
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                configPending = true
+                await applyPendingConfig(reason: "сменился режим")
+            }
         }
     }
 
-    /// Пересобрать конфиг и перезапустить туннель, если он поднят.
-    private func reloadTunnel() async {
-        guard tunnel.isActive, let profile = store.selected else { return }
+    /// Применить отложенные изменения маршрута — один перезапуск на пачку правок.
+    private func applyPendingConfig(reason: String) async {
+        guard configPending, tunnel.isActive, let profile = store.selected else { return }
         guard let config = TunnelSetup.prepare(selected: profile, store: store,
                                                rules: rules, prefs: prefs) else { return }
+        configPending = false
+        TunnelLog.write("настройки: применяю изменения (\(reason))")
         await tunnel.restart(with: config)
     }
 
@@ -105,9 +124,13 @@ struct RootView: View {
             }
         }
         .onChange(of: scenePhase) { phase in
-            // Вернулись в приложение, а туннель не поднят — поднимаем снова.
-            guard phase == .active else { return }
-            Task { await autoConnectIfNeeded() }
+            // Свернули приложение — применяем накопленные правки маршрута одним разом.
+            guard phase != .active else {
+                // Вернулись в приложение, а туннель не поднят — поднимаем снова.
+                Task { await autoConnectIfNeeded() }
+                return
+            }
+            Task { await applyPendingConfig(reason: "приложение свернули") }
         }
         .onChange(of: notifications.pendingTag) { tag in
             guard let tag, !tag.isEmpty else { return }

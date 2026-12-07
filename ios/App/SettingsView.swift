@@ -59,6 +59,8 @@ struct SettingsView: View {
             }
         }
         .navigationViewStyle(.stack)
+        // Ушли с экрана настроек — самое время применить накопленные правки.
+        .onDisappear { NotificationCenter.default.post(name: .wardenApplyConfig, object: nil) }
         // Лист висит на корне: у `.sheet`, приклеенного к Section внутри List, первый показ
         // закрывается сам — Section пересоздаётся вместе с модификатором.
         .overlay(Group { if showProtocols { protocolsSheet } })
