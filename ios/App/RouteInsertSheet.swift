@@ -540,6 +540,9 @@ struct RouteInsertSheet: View {
             return
         }
         LogStore.shared.append("маршрут: «" + value + "» → " + plan.name + " / " + folder.name)
+        // Правило добавлено осознанным действием — применяем сразу, не дожидаясь
+        // выхода из настроек: человек ждёт, что оно заработает сейчас.
+        NotificationCenter.default.post(name: .wardenApplyConfig, object: nil)
         presentation.wrappedValue.dismiss()
     }
 }
