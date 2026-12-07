@@ -32,6 +32,8 @@ struct ConnectionsView: View {
     @ObservedObject private var sampler = TrafficSampler.shared
     @State private var paused = false
     @State private var recentlyClosed: [ClashApi.Connection] = []
+    /// Обратные имена для адресов, у которых ядро не знает домена.
+    @State private var reverseNames: [String: String] = [:]
     @State private var closedAt: [String: Date] = [:]
     @State private var notice = ""
     /// Порядок списка. Выбор запоминается: обычно человек один раз решает,
@@ -479,7 +481,7 @@ struct ConnectionsView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Text(item.destination)
+                    Text(displayName(item))
                         .font(.footnote.weight(.medium))
                         .lineLimit(1)
                     if count > 1 {
@@ -744,6 +746,7 @@ struct ConnectionsView: View {
 
                 connections = list.count > 400 ? Array(list.prefix(400)) : list
                 refreshed = Date()
+                resolveNames(list)
                 if !ruleFilter.isEmpty, !list.contains(where: { $0.rule == ruleFilter }) {
                     ruleFilter = ""
                 }
@@ -752,6 +755,38 @@ struct ConnectionsView: View {
                 }
             }
         }
+    }
+
+    /// Подписать адреса без домена: спрашиваем PTR только у новых IP.
+    ///
+    /// Резолвер медленный и иногда молчит, поэтому имена приходят по мере
+    /// готовности и просто дописываются в строки.
+    private func resolveNames(_ list: [ClashApi.Connection]) {
+        let ips = Set(list.filter { $0.host.isEmpty }.map(\.ip))
+            .filter { !$0.isEmpty && !HostNames.shared.known($0) }
+            .prefix(40)
+        guard !ips.isEmpty else { return }
+        Task {
+            for ip in ips {
+                if let name = await HostNames.shared.resolve(ip) {
+                    await MainActor.run { reverseNames[ip] = name }
+                }
+            }
+        }
+    }
+
+    /// Что показать вместо адреса: домен из ядра, иначе PTR-имя, иначе сам адрес.
+    private func displayName(_ item: ClashApi.Connection) -> String {
+        if !item.host.isEmpty {
+            return item.port > 0 ? item.host + ":" + String(item.port) : item.host
+        }
+        // Самый надёжный источник — соседняя строка с тем же IP, где домен известен:
+        // ядро присылает host не для всех соединений, а адрес у CDN общий.
+        let sibling = connections.first { $0.ip == item.ip && !$0.host.isEmpty }?.host
+        let name = sibling ?? reverseNames[item.ip] ?? HostNames.shared.cached(item.ip)
+        let base = (name?.isEmpty == false ? name! : item.ip)
+        guard !base.isEmpty else { return "—" }
+        return item.port > 0 ? base + ":" + String(item.port) : base
     }
 
     /// Таблица в текст: одна строка на соединение, читается и в чате, и в файле.
