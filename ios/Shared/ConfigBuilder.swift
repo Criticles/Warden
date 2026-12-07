@@ -245,7 +245,10 @@ enum ConfigBuilder {
         -> (pre: [[String: Any]], post: [[String: Any]], final: String?, skipPlan: Bool) {
         let defaults = UserDefaults.standard
         let mode = defaults.string(forKey: "prefs.routing") ?? "rules"
-        let action = defaults.string(forKey: "prefs.finalAction") ?? "proxy"
+        // Действие по умолчанию всегда «через VPN». Выбора в интерфейсе больше нет,
+        // а сохранённое когда-то «Напрямую» уводило весь несовпавший трафик мимо
+        // туннеля: VPN поднят, а внешний IP остаётся домашним.
+        let action = "proxy"
         let bypassLAN = defaults.object(forKey: "prefs.bypassLAN") as? Bool ?? true
         let blockAds = defaults.object(forKey: "prefs.blockAds") as? Bool ?? false
 

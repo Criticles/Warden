@@ -308,7 +308,12 @@ final class Prefs: ObservableObject {
         favoriteFirst = defaults.object(forKey: "prefs.favoriteFirst") as? Bool ?? true
         autoFastest = defaults.object(forKey: "prefs.autoFastest") as? Bool ?? false
         autoEndpoint = defaults.object(forKey: "prefs.autoEndpoint") as? Bool ?? true
-        finalAction = RuleAction(rawValue: defaults.string(forKey: "prefs.finalAction") ?? "") ?? .proxy
+        finalAction = .proxy
+        // Чиним сохранённое значение от удалённого выбора: если там осталось
+        // «Напрямую», весь несовпавший трафик шёл мимо туннеля.
+        if defaults.string(forKey: "prefs.finalAction") != RuleAction.proxy.rawValue {
+            defaults.set(RuleAction.proxy.rawValue, forKey: "prefs.finalAction")
+        }
         transportProbe = defaults.string(forKey: "prefs.transportProbe") ?? ""
         subscriptionUA = defaults.string(forKey: "prefs.subscriptionUA") ?? ""
         extraUAs = defaults.stringArray(forKey: "prefs.extraUAs") ?? []
