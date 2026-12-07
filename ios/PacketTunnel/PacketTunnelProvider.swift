@@ -25,6 +25,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var coreRestarts = 0
     /// Наблюдение за связью через VPN: сообщаем, когда она пропала и вернулась.
     private var signalTask: Task<Void, Never>?
+    /// После серии перезапусков ядро больше не трогаем до нового подключения.
+    private var coreRestartDisabled = false
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         TunnelLog.write("startTunnel: begin")
@@ -224,7 +226,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// это самый частый вид «VPN есть, интернета нет». Перезапускаем сервис
     /// по последнему конфигу, не трогая сам туннель и адреса/DNS.
     private func checkCoreHealth() async {
-        guard !lastConfig.isEmpty else { return }
+        guard !lastConfig.isEmpty, !coreRestartDisabled else { return }
         if await ClashApi.alive() {
             coreFailures = 0
             return
@@ -243,17 +245,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         } catch {
             TunnelLog.write("перезапуск ядра не удался: \(Self.describe(error))")
         }
-        // Три перезапуска подряд — дело не в ядре, а в сервере: уходим на следующий.
-        if coreRestarts >= 3, coreRestarts % 3 == 0, let meta = TunnelMeta.read(),
-           let current = await ClashApi.selected(in: "proxy"),
-           let next = Self.nextTag(after: current, in: meta.priority),
-           await ClashApi.select(tag: next, in: "proxy") {
-            TunnelLog.write("ядро перезапускалось \(coreRestarts) раз — переключился на \(next)")
-            Self.notifyWatchdog(title: "Warden: смена сервера",
-                                body: "Ядро падало трижды — перешёл на \(meta.names[next] ?? next)",
-                                tag: next)
-            _ = await ClashApi.closeConnections(on: current)
+        // Сервер здесь не виноват: падает ядро, а не выход. Переключать сервер
+        // бессмысленно — это рвёт рабочие соединения и прячет причину.
+        // Вместо этого: пауза растёт, а после шести подряд перезапусков останавливаемся,
+        // чтобы не крутиться в цикле, и говорим об этом прямо.
+        if coreRestarts >= 6 {
+            coreRestarts = 0
+            coreRestartDisabled = true
+            TunnelLog.write("ядро перезапускалось 6 раз — автоперезапуск приостановлен")
+            Self.notifyWatchdog(title: "Warden: ядро падает",
+                                body: "Автоперезапуск приостановлен после 6 попыток. Переподключите VPN — если повторится, пришлите журнал")
+            return
         }
+        let backoff = min(30, coreRestarts * 3)
+        if backoff > 0 { Thread.sleep(forTimeInterval: TimeInterval(backoff)) }
     }
 
     private static func describe(_ error: Error) -> String {
