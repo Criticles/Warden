@@ -2,6 +2,9 @@ import SwiftUI
 
 @main
 struct WardenApp: App {
+    // Делегат нужен ради кнопки «Вернуться» в баннере сторожа.
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -23,6 +26,8 @@ struct RootView: View {
     /// и автоподключению при запуске.
     @StateObject private var tunnel = TunnelController()
     private let upkeep = Timer.publish(every: 1800, on: .main, in: .common).autoconnect()
+    /// Запрос из баннера «Вернуться на свой сервер».
+    @ObservedObject private var notifications = NotificationRouter.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -103,6 +108,18 @@ struct RootView: View {
             // Вернулись в приложение, а туннель не поднят — поднимаем снова.
             guard phase == .active else { return }
             Task { await autoConnectIfNeeded() }
+        }
+        .onChange(of: notifications.pendingTag) { tag in
+            guard let tag, !tag.isEmpty else { return }
+            notifications.pendingTag = nil
+            Task {
+                // Возврат по кнопке из баннера: тот же селектор, что и при тапе по серверу.
+                if await tunnel.switchServer(tag: tag) {
+                    LogStore.shared.append("сторож: вернулся на сервер по кнопке из уведомления")
+                } else {
+                    LogStore.shared.append("сторож: переключение по кнопке не удалось")
+                }
+            }
         }
         .onReceive(upkeep) { _ in
             Task {
