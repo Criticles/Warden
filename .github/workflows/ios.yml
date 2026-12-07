@@ -393,14 +393,19 @@ jobs:
         # Удалять сборки App Store Connect не даёт (`builds` — только UPDATE),
         # поэтому старые гасим в TestFlight. Оставляем три последние.
         if: steps.sign.outputs.enabled == '1' && (github.event_name != 'workflow_dispatch' || inputs.upload_to_testflight)
+        # Чистка не должна валить прогон: сборка уже загружена, а номер обязан
+        # опубликоваться даже если App Store Connect капризничает.
+        continue-on-error: true
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           set -euo pipefail
-          python3 -m pip install --quiet cryptography
+          # Системный python3 на раннере — externally managed: pip в него не ставится.
+          python3 -m venv "$RUNNER_TEMP/asc"
+          "$RUNNER_TEMP/asc/bin/pip" install --quiet cryptography
           ASC_KEY_PATH="$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
-            python3 scripts/asc_prune.py --keep 3 --apply
+            "$RUNNER_TEMP/asc/bin/python" scripts/asc_prune.py --keep 3 --apply
 
       - name: Опубликовать номер сборки
         # Приложение не может спросить у TestFlight «есть ли новее»: публичного API нет.
