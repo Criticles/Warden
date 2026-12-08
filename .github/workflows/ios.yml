@@ -19,6 +19,14 @@ on:
         default: true
   push:
     branches: [main]
+    paths-ignore:
+      # Правки скриптов CI, доков и самих workflow не собирают приложение.
+      # Изменился только этот файл — запуск руками: gh workflow run iOS --ref main
+      - "docs/**"
+      - "scripts/**"
+      - "README.md"
+      - "STATE.md"
+      - ".github/**"
 
 permissions:
   # write нужен шагу «Опубликовать номер сборки»: он пишет latest.json в ветку meta,

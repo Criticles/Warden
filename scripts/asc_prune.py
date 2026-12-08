@@ -84,36 +84,43 @@ def main() -> int:
     parser.add_argument("--keep", type=int, default=1, help="сколько последних сборок оставить")
     parser.add_argument("--apply", action="store_true", help="действительно удалять")
     parser.add_argument("--min-build", type=int, default=0, help="не трогать сборки с номером ниже")
+    parser.add_argument("--expire", default="",
+                        help="погасить конкретные сборки (номера через запятую), независимо от --keep")
     args = parser.parse_args()
 
     if not KEY_ID or not ISSUER:
         sys.exit("нет ASC_KEY_ID / ASC_ISSUER_ID")
 
+    expire_set = {int(x) for x in args.expire.split(",") if x.strip()}
     builds = [b for b in builds_for_bundle(BUNDLE_ID)
               if b["attributes"].get("version")
               and not b["attributes"].get("expired")   # уже погашенные не считаем
               and int(b["attributes"]["version"]) >= args.min_build]
-    if len(builds) <= args.keep:
+    if len(builds) <= args.keep and not expire_set:
         print(f"сборок {len(builds)} — удалять нечего")
         return 0
 
     keep = builds[:args.keep]
     extra = builds[args.keep:]
     print("оставляю:", ", ".join(f"{b['attributes']['version']} ({b['attributes']['processingState']})" for b in keep))
-    for build in extra:
+    doomed = [(b, "за пределами --keep") for b in extra]
+    for build in keep:
+        if int(build["attributes"]["version"]) in expire_set:
+            doomed.append((build, "по списку --expire"))
+    for build, reason in doomed:
         number = build["attributes"]["version"]
         state = build["attributes"]["processingState"]
         if state == "PROCESSING":
             print(f"  {number}: в обработке — пропускаю")
             continue
         if not args.apply:
-            print(f"  {number}: будет удалена ({state})")
+            print(f"  {number}: будет удалена ({reason}, {state})")
             continue
         # Удалять сборки App Store Connect не разрешает (`builds` — только UPDATE).
         # Зато можно «погасить» сборку в TestFlight: атрибут expired.
         payload = {"data": {"type": "builds", "id": build["id"], "attributes": {"expired": True}}}
         status, body = call("PATCH", f"/v1/builds/{build['id']}", payload)
-        print(f"  {number}: {'погашена' if status in (200, 204) else f'ошибка {status} {body}'}")
+        print(f"  {number}: {'погашена (' + reason + ')' if status in (200, 204) else f'ошибка {status} {body}'}")
     if not args.apply:
         print("проверка: запусти с --apply, чтобы удалить")
     return 0

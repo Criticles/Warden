@@ -1,0 +1,52 @@
+# Ручное управление сборками TestFlight без пересборки приложения.
+#
+# Зачем: погасить конкретную сборку или почистить хвост можно и из CI после
+# каждой сборки, но иногда нужно точечно — «убери 283». Запускается руками:
+#   gh workflow run maintenance -f expire=283
+#   gh workflow run maintenance -f keep=1
+#
+# Ключ App Store Connect — те же секреты, что и у сборки: ASC_KEY_ID,
+# ASC_ISSUER_ID, ASC_KEY_P8 (base64).
+
+name: Maintenance
+
+on:
+  workflow_dispatch:
+    inputs:
+      keep:
+        description: "Сколько последних сборок оставить VALID"
+        required: false
+        default: "3"
+      expire:
+        description: "Погасить конкретные сборки (номера через запятую)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python и cryptography
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/asc"
+          "$RUNNER_TEMP/asc/bin/pip" install --quiet cryptography
+      - name: Погасить сборки
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/private_keys"
+          echo "$ASC_KEY_P8" | base64 --decode > "$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          ARGS=(--keep "${{ inputs.keep }}" --apply)
+          if [ -n "${{ inputs.expire }}" ]; then
+            ARGS+=(--expire "${{ inputs.expire }}")
+          fi
+          ASC_KEY_PATH="$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
+            "$RUNNER_TEMP/asc/bin/python" scripts/asc_prune.py "${ARGS[@]}"
