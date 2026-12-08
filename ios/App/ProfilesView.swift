@@ -1281,6 +1281,9 @@ struct ProfilesView: View {
                 TunnelMeta.write(updated)
             }
             probeLine = "выход: " + profile.name
+            // Переключили выход — сразу меряем: страна и выходной IP в строке
+            // и карточке иначе останутся от прежнего сервера.
+            await tunnelPing(profile)
             return
         }
         // Селектор не принял тег (профиля нет в пуле, это Xray или иной транспорт) —

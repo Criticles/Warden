@@ -26,13 +26,15 @@ enum TunnelLog {
         }
     }
 
-    /// Оставляем последние строки, если файл распух (≈ 512 КБ).
+    /// Оставляем последние строки, если файл распух (≈ 2,5 МБ): при debug-уровне
+    /// шум соединений съедает 1400 строк за ~3,5 минуты, а эксперименты со сменой
+    /// сети надо разбирать целиком, а не по огрызку.
     private static func trimIfNeeded(_ url: URL) {
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let size = (attributes?[.size] as? Int) ?? 0
-        guard size > 512_000,
+        guard size > 2_560_000,
               let text = try? String(contentsOf: url, encoding: .utf8) else { return }
-        let tail = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(4000)
+        let tail = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(20000)
         try? tail.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 

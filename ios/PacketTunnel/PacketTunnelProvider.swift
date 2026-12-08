@@ -33,9 +33,22 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let failoverGate = FailoverGate()
     /// Момент последней смены сети: после неё пробы врут, решения откладываем.
     private var lastNetChangeAt = Date.distantPast
+    /// Фаза жизненного цикла: iOS может вызвать `startTunnel` повторно, пока
+    /// предыдущий старт ещё идёт (приложение сохранило preferences с onDemand).
+    /// Без фазы поднимались два ядра и два utun в одном процессе.
+    private enum TunnelPhase { case idle, starting, started }
+    private var phase: TunnelPhase = .idle
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         TunnelLog.write("startTunnel: begin")
+        // Повторный вызов, пока предыдущий старт не завершился: гасим недостроенное
+        // начисто — задачи мониторов, сервис, Xray. Новый вызов несёт более свежий
+        // конфиг, и два ядра в одном процессе нам ни к чему.
+        if phase != .idle {
+            TunnelLog.write("startTunnel: повторный вызов — гашу предыдущий запуск и стартую заново")
+            teardownCore()
+        }
+        phase = .starting
         // Ядро стартуем на своей очереди. Внутри openTun ждём колбэк
         // setTunnelNetworkSettings, а он приходит на очередь провайдера: если
         // стартовать в ней, получаем взаимную блокировку и «Подключение…» навсегда.
@@ -73,6 +86,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     }
                 }
                 self.startedAt = Date()
+                self.phase = .started
                 self.startHeartbeat()
                 self.startStats()
                 self.startWatchdog()
@@ -82,6 +96,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 completionHandler(nil)
             } catch {
                 TunnelLog.write("startTunnel: failed — \(error.localizedDescription)")
+                self.phase = .idle
                 completionHandler(error)
             }
         }
@@ -103,6 +118,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         Self.aliveStreak.removeAll()
         Self.deadLock.unlock()
         TunnelStats.clear()
+        phase = .idle
         let lived = Int(Date().timeIntervalSince(startedAt))
         TunnelLog.write("stopTunnel: \(Self.stopReasonText(reason)) (\(reason.rawValue)), "
             + "жил \(lived) с, память \(Self.footprintMB) МБ")
@@ -111,6 +127,30 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         commandServer = nil
         platform = nil
         completionHandler()
+    }
+
+    /// Погасить всё от предыдущего запуска: задачи мониторов, сервис ядра, Xray.
+    /// Без этого повторный `startTunnel` оставлял жить старые heartbeat/watchdog
+    /// (они дёргали новое ядро) и второй utun с вторым Clash API.
+    private func teardownCore() {
+        heartbeat?.cancel()
+        heartbeat = nil
+        statsTimer?.cancel()
+        statsTimer = nil
+        watchdogTask?.cancel()
+        watchdogTask = nil
+        signalTask?.cancel()
+        signalTask = nil
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        Self.deadLock.lock()
+        Self.deadSince.removeAll()
+        Self.aliveStreak.removeAll()
+        Self.deadLock.unlock()
+        XrayTunnel.stop()
+        commandServer?.close()
+        commandServer = nil
+        platform = nil
     }
 
     /// Причина остановки туннеля человеческим языком: `reason 10` ничего не говорит,
@@ -618,6 +658,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Сервер отвечает? Сначала полная проба через его вход, иначе задержка через Clash API.
     /// Один провал не считаем: разовый таймаут не должен объявлять сервер мёртвым.
     /// После паузы пробуем ещё раз и только по двум молчаниям признаём мёртвым.
+    /// Таймаут 10 с: на мобильном интернете и в зоне белых списков первый хендшейк
+    /// через CDN-сервер легко живёт дольше 5 с — «пингуется вручную, а сторож
+    /// не смог» именно из-за этого.
     private static func isAlive(tag: String, meta: TunnelMeta) async -> Bool {
         if await Self.aliveOnce(tag: tag, meta: meta) { return true }
         try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -626,10 +669,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private static func aliveOnce(tag: String, meta: TunnelMeta) async -> Bool {
         if let port = meta.ports[tag] {
-            let result = await Probe.timed(port: port, timeout: 5)
+            let result = await Probe.timed(port: port, timeout: 10)
             return result?.ok == true
         }
-        let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace", timeout: 4000)
+        let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace", timeout: 10_000)
         return delay != nil
     }
 

@@ -70,6 +70,14 @@ final class TunnelController: ObservableObject {
         // может быть устаревшим, и мы поднимали второй туннель поверх работающего —
         // iOS в ответ убивал старый с «заменён новым подключением».
         await reload()
+        // Сохранять preferences (в них onDemand), пока сессия в «connecting»,
+        // нельзя: iOS в ответ перезапускает сессию — второй startTunnel в живом
+        // процессе расширения. Поэтому живой статус проверяем до подготовки.
+        if let live = manager?.connection.status,
+           live == .connecting || live == .reasserting {
+            TunnelLog.write("toggle: туннель уже поднимается (\(live.rawValue)) — второй старт не нужен")
+            return
+        }
         if isConnected || isConnecting {
             // Как в Karing: ручное отключение снимает «по требованию», иначе iOS
             // тут же поднимает туннель обратно и выключить VPN невозможно.

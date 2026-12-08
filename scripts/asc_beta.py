@@ -98,14 +98,25 @@ def main() -> int:
 
     number = build["attributes"]["version"]
     payload = {"data": [{"type": "builds", "id": build["id"]}]}
-    status, body = asc.call("POST", f"/v1/betaGroups/{group['id']}/relationships/builds", payload)
-    if status in (200, 201, 204):
-        print(f"сборка {number} добавлена в группу «{group['attributes'].get('name')}»")
-        return 0
-    # 409 — сборка уже в группе: это не ошибка.
-    if status == 409:
-        print(f"сборка {number} уже в группе «{group['attributes'].get('name')}»")
-        return 0
+    # Ресурс бета-сборки «прорастает» в связи группы с задержкой после VALID:
+    # API отвечает 404 «There is no resource of type 'builds' with id …»,
+    # хотя сборка в списке есть. Повторяем с паузой, перечитывая свежий id.
+    status, body = 0, ""
+    for attempt in range(1, 6):
+        status, body = asc.call("POST", f"/v1/betaGroups/{group['id']}/relationships/builds", payload)
+        if status in (200, 201, 204):
+            print(f"сборка {number} добавлена в группу «{group['attributes'].get('name')}»")
+            return 0
+        # 409 — сборка уже в группе: это не ошибка.
+        if status == 409:
+            print(f"сборка {number} уже в группе «{group['attributes'].get('name')}»")
+            return 0
+        if status != 404 or attempt == 5:
+            break
+        print(f"попытка {attempt}: сборка {number} ещё не видна в группе (404) — повтор через 30 с")
+        time.sleep(30)
+        if let_fresh := find_build(app, number, 0, valid_only=False):
+            payload = {"data": [{"type": "builds", "id": let_fresh["id"]}]}
     print(f"не удалось добавить сборку {number}: {status} {body}")
     return 1
 
