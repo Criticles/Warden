@@ -1530,19 +1530,20 @@ struct ProfilesView: View {
 
     private func startSeries(_ targets: [Profile]) {
         guard !targets.isEmpty else { return }
-        // Новая серия — старые результаты долой: в списке снова кнопки «Пинг».
-        // (Отмена серию не трогает: уже проверенные значения остаются как были.)
-        engine.resetResults(for: targets)
         // При поднятом VPN мерим простым TCP-подключением к серверу: ни ядро, ни
         // пробные входы не нужны, сокет идёт через Wi-Fi/LTE мимо туннеля.
         // Схема с пробными входами на 25 серверах давала 504 и пустые серии,
         // а ядро приложения не находило выходной интерфейс.
         if tunnel.isConnected {
-            // При поднятом туннеле меряем только активный сервер.
             guard let active = store.selected else { return }
+            // Обнуляем только то, что меряем: чужие строки остаются как были.
+            engine.resetResults(for: [active])
             Task { await tcpSeries([active]) }
             return
         }
+        // Новая серия — старые результаты долой: в списке снова кнопки «Пинг».
+        // (Отмена серию не трогает: уже проверенные значения остаются как были.)
+        engine.resetResults(for: targets)
         engine.runCheckAll(profiles: targets) { [engine, store, prefs] in
             guard prefs.autoFastest else { return }
             var best: (id: UUID, millis: Int)?
