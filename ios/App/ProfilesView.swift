@@ -1535,7 +1535,9 @@ struct ProfilesView: View {
         // Схема с пробными входами на 25 серверах давала 504 и пустые серии,
         // а ядро приложения не находило выходной интерфейс.
         if tunnel.isConnected {
-            Task { await tcpSeries(targets) }
+            // При поднятом туннеле меряем только активный сервер.
+            guard let active = store.selected else { return }
+            Task { await tcpSeries([active]) }
             return
         }
         engine.runCheckAll(profiles: targets) { [engine, store, prefs] in

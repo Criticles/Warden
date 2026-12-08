@@ -540,8 +540,10 @@ enum ConfigBuilder {
 
         // DNS через выход цепочки: системный резолвер внутри туннеля смотрел бы в себя.
         config["dns"] = dnsConfig(detour: exit).block
-        // Уровень warn и свой порт Clash API, как в обычном туннельном конфиге.
-        config["log"] = ["level": "warn", "timestamp": true]
+        // Уровень debug и свой порт Clash API, как в обычном туннельном конфиге.
+        // Debug нужен для подробного журнала: соединения (открытие/закрытие),
+        // совпадения правил и причины ошибок идут в журнал приложения.
+        config["log"] = ["level": "debug", "timestamp": true]
         if var experimental = config["experimental"] as? [String: Any],
            var clash = experimental["clash_api"] as? [String: Any] {
             clash["external_controller"] = "127.0.0.1:\(clashPortTunnel)"

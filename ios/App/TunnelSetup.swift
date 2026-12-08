@@ -75,16 +75,6 @@ enum TunnelSetup {
         }
         meta.priority = ordered
         meta.failoverPool = listed
-        // XHTTP-профили приоритета — кандидаты «последней надежды» для сторожа:
-        // переключить выход на них через селектор нельзя (Xray — отдельное ядро),
-        // но при полном молчании пула сторож проверит их адрес прямым TCP.
-        var xrayCandidates: [String: String] = [:]
-        for id in PriorityStore.shared.order {
-            if let item = store.profiles.first(where: { $0.id == id }), item.kind == .xray {
-                xrayCandidates[item.name] = item.payload
-            }
-        }
-        meta.xrayCandidates = xrayCandidates
         // Прямые адреса для TCP-пинга кандидатов (расширение не парсит профили).
         var endpoints: [String: String] = [:]
         for item in pool {
@@ -99,6 +89,10 @@ enum TunnelSetup {
         meta.failoverInterval = max(10, prefs.failoverInterval)
         TunnelMeta.write(meta)
         TunnelLog.write("туннель: пул \(pool.count) серверов, селектор \(built.selector)")
+        let poolNames = pool.compactMap { built.tags[$0.id].flatMap { meta.names[$0] } }
+        TunnelLog.write("туннель: пул: " + poolNames.joined(separator: ", "))
+        let priorityNames = listed.map { meta.names[$0] ?? $0 }
+        TunnelLog.write("туннель: приоритет (\(listed.count)): " + priorityNames.joined(separator: ", "))
         return built.json
     }
 
