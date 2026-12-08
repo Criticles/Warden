@@ -1280,10 +1280,18 @@ struct ProfilesView: View {
                 updated.selectedID = profile.id.uuidString
                 TunnelMeta.write(updated)
             }
-            probeLine = "выход: " + profile.name
+            probeLine = "меряю выход: " + profile.name
             // Переключили выход — сразу меряем: страна и выходной IP в строке
             // и карточке иначе останутся от прежнего сервера.
             await tunnelPing(profile)
+            // «выход: …» убираем, чтобы карточка снова показала «страна · IP · пинг» —
+            // теперь уже свежие. Если проба не прошла, оставим причину.
+            if let row = rowsByID[profile.id], let result = row.result, !result.ok,
+               let error = result.error, !error.isEmpty {
+                probeLine = "выход: " + profile.name + " — " + error
+            } else {
+                probeLine = ""
+            }
             return
         }
         // Селектор не принял тег (профиля нет в пуле, это Xray или иной транспорт) —
