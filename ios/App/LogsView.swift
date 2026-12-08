@@ -152,8 +152,8 @@ struct LogsView: View {
         let name = "warden-log-\(suffix)-" + stamp + ".txt"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         // Если журнал распух — отправляем хвост: причина обрыва всегда в конце,
-        // а начало из тысяч строк пакетов только мешает.
-        let body = text.count > 1_000_000 ? String(text.suffix(1_000_000)) : text
+        // а начало из тысяч строк пакетов только мешает. 400 КБ за день хватает.
+        let body = text.count > 400_000 ? String(text.suffix(400_000)) : text
         do {
             try body.write(to: url, atomically: true, encoding: .utf8)
             exportItem = ExportFile(url: url)
