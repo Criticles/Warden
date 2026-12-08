@@ -155,6 +155,14 @@ final class DevEngine: ObservableObject {
         }
     }
 
+    /// Сброс результатов перед новой серией: строки снова с кнопкой «Пинг».
+    /// Кэш прошлых удачных замеров по этим серверам гасим тоже — иначе он
+    /// немедленно вернёт старые цифры в список (список добивает им пустые строки).
+    func resetResults(for profiles: [Profile]) {
+        bulk.removeAll()
+        ProbeCache.remove(ids: profiles.map(\.id))
+    }
+
     /// Отмена с кнопки: прерываем задачу замера, её запросы и ядро.
     func cancelMeasurements() {
         cancelRequested = true

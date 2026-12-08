@@ -35,6 +35,15 @@ enum ProbeCache {
         load()[id.uuidString]
     }
 
+    /// Убрать замеры перед новой серией «Пинг все»: старые цифры не должны
+    /// возвращаться в список из кэша, пока серверы не перемеряны.
+    static func remove(ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        var all = load()
+        for id in ids { all.removeValue(forKey: id.uuidString) }
+        if let data = try? JSONEncoder().encode(all) { defaults.set(data, forKey: key) }
+    }
+
     /// Тот же результат в том виде, в каком его ждёт интерфейс.
     static func result(for id: UUID) -> ProbeResult? {
         guard let entry = entry(for: id) else { return nil }
