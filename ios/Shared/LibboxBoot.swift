@@ -56,6 +56,12 @@ enum LibboxBoot {
         options.debug = debug
         options.commandServerSecret = ""
         options.commandServerListenPort = port
+        // OOM-killer форка: жёсткий memory limit для Go + агрессивный GC.
+        // Без него Go растёт свободно, расширение долетает до ~50 МБ —
+        // потолка iOS — и убивается молча, без stopTunnel (перезапуски «вечно»).
+        // 40 МБ — с запасом ниже лимита убийцы: GC подрежет пики сам.
+        options.oomKillerEnabled = true
+        options.oomMemoryLimit = 40 * 1024 * 1024
 
         var setupError: NSError?
         _ = LibboxSetup(options, &setupError)

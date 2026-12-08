@@ -119,6 +119,8 @@ struct LogsView: View {
 
     private func export(_ channel: LogStore.Channel) {
         // На диске история длиннее, чем в памяти: экспортируем файл, а если его нет — сессию.
+        mergeTunnelLog()
+        logs.flush()
         let stored = LogStore.fileText(channel)
         let memory = logs.text(for: channel)
         let text: String
@@ -134,6 +136,10 @@ struct LogsView: View {
     }
 
     private func exportBoth() {
+        // Свежий хвост журнала расширения: без перечитывания экспорт показывает
+        // слепок на момент последнего входа на экран.
+        mergeTunnelLog()
+        logs.flush()
         let cores = logs.text(for: .core)
         let app = logs.text(for: .app)
         let merged = "=== ЯДРА ===\n" + (cores.isEmpty ? "пусто\n" : cores)
@@ -147,7 +153,7 @@ struct LogsView: View {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         // Если журнал распух — отправляем хвост: причина обрыва всегда в конце,
         // а начало из тысяч строк пакетов только мешает.
-        let body = text.count > 400_000 ? String(text.suffix(400_000)) : text
+        let body = text.count > 1_000_000 ? String(text.suffix(1_000_000)) : text
         do {
             try body.write(to: url, atomically: true, encoding: .utf8)
             exportItem = ExportFile(url: url)
