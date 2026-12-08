@@ -206,11 +206,30 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         timer.schedule(deadline: .now() + 60, repeating: 60)
         timer.setEventHandler {
             let lived = Int(Date().timeIntervalSince(self.startedAt))
-            TunnelLog.write("alive: \(lived) с, память \(Self.footprintMB) МБ")
+            let files = Self.openFileCount
+            TunnelLog.write("alive: \(lived) с, память \(Self.footprintMB) МБ, FD \(files)")
+            // Файловые дескрипторы — второй лимит расширения после памяти:
+            // каждый поток через туннель это 2+ дескриптора. Исчерпание выглядит
+            // как «too many open files» и хаотично ломает пробы и пинги.
+            if files > 0, files >= Self.fileLimit * 7 / 10 {
+                TunnelLog.write("FD \(files) из \(Self.fileLimit) — близко к лимиту")
+            }
         }
         timer.resume()
         heartbeat = timer
     }
+
+    /// Сколько дескрипторов открыто прямо сейчас (содержимое /dev/fd этого процесса).
+    private static var openFileCount: Int {
+        (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd"))?.count ?? -1
+    }
+
+    /// Жёсткий лимит дескрипторов: читается один раз при старте.
+    private static let fileLimit: Int = {
+        var limit = rlimit(cur: 0, max: 0)
+        getrlimit(RLIMIT_NOFILE, &limit)
+        return Int(limit.rlim_max)
+    }()
 
     /// phys_footprint — то, что реально считает jetsam. Лимит расширения ~50 МБ.
     private static var footprintMB: Int {
@@ -980,6 +999,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
         // Лимит памяти расширения раньше ставился через LibboxSetMemoryLimit(true);
         // в новом API этой функции нет — при необходимости передаётся в SetupOptions.
+
+        // Лимит открытых файлов: у расширения он низкий, а каждый поток через туннель —
+        // это 2+ дескриптора (входящий + исходящий), плюс QUIC-потоки и DNS-сокеты.
+        // TikTok-трафик выедает лимит за минуты — дальше «too many open files»,
+        // сломанные пробы и «пьяный» пинг. Поднимаем мягкий лимит до жёсткого.
+        var fileLimit = rlimit(cur: 0, max: 0)
+        getrlimit(RLIMIT_NOFILE, &fileLimit)
+        if fileLimit.rlim_cur < fileLimit.rlim_max {
+            fileLimit.rlim_cur = fileLimit.rlim_max
+            setrlimit(RLIMIT_NOFILE, &fileLimit)
+        }
+        TunnelLog.write("setupCore: RLIMIT_NOFILE \(fileLimit.rlim_cur) (жёсткий \(fileLimit.rlim_max))")
 
         let platform = PlatformInterface(provider: self)
         self.platform = platform

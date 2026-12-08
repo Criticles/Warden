@@ -98,6 +98,8 @@ final class DevEngine: ObservableObject {
     @Published private(set) var probing = false
     /// Просьба остановить серию проверок или тестов скорости.
     private var cancelRequested = false
+    /// Флаг отмены серии читают серии замеров (tcpSeries/tunnelSeries).
+    var isCancelRequested: Bool { cancelRequested }
     /// Задача текущего замера: отмена должна прерывать запросы, а не выставлять флаг.
     private var measurementTask: Task<Void, Never>?
 
@@ -161,11 +163,18 @@ final class DevEngine: ObservableObject {
         // Обрыв самой загрузки: без этого файл на 10 МБ доезжает до конца.
         Self.abortSpeedSession()
         // Кружок «идёт замер» снимается только результатом строки, а при отмене результата
-        // не будет — поэтому закрываем все ожидающие строки сами, иначе они висят со
-        // спиннером до следующей проверки.
+        // не будет — поэтому закрываем все ожидающие строки сами. Строки без результата
+        // восстанавливаем из кэша последнего удачного замера: «Недоступен» появляется
+        // только у реально непингующихся серверов, а не у отменённых.
         for index in bulk.indices where !bulk[index].done {
             bulk[index].done = true
-            bulk[index].note = "отменено"
+            if bulk[index].result == nil,
+               let cached = ProbeCache.result(for: bulk[index].id) {
+                bulk[index].result = cached
+                bulk[index].note = nil
+            } else {
+                bulk[index].note = "отменено"
+            }
         }
         if !bulk.isEmpty { append("проверка отменена (кнопка «стоп»)") }
         bulkRunning = false
@@ -822,7 +831,8 @@ final class DevEngine: ObservableObject {
     /// Отметить начало пробы из расширения: в строке появится кружок, как у своих серий.
     func markProbing(_ profile: Profile) {
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
-            bulk[index].result = nil
+            // Результат не затираем: старый пинг остаётся виден, пока идёт новый
+            // замер (как в Karing). Признак «идёт замер» — done == false.
             bulk[index].done = false
         } else {
             bulk.append(BulkRow(id: profile.id, name: profile.name,

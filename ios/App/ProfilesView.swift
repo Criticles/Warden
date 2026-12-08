@@ -1208,7 +1208,7 @@ struct ProfilesView: View {
     private func tcpSeries(_ targets: [Profile]) async {
         let limit = prefs.pingConcurrency > 0 ? prefs.pingConcurrency : 8
         var queue = targets
-        while !queue.isEmpty && !Task.isCancelled {
+        while !queue.isEmpty && !Task.isCancelled && !engine.isCancelRequested {
             let batch = Array(queue.prefix(limit))
             queue.removeFirst(batch.count)
             await withTaskGroup(of: (UUID, Int?, ServerGeo.Entry?).self) { group in
@@ -1243,7 +1243,7 @@ struct ProfilesView: View {
         // Раньше max(1, 0) превращал это в «по одному», и серия растягивалась на минуты.
         let limit = prefs.pingConcurrency > 0 ? prefs.pingConcurrency : targets.count
         var queue = targets
-        while !queue.isEmpty && !Task.isCancelled {
+        while !queue.isEmpty && !Task.isCancelled && !engine.isCancelRequested {
             let size = min(limit, queue.count)
             let batch = Array(queue.prefix(size))
             queue.removeFirst(size)
