@@ -211,7 +211,14 @@ enum ConfigBuilder {
             }
             // Считаем и правила режима: «Кроме России» и «Блокировать рекламу» ссылаются
             // на наборы, объявления которых без этого не попадали в конфиг.
-            let used = RouteCompiler.usedRuleSets(in: layer.pre + quickRules + planRules + layer.post)
+            let usedSets = RouteCompiler.usedRuleSets(in: layer.pre + quickRules + planRules + layer.post)
+            // Раздельный DNS (как у Karing): RU-домены резолвит прямой российский
+            // резолвер — локальные узлы CDN и без подмены; остальные — через сервер,
+            // иначе заблокированные домены получают фейковые адреса и висят в таймаутах.
+            let dnsDirectSets = ["geosite-ru", "geosite-category-ru", "geoip-ru"]
+                .filter { ruleSetPaths[$0] != nil }
+            var used = usedSets
+            used.formUnion(dnsDirectSets)
             var defs: [[String: Any]] = []
             if !used.isEmpty {
                 defs = RouteCompiler.ruleSetDefinitions(used, context: context)
@@ -230,6 +237,18 @@ enum ConfigBuilder {
                 return copy
             }
             config["route"] = route
+
+            // Раздельный DNS: RU-домены — прямой резолвер, остальные — через сервер.
+            if var dns = config["dns"] as? [String: Any] {
+                var servers = (dns["servers"] as? [[String: Any]]) ?? []
+                servers.append(["type": "udp", "server": "77.88.8.8", "tag": "dns-direct"])
+                dns["servers"] = servers
+                dns["final"] = "dns-remote"
+                if !dnsDirectSets.isEmpty {
+                    dns["rules"] = [["rule_set": dnsDirectSets, "server": "dns-direct"]]
+                }
+                config["dns"] = dns
+            }
         }
 
         guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
@@ -949,7 +968,14 @@ enum ConfigBuilder {
             // Наборы правил объявляем только для тех тегов, на которые сослались правила,
             // и только если файл уже скачан.
             let used = RouteCompiler.usedRuleSets(in: layer.pre + quickRules + planRules + layer.post)
-            let built = used.isEmpty ? [] : RouteCompiler.ruleSetDefinitions(used, context: context)
+            // Раздельный DNS (как у Karing): RU-домены — прямой российский резолвер
+            // (локальные узлы CDN и без подмены адресов), остальные — через сервер,
+            // иначе заблокированные домены получают фейковые IP и висят в таймаутах.
+            let dnsDirectSets = ["geosite-ru", "geosite-category-ru", "geoip-ru"]
+                .filter { ruleSetPaths[$0] != nil }
+            var usedAll = used
+            usedAll.formUnion(dnsDirectSets)
+            let built = usedAll.isEmpty ? [] : RouteCompiler.ruleSetDefinitions(usedAll, context: context)
             var defs = (route["rule_set"] as? [[String: Any]]) ?? []
             for def in built where !defs.contains(where: { ($0["tag"] as? String) == (def["tag"] as? String) }) {
                 defs.append(def)
@@ -968,6 +994,20 @@ enum ConfigBuilder {
             }
             route["rules"] = safe
             config["route"] = route
+
+            // Раздельный DNS (как у Karing): RU-домены — прямой российский резолвер
+            // (локальные узлы CDN и без подмены адресов), остальные — через сервер,
+            // иначе заблокированные домены получают фейковые IP и висят в таймаутах.
+            if var dns = config["dns"] as? [String: Any] {
+                var servers = (dns["servers"] as? [[String: Any]]) ?? []
+                servers.append(["type": "udp", "server": "77.88.8.8", "tag": "dns-direct"])
+                dns["servers"] = servers
+                dns["final"] = "dns-remote"
+                if !dnsDirectSets.isEmpty {
+                    dns["rules"] = [["rule_set": dnsDirectSets, "server": "dns-direct"]]
+                }
+                config["dns"] = dns
+            }
         }
 
         guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
