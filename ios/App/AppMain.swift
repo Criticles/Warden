@@ -95,6 +95,8 @@ struct RootView: View {
                 .tag(2)
             SettingsView()
                 .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
+                // Точка у шестерёнки, когда в TestFlight лежит сборка новее.
+                .badge(updater.newBuild != nil ? "•" : nil)
                 .tag(3)
         }
         .environmentObject(store)
@@ -106,11 +108,18 @@ struct RootView: View {
         .environmentObject(router)
         .environmentObject(tunnel)
         .task {
+            // Обновления: проверяем при старте, чтобы точка на «Настройках»
+            // появилась сразу, а не после визита в сами настройки.
+            await updater.checkBuild()
             // Сбор статистики трафика стартует вместе с приложением: иначе при
             // закрытой вкладке «Статистика» ничего не копилось.
             TrafficSampler.shared.attach(engine: engine, tunnel: tunnel, store: store)
         }
         .accentColor(Theme.accent)
+        .onAppear {
+            // Цвет точки-бейджа на вкладке «Настройки» — в цвет акцента.
+            UITabBarItem.appearance().badgeColor = UIColor(Theme.accent)
+        }
         // Смена акцента перерисовывает интерфейс: цвет берётся из статического Theme,
         // и без нового `.id` открытые экраны остались бы в старом цвете.
         .id(prefs.accentID)
