@@ -29,21 +29,19 @@ enum TunnelSetup {
             return built.json
         }
 
-        // Как в Throne: в конфиг туннеля кладём ВСЕ серверы, которые умеет sing-box.
-        // Тогда пинг всех идёт тем же ядром, что держит VPN, — второе ядро не нужно,
-        // а замер идёт напрямую, потому что sing-box не заворачивает свои сокеты в свой tun.
+        // Пул туннеля: выбранный сервер + приоритет (пул сторожа). Все серверы подписки
+        // сюда не кладём — каждый outbound и пробный вход ест память расширения.
         var pool = [profile]
         let capable = store.profiles.filter { ConfigBuilder.poolableKinds.contains($0.kind) }
         for id in PriorityStore.shared.order {
             guard let next = capable.first(where: { $0.id == id }), next.id != profile.id else { continue }
             pool.append(next)
         }
-        for item in capable where !pool.contains(where: { $0.id == item.id }) {
-            pool.append(item)
-        }
-        // Предел: конфиг расширения живёт в лимите памяти iOS.
-        let cap = 64
-        if pool.count > cap { pool = Array(pool.prefix(cap)) }
+        // Пул туннеля = выбранный + приоритет. Остальные серверы подписки в конфиг
+        // не кладём: каждый outbound и пробный вход — это память расширения, а её
+        // всего ~50 МБ (пики на 27 серверах долетали до лимита и iOS убивал процесс).
+        // Пинг серверов вне пула идёт прямым TCP мимо туннеля; тап по такому серверу
+        // пересобирает туннель на него (готовый путь «селектор не принял тег»).
         guard let built = try? ConfigBuilder.tunnelConfig(profiles: pool, selected: profile,
                                                           plan: rules.plan,
                                                           quickPlan: rules.quickPlan,
@@ -77,6 +75,16 @@ enum TunnelSetup {
         }
         meta.priority = ordered
         meta.failoverPool = listed
+        // XHTTP-профили приоритета — кандидаты «последней надежды» для сторожа:
+        // переключить выход на них через селектор нельзя (Xray — отдельное ядро),
+        // но при полном молчании пула сторож проверит их адрес прямым TCP.
+        var xrayCandidates: [String: String] = [:]
+        for id in PriorityStore.shared.order {
+            if let item = store.profiles.first(where: { $0.id == id }), item.kind == .xray {
+                xrayCandidates[item.name] = item.payload
+            }
+        }
+        meta.xrayCandidates = xrayCandidates
         meta.failoverEnabled = prefs.autoFailover
         meta.failoverProbes = max(1, prefs.failoverProbes)
         meta.failoverInterval = max(10, prefs.failoverInterval)

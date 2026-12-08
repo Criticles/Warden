@@ -303,7 +303,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     ?? meta.tags[meta.selectedID] ?? ""
                 guard !tag.isEmpty else { continue }
                 let alive: Bool
-                if let port = meta.ports[tag] {
+                if self.xrayLink() != nil {
+                    // Xray-режим: Clash API нет — пробуем через локальный socks Xray.
+                    let result = await Probe.timed(port: XrayTunnel.socksPort, timeout: 10)
+                    alive = result?.ok == true
+                } else if let port = meta.ports[tag] {
                     alive = await Probe.timed(port: port, timeout: 4) != nil
                 } else {
                     // Пробного входа нет (цепочка) — спрашиваем задержку у Clash API.
@@ -335,6 +339,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     TunnelLog.write("связь: проба не прошла (\(name)) — повтор через 10 с")
                 }
                 guard failed >= 2 else { continue }
+
+                // Xray-режим: селектора нет, переключать некому — сообщаем и
+                // предлагаем выбрать другой сервер вручную.
+                if self.xrayLink() != nil {
+                    failed = 0
+                    if Date().timeIntervalSince(networkWarnedAt) > 300 {
+                        networkWarnedAt = Date()
+                        TunnelLog.write("связь: XHTTP-сервер не отвечает — автопереход недоступен (Xray)")
+                        Self.notifyWatchdog(title: "Warden: связь через VPN пропала",
+                                            body: "\(name) не отвечает. XHTTP-серверы не переключаются автоматически — выбери другой сервер",
+                                            tag: tag)
+                    }
+                    continue
+                }
 
                 // Защита от ложных срабатываний: сначала убеждаемся, что сеть
                 // на телефоне вообще есть. Смена сервера при пропавшей сети
@@ -687,9 +705,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     /// Раз в полминуты проверяем, не ожили ли серверы, с которых ушёл сторож.
     /// Уведомляем, только если сервер молчал не меньше десяти минут и ответил дважды подряд.
+    /// Схема возврата: через 10 минут после ухода проверяем сначала прежний
+    /// выбранный сервер, затем пул сторожа по порядку. Первый живой (две пробы
+    /// подряд) — предложение «снова отвечает» в уведомлении, само не переключает.
+    /// Если весь пул молчит — пробуем XHTTP-кандидаты приоритета прямым TCP:
+    /// на белых списках их адрес обычно доступен; живой — предлагаем выбрать
+    /// вручную (раз в 10 минут, без автопереключения).
     private func startRecovery() {
         recoveryTask?.cancel()
         recoveryTask = Task {
+            var xhttpOfferedAt = Date.distantPast
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
                 guard let meta = TunnelMeta.read() else { continue }
@@ -697,8 +722,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let pending = Self.deadSince
                 Self.deadLock.unlock()
                 guard !pending.isEmpty else { continue }
-                for (tag, since) in pending {
-                    guard Date().timeIntervalSince(since) >= 600 else { continue }
+                // Порядок проверки: прежний выбранный сервер, затем пул сторожа.
+                var order: [String] = []
+                if let preferred = meta.tags[meta.selectedID] { order.append(preferred) }
+                for tag in meta.failoverPool where !order.contains(tag) { order.append(tag) }
+                var returnedAny = false
+                for tag in order {
+                    guard let since = pending[tag],
+                          Date().timeIntervalSince(since) >= 600 else { continue }
                     let alive = await Self.isAlive(tag: tag, meta: meta)
                     var returned = false
                     Self.deadLock.lock()
@@ -716,7 +747,22 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     Self.deadLock.unlock()
                     if returned {
                         Self.notifyReturn(name: meta.names[tag] ?? tag, tag: tag)
+                        returnedAny = true
+                        break
                     }
+                }
+                if returnedAny || meta.xrayCandidates.isEmpty { continue }
+                guard Date().timeIntervalSince(xhttpOfferedAt) >= 600 else { continue }
+                for (name, payload) in meta.xrayCandidates {
+                    guard let link = try? VLESSLink.parse(payload) else { continue }
+                    let millis = await TcpPing.measure(host: link.host, port: link.port)
+                    guard let millis else { continue }
+                    xhttpOfferedAt = Date()
+                    TunnelLog.write("возврат: XHTTP «\(name)» доступен (TCP \(millis) мс) — переключение вручную")
+                    Self.notifyWatchdog(title: "Warden: XHTTP-сервер доступен",
+                                        body: "Пул молчит, но «\(name)» пингуется (\(millis) мс). Выбери его в приложении",
+                                        tag: name)
+                    break
                 }
             }
         }
@@ -954,18 +1000,31 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func resolveConfig(options: [String: NSObject]?) throws -> String {
+        // После обновления приложения iOS селит его в новую папку (новый UUID в пути),
+        // а сохранённый конфиг помнит старые абсолютные пути к rule-set'ам — ядро
+        // падает с «no such file». Переписываем старый префикс на актуальный бандл.
+        func fixStaleBundlePaths(_ config: String) -> String {
+            let appRoot = Bundle.main.bundleURL
+                .deletingLastPathComponent()   // .../Warden.app/PlugIns
+                .deletingLastPathComponent()   // .../Warden.app
+            let pattern = "/(?:private/)?var/containers/Bundle/Application/[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]-){11}[0-9A-Fa-f]{12}/Warden\\.app"
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { return config }
+            let range = NSRange(config.startIndex..., in: config)
+            return regex.stringByReplacingMatches(in: config, range: range,
+                                                  withTemplate: appRoot.path)
+        }
         if let inline = options?[Shared.configKey] as? String, !inline.isEmpty {
             TunnelLog.write("config: из options")
-            return quietLog(inline)
+            return quietLog(fixStaleBundlePaths(inline))
         }
         if let stored = (protocolConfiguration as? NETunnelProviderProtocol)?
             .providerConfiguration?[Shared.configKey] as? String, !stored.isEmpty {
             TunnelLog.write("config: из providerConfiguration")
-            return quietLog(stored)
+            return quietLog(fixStaleBundlePaths(stored))
         }
         if let fromDisk = P0Config.loadFromContainer(), !fromDisk.isEmpty {
             TunnelLog.write("config: из App Group")
-            return quietLog(fromDisk)
+            return quietLog(fixStaleBundlePaths(fromDisk))
         }
         TunnelLog.write("config: не найден, беру встроенный P0")
         P0Config.prepareInContainer()

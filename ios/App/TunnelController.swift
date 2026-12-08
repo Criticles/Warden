@@ -117,10 +117,25 @@ final class TunnelController: ObservableObject {
 
     /// Перезапуск с новым конфигом: расширение читает `providerConfiguration` только
     /// при старте, поэтому правку маршрутизации иначе не применить к живому туннелю.
+    ///
+    /// Порядок принципиален: сначала аккуратно гасим сессию и ждём Disconnected,
+    /// и только потом сохраняем новый конфиг. Сохранение на подключённой сессии
+    /// iOS воспринимает как смену конфига и убивает расширение без stopTunnel —
+    /// источник «тихих» перезапусков и умирания нового процесса на полуслове.
     func restart(with config: String) async {
         guard !busy, isActive else { return }
         busy = true
         defer { busy = false }
+        if manager?.connection.status == .connected || manager?.connection.status == .connecting {
+            manager?.isOnDemandEnabled = false
+            manager?.connection.stopVPNTunnel()
+            for _ in 0..<50 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                await reload()
+                if !isConnected && !isConnecting { break }
+            }
+            TunnelLog.write("restart: сессия остановлена, применяю новый конфиг")
+        }
         do {
             guard let manager else { return }
             if let proto = manager.protocolConfiguration as? NETunnelProviderProtocol {
@@ -130,11 +145,8 @@ final class TunnelController: ObservableObject {
                 manager.protocolConfiguration = proto
             }
             try await manager.saveToPreferences()
-            TunnelLog.write("restart: конфиг обновлён, перезапускаю туннель")
-            manager.connection.stopVPNTunnel()
-            // Пауза нужна: iOS не даёт стартовать, пока предыдущая сессия не закрылась.
-            try? await Task.sleep(nanoseconds: 900_000_000)
             try manager.connection.startVPNTunnel()
+            TunnelLog.write("restart: конфиг обновлён, туннель перезапущен")
         } catch {
             TunnelLog.write("restart failed: \(Self.describe(error))")
         }
