@@ -248,11 +248,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // Перебираем только серверы, которые пользователь указал в «Приоритете»:
         // остальные серверы пула сторож не трогает. Пустой список сюда не доходит —
         // оба монитора проверяют его раньше.
-        // Прежде чем уходить, проверяем кандидата напрямую. Если и он не отвечает,
-        // дело почти наверняка не в сервере, а в сети оператора: менять выход
-        // бессмысленно, а перебор списка только рвёт соединения.
+        // Перебираем только серверы, которые пользователь указал в «Приоритете»:
+        // остальные серверы пула сторож не трогает. Пустой список сюда не доходит —
+        // оба монитора проверяют его раньше.
+        // Кандидата проверяем прямым TCP-пингом адреса — как «Пинг все»: на белых
+        // списках и мобильном это стабильно работает, в отличие от полной пробы
+        // через туннель. Не пингуется — пропускаем, живого выбираем.
         for candidate in meta.failoverPool where candidate != current {
-            guard await Self.isAlive(tag: candidate, meta: meta) else { continue }
+            guard await Self.tcpAlive(candidate, meta: meta) else { continue }
             guard await ClashApi.select(tag: candidate, in: meta.selector) else { continue }
             Self.markDead(current)
             _ = await ClashApi.closeConnections(on: current)
@@ -305,7 +308,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let alive: Bool
                 if self.xrayLink() != nil {
                     // Xray-режим: Clash API нет — пробуем через локальный socks Xray.
-                    let result = await Probe.timed(port: XrayTunnel.socksPort, timeout: 10)
+                    let result = await Probe.timed(port: XrayConfig.socksPort, timeout: 10)
                     alive = result?.ok == true
                 } else if let port = meta.ports[tag] {
                     alive = await Probe.timed(port: port, timeout: 4) != nil
@@ -671,6 +674,24 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
             }
         }
+    }
+
+    /// Прямой TCP-пинг адреса сервера — как «Пинг все» в приложении. Две попытки:
+    /// разовый таймаут (радио спит, потеря пакета) не объявляет сервер мёртвым.
+    /// Для UDP-протоколов (Hysteria2, WireGuard) TCP может не пройти — тогда
+    /// проверяем старым способом, полной пробой через ядро.
+    private static func tcpAlive(_ tag: String, meta: TunnelMeta) async -> Bool {
+        guard let endpoint = meta.endpoints[tag] else {
+            return await Self.isAlive(tag: tag, meta: meta)
+        }
+        let parts = endpoint.split(separator: "|")
+        guard parts.count == 2, let port = Int(parts[1]) else {
+            return await Self.isAlive(tag: tag, meta: meta)
+        }
+        let host = String(parts[0])
+        if await TcpPing.measure(host: host, port: port, timeout: 10) != nil { return true }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        return await TcpPing.measure(host: host, port: port, timeout: 10) != nil
     }
 
     /// Сервер отвечает? Сначала полная проба через его вход, иначе задержка через Clash API.

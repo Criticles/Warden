@@ -85,6 +85,15 @@ enum TunnelSetup {
             }
         }
         meta.xrayCandidates = xrayCandidates
+        // Прямые адреса для TCP-пинга кандидатов (расширение не парсит профили).
+        var endpoints: [String: String] = [:]
+        for item in pool {
+            if let tag = built.tags[item.id],
+               let address = ConfigBuilder.serverAddress(item) {
+                endpoints[tag] = address.host + "|" + String(address.port)
+            }
+        }
+        meta.endpoints = endpoints
         meta.failoverEnabled = prefs.autoFailover
         meta.failoverProbes = max(1, prefs.failoverProbes)
         meta.failoverInterval = max(10, prefs.failoverInterval)

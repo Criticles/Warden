@@ -119,6 +119,9 @@ struct TunnelMeta: Codable {
     /// выход на них через селектор (это другое ядро), но может предложить вручную,
     /// если весь sing-box пул молчит (проба адреса прямым TCP).
     var xrayCandidates: [String: String] = [:]
+    /// Адрес сервера (host|port) для прямого TCP-пинга — как «Пинг все»:
+    /// на белых списках и мобильном это то, что стабильно отвечает.
+    var endpoints: [String: String] = [:]
 
     static let fileName = "tunnel-meta.json"
 
