@@ -6,6 +6,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var store: ProfileStore
     @EnvironmentObject private var engine: DevEngine
+    @EnvironmentObject private var tunnel: TunnelController
     @EnvironmentObject private var prefs: Prefs
     @Environment(\.openURL) private var openURL
     @StateObject private var updates = UpdateChecker()
@@ -345,7 +346,8 @@ struct SettingsView: View {
             } label: {
                 SettingsValueRow(icon: "cpu",
                                  title: "Ядра",
-                                 value: engine.running ? "подключено" : "выключено")
+                                 value: tunnel.isActive ? "туннель активен"
+                                        : (engine.running ? "подключено" : "выключено"))
             }
             NavigationLink {
                 LogsView(channel: .core)

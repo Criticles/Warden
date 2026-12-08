@@ -131,6 +131,20 @@ struct NetworkSettingsView: View {
 /// «Ядра»: версии, состояние и журнал. Раньше это лежало прямо в настройках, вместе с кнопкой стопа.
 struct CoreSettingsView: View {
     @EnvironmentObject private var engine: DevEngine
+    @EnvironmentObject private var tunnel: TunnelController
+
+    /// Что показывать в «Состоянии»: ядро в системном туннеле живёт в расширении,
+    /// а не в процессе приложения — DevEngine при этом выключен, и раньше экран
+    /// показывал «выключено», хотя VPN работал.
+    private var stateText: String {
+        if tunnel.isActive { return "туннель · sing-box в расширении" }
+        if engine.running { return "подключено · " + engine.activeCoreName }
+        return "выключено"
+    }
+
+    private var stateColor: Color {
+        (tunnel.isActive || engine.running) ? .green : .secondary
+    }
 
     var body: some View {
         Form {
@@ -148,9 +162,9 @@ struct CoreSettingsView: View {
                 HStack {
                     Text("Состояние")
                     Spacer()
-                    Text(engine.running ? "подключено · " + engine.activeCoreName : "выключено")
+                    Text(stateText)
                         .font(.caption)
-                        .foregroundColor(engine.running ? .green : .secondary)
+                        .foregroundColor(stateColor)
                         .multilineTextAlignment(.trailing)
                 }
             } header: {
