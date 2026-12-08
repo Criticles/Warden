@@ -558,7 +558,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 TunnelLog.write("сторож: серия набрана — проверяю сервер прямым TCP-пингом")
                 guard let current = await ClashApi.selected(in: "proxy") else { continue }
 
-                if await Self.tcpAlive(tag: current, meta: meta) {
+                if await Self.tcpAlive(current, meta: meta) {
                     if !noteLogged {
                         TunnelLog.write("сторож: " + current + " — трафик в одну сторону, сервер отвечает")
                         noteLogged = true
