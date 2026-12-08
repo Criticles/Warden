@@ -914,7 +914,10 @@ enum ConfigBuilder {
             // Уровень warn: расширение пишет журнал в общий контейнер, а info/debug
             // от sing-box давали десятки тысяч строк на сеанс и вытесняли всё остальное.
             "log": ["level": "warn", "timestamp": true],
-            "dns": dnsConfig(detour: selectedEndpointTag).block,
+            // DNS через выход: напрямую из РФ резолверы отдают подменённые адреса
+            // для заблокированных доменов (notion получал фейковые 208.103.161.x),
+            // и соединения в такие IP вечно висят. У WireGuard-эндпоинта свой туннель.
+            "dns": dnsConfig(detour: selectedEndpointTag ?? selectedTag).block,
             "inbounds": inbounds,
             "outbounds": outbounds + [["type": "direct", "tag": "direct"]],
             "route": ["final": selectedTag ?? "direct", "auto_detect_interface": false, "rules": rules],

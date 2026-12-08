@@ -49,7 +49,15 @@ enum RouteCompiler {
     static func finalTag(plan: RoutePlan?, context: Context) -> String? {
         guard let plan else { return nil }
         switch destination(plan.finalTarget, context: context) {
-        case .outbound(let tag): return tag
+        case .outbound(let tag):
+            // Сохранённое «напрямую» не уводит несовпавший трафик мимо туннеля:
+            // действие по умолчанию всегда «через VPN». Иначе зарубежные сервисы,
+            // которых нет в правилах, ходят напрямую и упираются в блокировки —
+            // VPN поднят, а в приложениях «Нет интернета» (Spotify, Apple CDN).
+            if tag == "direct", let selected = context.selectedTag {
+                return selected
+            }
+            return tag
         default: return nil
         }
     }
