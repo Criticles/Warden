@@ -277,6 +277,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let cname = meta.names[candidate] ?? candidate
             guard await Self.tcpAlive(candidate, meta: meta) else {
                 TunnelLog.write("сторож: кандидат «\(cname)» не пингуется (TCP) — пропускаю")
+                Self.notifyWatchdog(title: "Warden: «\(cname)» не доступен",
+                                    body: "Подключиться не удалось — перехожу к следующему из приоритета",
+                                    tag: candidate)
                 continue
             }
             TunnelLog.write("сторож: кандидат «\(cname)» живой (TCP) — переключаюсь")
@@ -329,8 +332,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 guard !tag.isEmpty else { continue }
                 let alive: Bool
                 if self.xrayLink() != nil {
-                    // Xray-режим: Clash API нет — пробуем через локальный socks Xray.
-                    let result = await Probe.timed(port: XrayConfig.socksPort, timeout: 10)
+                    // Xray-режим: Clash API нет — пробуем через http-вход Xray
+                    // (socks не понимает HTTP CONNECT, которым ходит Probe).
+                    let result = await Probe.timed(port: XrayConfig.httpPortBase, timeout: 10)
                     alive = result?.ok == true
                 } else if let port = meta.ports[tag] {
                     alive = await Probe.timed(port: port, timeout: 4) != nil
@@ -574,6 +578,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     TunnelLog.write("сторож: перебор уже идёт — пропускаю ход")
                     continue
                 }
+                // Текущий не ответил TCP — говорим об этом сразу, дальше видно
+                // в уведомлениях, как перебирается приоритет.
+                let currentName = meta.names[current] ?? current
+                Self.notifyWatchdog(title: "Warden: «\(currentName)» не отвечает",
+                                    body: "Трафик уходит, ответа нет — проверяю серверы из «Приоритета»",
+                                    tag: current)
                 let moved = await failoverFromCurrent(meta: meta)
                 await failoverGate.exit()
                 if let moved {

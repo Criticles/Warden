@@ -10,6 +10,19 @@ enum XrayConfig {
     static let socksPort = 7892
     /// Первый порт общего конфига: по одному входу на сервер, как у sing-box в 21000+.
     static let socksPortBase = 7892
+    /// HTTP-входы для проб: Xray-socks не понимает HTTP CONNECT, которым ходит Probe,
+    /// поэтому рядом с каждым socks-входом поднимаем http на 8892+.
+    static let httpPortBase = 8892
+
+    private static func httpInbound(_ index: Int) -> [String: Any] {
+        [
+            "tag": "http-" + String(index),
+            "listen": "127.0.0.1",
+            "port": httpPortBase + index,
+            "protocol": "http",
+            "settings": [:],
+        ]
+    }
 
     /// Общий конфиг: по socks-входу и outbound'у на каждый XHTTP-сервер, правила разводят
     /// вход в свой сервер. Так Xray меряет все свои профили разом, а не перезапуском на каждый.
@@ -21,6 +34,7 @@ enum XrayConfig {
         for (index, entry) in links.enumerated() {
             let port = socksPortBase + index
             let inTag = "socks-" + String(index)
+            let httpTag = "http-" + String(index)
             let outTag = "proxy-" + String(index)
             inbounds.append([
                 "tag": inTag,
@@ -29,9 +43,11 @@ enum XrayConfig {
                 "protocol": "socks",
                 "settings": ["auth": "noauth", "udp": true],
             ])
+            inbounds.append(httpInbound(index))
             outbounds.append(outbound(link: entry.link, tag: outTag))
-            rules.append(["type": "field", "inboundTag": [inTag], "outboundTag": outTag])
-            ports[entry.id] = port
+            rules.append(["type": "field", "inboundTag": [inTag, httpTag], "outboundTag": outTag])
+            // Замер идёт через http-вход: Probe говорит HTTP CONNECT, socks его не понимает.
+            ports[entry.id] = httpPortBase + index
         }
         outbounds.append(["protocol": "freedom", "tag": "direct"])
         let config: [String: Any] = [
@@ -55,7 +71,7 @@ enum XrayConfig {
                 "port": socksPort,
                 "protocol": "socks",
                 "settings": ["auth": "noauth", "udp": true],
-            ]],
+            ], httpInbound(0)],
             "outbounds": [outbound(link: link, tag: "proxy")],
         ]
     }
@@ -71,7 +87,8 @@ enum XrayConfig {
             // туннель — вышла бы петля. Ответы приложения сюда не идут: 53-й порт
             // уходит через прокси правилом ниже.
             "dns": ["servers": ["1.1.1.1", "8.8.8.8"], "queryStrategy": "UseIPv4"],
-            "inbounds": [[
+            "inbounds": [
+            [
                 "tag": "tun-in",
                 "protocol": "tun",
                 "settings": [
@@ -84,7 +101,18 @@ enum XrayConfig {
                     "mtu": mtu,
                 ],
                 "sniffing": ["enabled": true, "destOverride": ["http", "tls", "quic"]],
-            ]],
+            ],
+            // Локальные входы для проб: монитор связи и приложение меряют выход
+            // через http-вход (socks не понимает HTTP CONNECT, которым ходит Probe).
+            httpInbound(0),
+            [
+                "tag": "socks-in",
+                "listen": "127.0.0.1",
+                "port": socksPort,
+                "protocol": "socks",
+                "settings": ["auth": "noauth", "udp": true],
+            ],
+            ],
             // Исходящие сокеты ядро обязано вешать на физический интерфейс,
             // иначе его же пакеты возвращаются в туннель и трафик зацикливается.
             "autoOutboundsInterface": "auto",

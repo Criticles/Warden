@@ -194,6 +194,10 @@ final class DevEngine: ObservableObject {
     /// Локальный прокси активного ядра: sing-box — 7891, Xray — 7892.
     @Published private(set) var proxyPort: Int = ConfigBuilder.inboundPort
 
+    /// Порт для проб: у sing-box тот же mixed-вход, у Xray — http-вход (8892),
+    /// потому что его socks не понимает HTTP CONNECT, которым ходит Probe.
+    @Published private(set) var probePort: Int = ConfigBuilder.inboundPort
+
     var socksAddress: String { "127.0.0.1:\(ConfigBuilder.inboundPort)" }
 
     /// Поднят ли транспорт Turnable (нужно для отчёта по профилям без wgConfig).
@@ -405,6 +409,7 @@ final class DevEngine: ObservableObject {
                               userInfo: [NSLocalizedDescriptionKey: "Xray: \(ns.localizedDescription)"])
             }
             proxyPort = XrayConfig.socksPort
+            probePort = XrayConfig.httpPortBase
             running = true
             lastError = nil
             activeName = profile.name
@@ -454,6 +459,7 @@ final class DevEngine: ObservableObject {
         turnable.stop()
         stopXrayIfIdle()
         proxyPort = ConfigBuilder.inboundPort
+        probePort = proxyPort
         guard let server else {
             running = false
             activeName = nil
@@ -583,7 +589,7 @@ final class DevEngine: ObservableObject {
                 group.addTask {
                     // Ядро только поднялось: входы могут слушать не сразу, поэтому три подхода.
                     for attempt in 0..<3 {
-                        if let result = await Probe.timed(port: port, timeout: 8) {
+                        if let result = await Probe.timed(port: port, timeout: 5) {
                             return (id, result)
                         }
                         if attempt < 2 { try? await Task.sleep(nanoseconds: 700_000_000) }
@@ -653,7 +659,7 @@ final class DevEngine: ObservableObject {
                 // Endpoint-профилям — только IP-литерал, иначе DNS съедает 10 с таймаута.
                 let addressOnly = ConfigBuilder.isEndpointProfile(profile)
                 group.addTask {
-                    (profile.id, await Probe.timed(port: port, timeout: 8, addressOnly: addressOnly))
+                    (profile.id, await Probe.timed(port: port, timeout: 5, addressOnly: addressOnly))
                 }
             }
             for await (id, result) in group {
@@ -661,14 +667,10 @@ final class DevEngine: ObservableObject {
                 guard let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
                 if let result {
                     bulk[row].result = result
-                } else if let tag = liveTags[id] {
-                    // Резерв, если пробный вход почему-то молчит: Clash-задержка. В неё входит
-                    // хендшейк (цифры будут выше), но строка не останется без ответа.
-                    let millis = await ClashApi.delay(tag: tag, url: Self.pingTarget,
-                                                      timeout: Self.probeTimeoutMS)
-                    bulk[row].result = ProbeResult(ok: millis != nil, millis: millis,
-                                                   error: millis == nil ? "нет ответа" : nil)
                 } else {
+                    // Пробный вход не ответил за таймаут — сервер мёртв или сеть вялая.
+                    // Раньше здесь был дубль через Clash-задержку: мёртвый сервер
+                    // держал строку 13–18 секунд, а не 5, как положено.
                     bulk[row].result = ProbeResult(ok: false, error: "нет ответа")
                 }
                 bulk[row].done = true
@@ -730,7 +732,7 @@ final class DevEngine: ObservableObject {
             // а живой отвечает за 1–3 секунды, как и в Throne на ПК.
             let attempt = transport ? transportSec : probeSec
             let deadline = Date().addingTimeInterval(transport ? attempt * 3 : probeSec * 3)
-            var result = await Probe.timed(port: proxyPort, timeout: attempt,
+            var result = await Probe.timed(port: probePort, timeout: attempt,
                                            addressOnly: endpointKind)
                 ?? ProbeResult(ok: false, error: "таймаут проверки")
             while !result.ok, Date() < deadline {
@@ -738,7 +740,7 @@ final class DevEngine: ObservableObject {
                 if cancelRequested || Task.isCancelled { break }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 if cancelRequested || Task.isCancelled { break }
-                result = await Probe.timed(port: proxyPort, timeout: attempt,
+                result = await Probe.timed(port: probePort, timeout: attempt,
                                            addressOnly: endpointKind) ?? result
             }
             bulk[index].result = result
@@ -753,7 +755,7 @@ final class DevEngine: ObservableObject {
     /// Вызывается автоматически после подключения, чтобы карточка сразу показывала выход.
     func probeActive(profile: Profile) async {
         guard running, !transportOnly else { return }
-        let port = proxyPort
+        let port = probePort
         // Для endpoint-профилей — по IP-литералу, без DNS (см. Probe.addressOnly).
         let result = await Probe.timed(port: port,
                                        timeout: max(3.0, Double(Self.probeTimeoutMS) / 1_000),
@@ -784,7 +786,7 @@ final class DevEngine: ObservableObject {
             lastError = "скорость: ядро не слушает \(socksAddress)"
             return
         }
-        let port = proxyPort
+        let port = probePort
         let megabytes = Self.speedMegabytes
 
         guard let download = await Self.download(megabytes: megabytes, port: port) else {

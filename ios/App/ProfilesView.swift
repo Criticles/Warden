@@ -1184,6 +1184,16 @@ struct ProfilesView: View {
     /// Пинг через расширение: у каждого сервера свой пробный вход внутри туннеля,
     /// поэтому замер идёт именно через этот сервер, а не через активный.
     private func tunnelPing(_ profile: Profile) async {
+        // XHTTP-профиль не имеет тега sing-box: меряем через http-вход Xray в
+        // расширении (8892) — он отдаёт выходной IP и страну, как обычная проба.
+        if tunnel.isConnected, profile.kind == .xray,
+           TunnelMeta.read()?.tags[profile.id.uuidString] == nil {
+            engine.markProbing(profile)
+            let seconds = max(5.0, Double(prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5))
+            let result = await Probe.timed(port: XrayConfig.httpPortBase, timeout: seconds)
+            engine.applyProbe(result ?? ProbeResult(ok: false, error: "нет ответа"), for: profile)
+            return
+        }
         guard TunnelMeta.read()?.tags[profile.id.uuidString] != nil else { return }
         engine.markProbing(profile)
         let seconds = prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5
@@ -1305,6 +1315,9 @@ struct ProfilesView: View {
         probeLine = "переключаю туннель на " + profile.name
         TunnelLog.write("переключение: селектор не принял тег — пересобираю туннель на " + profile.name)
         await tunnel.restart(with: config)
+        // Туннель пересобран — сразу меряем выход, иначе карточка остаётся
+        // со страной и IP прежнего сервера.
+        await tunnelPing(profile)
     }
 
     private func connect(_ profile: Profile) async {
