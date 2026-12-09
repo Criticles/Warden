@@ -34,6 +34,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Без фазы поднимались два ядра и два utun в одном процессе.
     private enum TunnelPhase { case idle, starting, started }
     private var phase: TunnelPhase = .idle
+    /// Поколение старта: растёт при каждом startTunnel/stopTunnel/teardownCore.
+    /// Асинхронный блок старта сверяется с ним после каждой паузы — вытесненный
+    /// старт больше не поднимет ядро и мониторы поверх новых.
+    private var startGeneration = 0
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         let buildID = Bundle.main.object(forInfoDictionaryKey: "WardenBuild") as? String
@@ -47,6 +51,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             teardownCore()
         }
         phase = .starting
+        // Поколение старта: любой новый startTunnel/stopTunnel/teardownCore
+        // инвалидирует предыдущий асинхронный блок — иначе старый блок после
+        // вытеснения продолжил бы жить и поднял второе ядро с мониторами.
+        startGeneration += 1
+        let generation = startGeneration
+        var completionDone = false
+        func finish(_ error: Error?) {
+            guard !completionDone else { return }
+            completionDone = true
+            completionHandler(error)
+        }
         // Ядро стартуем на своей очереди. Внутри openTun ждём колбэк
         // setTunnelNetworkSettings, а он приходит на очередь провайдера: если
         // стартовать в ней, получаем взаимную блокировку и «Подключение…» навсегда.
@@ -56,6 +71,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             do {
+                guard self.startGeneration == generation else {
+                    TunnelLog.write("startTunnel: старт вытеснен более новым вызовом — выхожу")
+                    finish(nil)
+                    return
+                }
                 // XHTTP-профили sing-box не умеют: там расширение поднимает Xray,
                 // а sing-box в это время не стартует — в памяти одно ядро.
                 if let link = self.xrayLink(), !link.isEmpty {
@@ -80,8 +100,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     } catch {
                         TunnelLog.write("startService не удался (\(Self.describe(error))), повтор")
                         Thread.sleep(forTimeInterval: 0.5)
+                        guard self.startGeneration == generation else {
+                            TunnelLog.write("startTunnel: старт вытеснен во время паузы — выхожу")
+                            finish(nil)
+                            return
+                        }
                         try self.startService(config: config)
                     }
+                }
+                guard self.startGeneration == generation else {
+                    TunnelLog.write("startTunnel: старт вытеснен перед запуском мониторов — выхожу")
+                    finish(nil)
+                    return
                 }
                 self.startedAt = Date()
                 self.phase = .started
@@ -91,16 +121,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.startRecovery()
                 self.startSignalMonitor()
                 TunnelLog.write("startTunnel: service started, libbox \(LibboxVersion()), память \(Self.footprintMB) МБ")
-                completionHandler(nil)
+                finish(nil)
             } catch {
-                TunnelLog.write("startTunnel: failed — \(error.localizedDescription)")
+                TunnelLog.write("startTunnel: failed — \(Self.describe(error))")
                 self.phase = .idle
-                completionHandler(error)
+                finish(error)
             }
         }
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        startGeneration += 1
         heartbeat?.cancel()
         heartbeat = nil
         statsTimer?.cancel()
@@ -133,6 +164,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func teardownCore() {
         let lived = Int(Date().timeIntervalSince(startedAt))
         TunnelLog.write("рестарт: гашу прошлое ядро и мониторы (работало \(lived) с, память \(Self.footprintMB) МБ)")
+        startGeneration += 1
         heartbeat?.cancel()
         heartbeat = nil
         statsTimer?.cancel()
@@ -159,7 +191,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // По rawValue, а не по именам случаев: часть значений (например, 10 —
         // «заменён новым подключением») в SDK не объявлена и не компилируется.
         switch reason.rawValue {
-        case 0: return "без причины"
+        case 0: return "без причины (так бывает после падения расширения — система перезапустила его сама)"
         case 1: return "выключен пользователем"
         case 2: return "ядро/провайдер упал"
         case 3: return "нет сети"
@@ -513,6 +545,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         watchdogTask = Task {
             var previous: (up: Int64, down: Int64)?
             var streak = 0
+            /// Сколько TCP-проб подряд не ответили: сбрасывается успехом или сменой сервера.
+            var tcpFailures = 0
             /// «Отпечаток» сети на прошлом ходе: смена сети обнуляет серию.
             var lastSignature = Self.networkSignature()
             var noteLogged = false
@@ -560,7 +594,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 guard streak >= max(1, meta.failoverProbes) else { continue }
                 streak = 0
                 TunnelLog.write("сторож: серия набрана — проверяю сервер прямым TCP-пингом")
-                guard let current = await ClashApi.selected(in: "proxy") else { continue }
+                guard let current = await ClashApi.selected(in: meta.selector) else { continue }
 
                 if await Self.tcpAlive(current, meta: meta) {
                     if !noteLogged {
@@ -568,11 +602,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                         noteLogged = true
                     }
                     streak = 0
+                    tcpFailures = 0
                     continue
                 }
-                streak += 1
-                guard streak >= max(1, meta.failoverProbes) else { continue }
-                streak = 0
+                // Счёт неудачных TCP-проб отдельный: после каждой неудачи серия
+                // начинается заново (окна с приёмом её сбрасывают), и без этого
+                // счётчика ретрай мог бы не наступить никогда.
+                tcpFailures += 1
+                guard tcpFailures >= 2 else {
+                    TunnelLog.write("сторож: TCP-пинг не прошёл (\(tcpFailures)/2) — повтор по следующей серии")
+                    continue
+                }
+                tcpFailures = 0
                 // Перебор уже идёт из другого цикла — второй ход пропускаем.
                 guard await failoverGate.tryEnter() else {
                     TunnelLog.write("сторож: перебор уже идёт — пропускаю ход")

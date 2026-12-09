@@ -155,11 +155,25 @@ final class DevEngine: ObservableObject {
         }
     }
 
+    /// Серии замеров из UI (tcpSeries/tunnelSeries): сброс прошлой отмены и флаги
+    /// «идёт замер» — без них после одной «Отмены» пинги молча не делали ничего.
+    func beginSeries() {
+        cancelRequested = false
+        bulkRunning = true
+        probing = true
+    }
+
+    func endSeries() {
+        bulkRunning = false
+        probing = false
+    }
+
     /// Сброс результатов перед новой серией: строки снова с кнопкой «Пинг».
     /// Кэш НЕ трогаем — он хранит «последний известный живой» и им живёт счётчик;
     /// иначе обнуление сразу минус один сервер из «живых».
     func resetResults(for profiles: [Profile]) {
-        bulk.removeAll()
+        let ids = Set(profiles.map(\.id))
+        bulk.removeAll { ids.contains($0.id) }
     }
 
     /// Отмена с кнопки: прерываем задачу замера, её запросы и ядро.

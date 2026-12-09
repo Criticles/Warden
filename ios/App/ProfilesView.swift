@@ -1223,6 +1223,11 @@ struct ProfilesView: View {
 
     /// Серия простых TCP-замеров: без ядра, пачками по настройке параллельности.
     private func tcpSeries(_ targets: [Profile]) async {
+        // Серии через туннель тоже нужен флаг «идёт замер» и сброс прошлой отмены:
+        // иначе после одной «Отмены» все следующие пинги молча не делали ничего,
+        // а кнопка «стоп» не появлялась и серии могли пойти в два потока.
+        engine.beginSeries()
+        defer { engine.endSeries() }
         let limit = prefs.pingConcurrency > 0 ? prefs.pingConcurrency : 8
         var queue = targets
         while !queue.isEmpty && !Task.isCancelled && !engine.isCancelRequested {

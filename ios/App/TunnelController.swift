@@ -126,7 +126,11 @@ final class TunnelController: ObservableObject {
         guard !busy, isActive else { return }
         busy = true
         defer { busy = false }
-        if manager?.connection.status == .connected || manager?.connection.status == .connecting {
+        // Своё плановое отключение не должно выглядеть как падение VPN:
+        // без флага refreshStatus шлёт «VPN отключился» на каждое применение настроек.
+        userStopped = true
+        let status = manager?.connection.status
+        if status == .connected || status == .connecting || status == .reasserting || status == .disconnecting {
             manager?.isOnDemandEnabled = false
             manager?.connection.stopVPNTunnel()
             for _ in 0..<50 {
