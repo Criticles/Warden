@@ -1279,7 +1279,7 @@ final class RuleStore: ObservableObject {
     /// из очереди старта расширения, а не с главного актора.
     nonisolated static func existingPath(forStalePath raw: String) -> String? {
         if FileManager.default.fileExists(atPath: raw) { return raw }
-        let name = (raw as NSString).deletingPathExtension().lastPathComponent
+        let name = raw.deletingPathExtension()
         let base = Shared.containerURL
         var directories: [URL] = []
         if let resource = Bundle.main.resourceURL { directories.append(resource) }
