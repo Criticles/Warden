@@ -937,7 +937,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let appRoot = Bundle.main.bundleURL
                 .deletingLastPathComponent()   // .../Warden.app/PlugIns
                 .deletingLastPathComponent()   // .../Warden.app
-            let pattern = "/(?:private/)?var/containers/Bundle/Application/[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]-){11}[0-9A-Fa-f]{12}/Warden\\.app"
+            let pattern = "/(?:private/)?var/containers/Bundle/Application/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/Warden\\.app"
             guard let regex = try? NSRegularExpression(pattern: pattern) else { return config }
             let range = NSRange(config.startIndex..., in: config)
             let matches = regex.matches(in: config, range: range)
