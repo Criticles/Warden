@@ -1275,14 +1275,16 @@ final class RuleStore: ObservableObject {
     ///
     /// Нужен после обновления приложения: сохранённый конфиг помнит абсолютные
     /// пути (UUID бандла/даты меняются), и расширение падало на каждом старте,
-    /// пока приложение не пересобирало конфиг заново.
-    static func existingPath(forStalePath raw: String) -> String? {
+    /// пока приложение не пересобирало конфиг заново. `nonisolated` — вызывается
+    /// из очереди старта расширения, а не с главного актора.
+    nonisolated static func existingPath(forStalePath raw: String) -> String? {
         if FileManager.default.fileExists(atPath: raw) { return raw }
         let name = (raw as NSString).deletingPathExtension().lastPathComponent
+        let base = Shared.containerURL
         var directories: [URL] = []
         if let resource = Bundle.main.resourceURL { directories.append(resource) }
-        if let rules = rulesDirectory { directories.append(rules) }
-        if let sets = byNameDirectory { directories.append(sets) }
+        if let base { directories.append(base.appendingPathComponent("rules", isDirectory: true)) }
+        if let base { directories.append(base.appendingPathComponent("sets", isDirectory: true)) }
         for directory in directories {
             let candidate = directory.appendingPathComponent(name).path
             if FileManager.default.fileExists(atPath: candidate) { return candidate }
