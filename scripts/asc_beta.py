@@ -101,12 +101,13 @@ def main() -> int:
     print(f"найдена сборка {number}: id={build['id']} "
           f"state={build['attributes'].get('processingState')} "
           f"platform={build['attributes'].get('platform')}")
-    payload = {"data": [{"type": "builds", "id": build["id"]}]}
     # Ресурс бета-сборки «прорастает» в связи группы с задержкой после VALID:
     # API отвечает 404 «There is no resource of type 'builds' with id …»,
-    # хотя сборка в списке есть. Повторяем с паузой, перечитывая свежий id.
+    # хотя сборка в списке есть. Повторяем с паузой, перечитывая свежий id;
+    # запасной путь — POST /v1/buildBetaGroups (тот же смысл, другой эндпоинт).
+    payload = {"data": [{"type": "builds", "id": build["id"]}]}
     status, body = 0, ""
-    for attempt in range(1, 6):
+    for attempt in range(1, 13):
         status, body = asc.call("POST", f"/v1/betaGroups/{group['id']}/relationships/builds", payload)
         if status in (200, 201, 204):
             print(f"сборка {number} добавлена в группу «{group['attributes'].get('name')}»")
@@ -115,12 +116,30 @@ def main() -> int:
         if status == 409:
             print(f"сборка {number} уже в группе «{group['attributes'].get('name')}»")
             return 0
-        if status != 404 or attempt == 12:
+        if status == 404:
+            alt_status, alt_body = asc.call("POST", "/v1/buildBetaGroups", {
+                "data": [{
+                    "type": "buildBetaGroups",
+                    "relationships": {
+                        "build": {"data": {"type": "builds", "id": build["id"]}},
+                        "betaGroup": {"data": {"type": "betaGroups", "id": group["id"]}},
+                    },
+                }]
+            })
+            if alt_status in (200, 201, 204):
+                print(f"сборка {number} добавлена в группу «{group['attributes'].get('name')}» "
+                      f"(через buildBetaGroups)")
+                return 0
+            if alt_status == 409:
+                print(f"сборка {number} уже в группе «{group['attributes'].get('name')}»")
+                return 0
+            print(f"попытка {attempt}: оба эндпоинта не взяли — "
+                  f"relationships {status}, buildBetaGroups {alt_status} — повтор через 30 с")
+        else:
+            print(f"попытка {attempt}: статус {status} — повтор через 30 с")
+        if attempt == 12:
             break
-        print(f"попытка {attempt}: сборка {number} ещё не видна в группе (404) — повтор через 30 с")
         time.sleep(30)
-        if let_fresh := find_build(app, number, 0, valid_only=False):
-            payload = {"data": [{"type": "builds", "id": let_fresh["id"]}]}
     print(f"не удалось добавить сборку {number}: {status} {body}")
     return 1
 
