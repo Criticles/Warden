@@ -439,10 +439,10 @@ private func startWatchdog() {
             guard Date().timeIntervalSince(lastRun) >= gap else { continue }
             lastRun = Date()
 
-            let foreign = await Self.directAlive("8.8.8.8", 53)
-                          || await Self.directAlive("1.1.1.1", 53)
-            let ru = await Self.directAlive("77.88.8.8", 53)
-                    || await Self.directAlive("77.88.8.8", 53)
+            var foreign = await Self.directAlive("8.8.8.8", 53)
+            if !foreign { foreign = await Self.directAlive("1.1.1.1", 53) }
+            var ru = await Self.directAlive("77.88.8.8", 53)
+            if !ru { ru = await Self.directAlive("77.88.8.8", 53) }
             if !foreign && !ru {
                 TunnelLog.write("сторож: ни зарубежного, ни российского доступа — интернета нет")
                 Self.notifyWatchdog(title: "Warden: нет интернета",
