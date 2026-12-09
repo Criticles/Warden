@@ -90,6 +90,7 @@ def main() -> int:
         sys.exit("нужен --build N, --latest или --list")
 
     group = pick_group(app)
+    print(f"группа: {group['id']} «{group['attributes'].get('name')}» app={app}")
     build = find_build(app, None if args.latest else args.build, args.wait,
                        valid_only=args.wait > 0)
     if build is None:
@@ -97,6 +98,9 @@ def main() -> int:
         return 2
 
     number = build["attributes"]["version"]
+    print(f"найдена сборка {number}: id={build['id']} "
+          f"state={build['attributes'].get('processingState')} "
+          f"platform={build['attributes'].get('platform')}")
     payload = {"data": [{"type": "builds", "id": build["id"]}]}
     # Ресурс бета-сборки «прорастает» в связи группы с задержкой после VALID:
     # API отвечает 404 «There is no resource of type 'builds' with id …»,
