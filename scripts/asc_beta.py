@@ -111,7 +111,7 @@ def main() -> int:
         if status == 409:
             print(f"сборка {number} уже в группе «{group['attributes'].get('name')}»")
             return 0
-        if status != 404 or attempt == 5:
+        if status != 404 or attempt == 12:
             break
         print(f"попытка {attempt}: сборка {number} ещё не видна в группе (404) — повтор через 30 с")
         time.sleep(30)
