@@ -95,9 +95,13 @@ struct RootView: View {
                 .tag(2)
             SettingsView()
                 .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
-                // Точка у шестерёнки, когда в TestFlight лежит сборка новее.
-                .badge(updater.newBuild != nil ? "•" : nil)
                 .tag(3)
+        }
+        // Мигающее подчёркивание под «Настройками», когда есть обновление.
+        .overlay(alignment: .bottom) {
+            if updater.newBuild != nil {
+                UpdateUnderline()
+            }
         }
         .environmentObject(store)
         .environmentObject(engine)
@@ -116,10 +120,6 @@ struct RootView: View {
             TrafficSampler.shared.attach(engine: engine, tunnel: tunnel, store: store)
         }
         .accentColor(Theme.accent)
-        .onAppear {
-            // Цвет точки-бейджа на вкладке «Настройки» — в цвет акцента.
-            UITabBarItem.appearance().badgeColor = UIColor(Theme.accent)
-        }
         // Смена акцента перерисовывает интерфейс: цвет берётся из статического Theme,
         // и без нового `.id` открытые экраны остались бы в старом цвете.
         .id(prefs.accentID)
@@ -208,5 +208,36 @@ extension RootView {
         for subscription in store.subscriptions {
             await SubscriptionAlerts.schedule(subscription)
         }
+    }
+}
+
+/// Мигающее подчёркивание под вкладкой «Настройки», когда в TestFlight
+/// лежит сборка новее установленной. Рисуется поверх системной панели:
+/// штатный badge у TabView кастомизировать нельзя, а красная точка выглядит чужо.
+private struct UpdateUnderline: View {
+    /// 4 вкладки: «Настройки» — четвёртая, её центр на 3,5 слота.
+    private let tabIndex: CGFloat = 3
+    private let tabCount: CGFloat = 4
+    @State private var bright = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let slot = geo.size.width / tabCount
+            // Надпись вкладки сидит над домашним индикатором; полоска — сразу
+            // под словом, на нижней кромке панели.
+            let y = geo.size.height - geo.safeAreaInsets.bottom - 6
+            Capsule()
+                .fill(Theme.accent)
+                .frame(width: 30, height: 3)
+                .position(x: slot * (tabIndex + 0.5), y: y)
+                .opacity(bright ? 1 : 0.1)
+                .onAppear {
+                    withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
+                        bright = true
+                    }
+                }
+        }
+        .allowsHitTesting(false)
+        .ignoresSafeArea(edges: .bottom)
     }
 }
