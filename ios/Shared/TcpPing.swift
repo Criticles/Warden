@@ -11,23 +11,32 @@ import Network
 /// WireGuard/AmneziaWG, часть Mieru), TCP-хендшейка нет — там будет «нет ответа».
 enum TcpPing {
     /// Тип интерфейса, через который сейчас есть связь: Wi-Fi или сотовая сеть.
-    static func currentInterfaceType() -> NWInterface.InterfaceType? {
-        let monitor = NWPathMonitor()
-        let queue = DispatchQueue(label: "warden.tcpPing.path")
-        let semaphore = DispatchSemaphore(value: 0)
-        var result: NWInterface.InterfaceType?
-        monitor.pathUpdateHandler = { path in
-            if path.status == .satisfied {
-                if path.usesInterfaceType(.wifi) { result = .wifi }
-                else if path.usesInterfaceType(.cellular) { result = .cellular }
-                else if path.usesInterfaceType(.wiredEthernet) { result = .wiredEthernet }
-            }
-            semaphore.signal()
+    /// Один монитор на процесс: раньше каждый замер поднимал свой монитор,
+    /// блокировал поток семафором на 0,4 с и читал переменную из чужой очереди —
+    /// гонка данных, на которой приложение иногда падало при отмене.
+    private static let pathMonitor = NWPathMonitor()
+    private static let pathQueue = DispatchQueue(label: "warden.tcpPing.path")
+    private static var interfaceType: NWInterface.InterfaceType?
+    private static let interfaceReady = DispatchSemaphore(value: 0)
+    private static let monitorStarted: Bool = {
+        pathMonitor.pathUpdateHandler = { path in
+            guard path.status == .satisfied else { return }
+            if path.usesInterfaceType(.wifi) { interfaceType = .wifi }
+            else if path.usesInterfaceType(.cellular) { interfaceType = .cellular }
+            else if path.usesInterfaceType(.wiredEthernet) { interfaceType = .wiredEthernet }
+            interfaceReady.signal()
         }
-        monitor.start(queue: queue)
-        _ = semaphore.wait(timeout: .now() + 0.4)
-        monitor.cancel()
-        return result
+        pathMonitor.start(queue: pathQueue)
+        return true
+    }()
+
+    static func currentInterfaceType() -> NWInterface.InterfaceType? {
+        _ = monitorStarted
+        // Ждём первого ответа монитора только раз: дальше тип уже в кэше.
+        if interfaceType == nil {
+            _ = interfaceReady.wait(timeout: .now() + 0.4)
+        }
+        return interfaceType
     }
 
     /// Время до установки TCP-соединения, мс. `nil` — не подключились.
