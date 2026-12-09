@@ -215,7 +215,7 @@ enum ConfigBuilder {
             // Раздельный DNS (как у Karing): RU-домены резолвит прямой российский
             // резолвер — локальные узлы CDN и без подмены; остальные — через сервер,
             // иначе заблокированные домены получают фейковые адреса и висят в таймаутах.
-            let dnsDirectSets = ["geosite-ru", "geosite-category-ru", "geoip-ru"]
+            let dnsDirectSets = ["geosite-ru", "geosite-category-ru"]
                 .filter { ruleSetPaths[$0] != nil }
             var used = usedSets
             used.formUnion(dnsDirectSets)
@@ -1008,7 +1008,7 @@ enum ConfigBuilder {
             // Раздельный DNS (как у Karing): RU-домены — прямой российский резолвер
             // (локальные узлы CDN и без подмены адресов), остальные — через сервер,
             // иначе заблокированные домены получают фейковые IP и висят в таймаутах.
-            let dnsDirectSets = ["geosite-ru", "geosite-category-ru", "geoip-ru"]
+            let dnsDirectSets = ["geosite-ru", "geosite-category-ru"]
                 .filter { ruleSetPaths[$0] != nil }
             var usedAll = used
             usedAll.formUnion(dnsDirectSets)
