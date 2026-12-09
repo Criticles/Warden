@@ -631,6 +631,11 @@ final class DevEngine: ObservableObject {
                 break
             }
         }
+        // Ядро, поднятое серией пинга, обязано гаситься на выходе: иначе после
+        // «Пинг всё» из одних параллельных серверов stop() никем не вызывается,
+        // running остаётся true, и кнопка питания показывает включённый VPN.
+        var startedCore = false
+        defer { if startedCore { stop() } }
         if needPool {
             let pool = profiles.filter { Self.singboxKinds.contains($0.kind) }
             guard let anchor = pool.first(where: { $0.id == activeProfileID }) ?? pool.first else {
@@ -638,6 +643,7 @@ final class DevEngine: ObservableObject {
             }
             start(profile: anchor, pool: pool)
             guard running else { return profiles }
+            startedCore = true
         }
 
         // Ждём, пока ядро откроет порты: и основной, и пробные поднимаются вместе.
