@@ -413,6 +413,110 @@ struct ConnectionsView: View {
         return "ничего не запущено — подключитесь на вкладке «Серверы»"
     }
 
+    /// Папки-сервисы: домен соединения → известный сервис. Сопоставление по суффиксу
+    /// домена из метаданных ядра (сниффер или DNS-память). Неизвестное — «Без папки».
+    private static let serviceMap: [(suffix: String, name: String)] = [
+        ("clashroyaleapp.com", "🎮 Clash Royale"),
+        ("supercell.com", "🎮 Clash Royale"),
+        ("supercellid.com", "🎮 Clash Royale"),
+        ("googlevideo.com", "▶️ YouTube"),
+        ("youtube.com", "▶️ YouTube"),
+        ("ytimg.com", "▶️ YouTube"),
+        ("instagram.com", "📸 Instagram"),
+        ("cdninstagram.com", "📸 Instagram"),
+        ("fbcdn.net", "📸 Instagram"),
+        ("whatsapp.net", "💬 WhatsApp"),
+        ("whatsapp.com", "💬 WhatsApp"),
+        ("telegram.org", "📱 Telegram"),
+        ("t.me", "📱 Telegram"),
+        ("apple.com", "🍎 Apple"),
+        ("icloud.com", "🍎 Apple"),
+        ("aaplimg.com", "🍎 Apple"),
+        ("mzstatic.com", "🍎 Apple"),
+        ("github.com", "🐱 GitHub"),
+        ("githubusercontent.com", "🐱 GitHub"),
+        ("openai.com", "💬 OpenAI"),
+        ("netflix.com", "🎥 Netflix"),
+        ("nflxvideo.net", "🎥 Netflix"),
+        ("spotify.com", "🎧 Spotify"),
+        ("scdn.co", "🎧 Spotify"),
+        ("tiktok.com", "🎵 TikTok"),
+        ("tiktokcdn.com", "🎵 TikTok"),
+        ("google.com", "🔎 Google"),
+        ("gstatic.com", "🔎 Google"),
+        ("googleapis.com", "🔎 Google"),
+        ("vk.com", "Ⓜ️ VK"),
+        ("userapi.com", "Ⓜ️ VK"),
+        ("ya.ru", "🔍 Яндекс"),
+        ("yandex.", "🔍 Яндекс"),
+    ]
+
+    /// Сервис соединения по домену; nil — неизвестно, летит в «Без папки».
+    private func serviceName(_ item: ClashApi.Connection) -> String? {
+        var domains: [String] = []
+        let host = item.host.lowercased()
+        if !host.isEmpty { domains.append(host) }
+        if let parsed = parsedRule(item), parsed.attr.contains("domain") {
+            domains.append(parsed.value.lowercased())
+        }
+        for domain in domains {
+            for (suffix, name) in Self.serviceMap where domain.hasSuffix(suffix) {
+                return name
+            }
+        }
+        return nil
+    }
+
+    private struct ServiceBucket: Identifiable {
+        let id: String
+        let name: String
+        /// Есть соединения, ушедшие мимо VPN: папка помечается «direct!».
+        let leaks: Bool
+        let groups: [ConnectionGroup]
+    }
+
+    /// Соединения, разложенные по сервисам. Сервисы — по алфавиту,
+    /// «Без папки» — всегда последней.
+    private var serviceBuckets: [ServiceBucket] {
+        var order: [String] = []
+        var buckets: [String: (leaks: Bool, groups: [ConnectionGroup])] = [:]
+        for group in grouped {
+            let key = serviceName(group.head) ?? "Без папки"
+            if buckets[key] == nil { order.append(key) }
+            var entry = buckets[key] ?? (false, [])
+            let leaked = group.head.outbound == "direct"
+                || group.head.chain.last?.lowercased() == "direct"
+            entry.leaks = entry.leaks || leaked
+            entry.groups.append(group)
+            buckets[key] = entry
+        }
+        let named = order.filter { $0 != "Без папки" }.sorted()
+        if order.contains("Без папки") { named.append("Без папки") }
+        return named.compactMap { key in
+            guard let entry = buckets[key] else { return nil }
+            return ServiceBucket(id: key, name: key, leaks: entry.leaks, groups: entry.groups)
+        }
+    }
+
+    /// Заголовок папки: имя сервиса, счётчик и предупреждение о прямом выходе.
+    private func serviceHeader(_ bucket: ServiceBucket) -> some View {
+        HStack(spacing: 8) {
+            Text(bucket.name)
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if bucket.leaks {
+                Text("direct!")
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(.red)
+            }
+            Text(String(bucket.groups.count))
+                .font(.caption2.monospacedDigit())
+                .foregroundColor(.secondary)
+        }
+        .padding(.vertical, 5)
+    }
+
     private var listSection: some View {
         Section {
             if shown.isEmpty {
@@ -433,7 +537,9 @@ struct ConnectionsView: View {
                     }
                 }
             }
-            ForEach(grouped) { group in
+            ForEach(serviceBuckets) { bucket in
+                serviceHeader(bucket)
+                ForEach(bucket.groups) { group in
                 Button {
                     activeSheet = .detailGroup(group)
                 } label: {
@@ -447,6 +553,7 @@ struct ConnectionsView: View {
                         Label("В правило", systemImage: "arrow.triangle.branch")
                     }
                     .tint(Theme.accent)
+                }
                 }
             }
         } header: {
