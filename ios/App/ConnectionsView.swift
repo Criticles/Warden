@@ -490,7 +490,7 @@ struct ConnectionsView: View {
             entry.groups.append(group)
             buckets[key] = entry
         }
-        let named = order.filter { $0 != "Без папки" }.sorted()
+        var named = order.filter { $0 != "Без папки" }.sorted()
         if order.contains("Без папки") { named.append("Без папки") }
         return named.compactMap { key in
             guard let entry = buckets[key] else { return nil }
