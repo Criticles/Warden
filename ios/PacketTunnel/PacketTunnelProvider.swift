@@ -526,6 +526,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             var noteLogged = false
             /// Сколько серий подряд TCP до сервера проходил, а приёма не было.
             var reachableStreak = 0
+            /// Сколько TCP-проб подряд не ответили: сбрасывается успехом или сменой сервера.
+            var tcpFailures = 0
             var deadReportedAt = Date.distantPast
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
