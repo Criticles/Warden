@@ -1010,16 +1010,64 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // а сохранённый конфиг помнит старые абсолютные пути к rule-set'ам — ядро
         // падает с «no such file». Переписываем старый префикс на актуальный бандл.
         func fixStaleBundlePaths(_ config: String) -> String {
+            // Шаг 1 — смена UUID бандла (обновление приложения).
             let appRoot = Bundle.main.bundleURL
                 .deletingLastPathComponent()   // .../Warden.app/PlugIns
                 .deletingLastPathComponent()   // .../Warden.app
+            // Шаг 2 — любой несуществующий путь rule-set'а: перебазируем на
+            // актуальный бандл/каталог sets по имени файла; если файла нет нигде —
+            // выкидываем набор и его ссылки из правил. Туннель обязан стартовать.
+            guard var root = (try? JSONSerialization.jsonObject(with: Data(config.utf8))) as? [String: Any],
+                  var route = root["route"] as? [String: Any],
+                  let ruleSets = route["rule_set"] as? [[String: Any]] else {
+                return regexRewritten(config, appRoot: appRoot)
+            }
+            var kept: [[String: Any]] = []
+            var keptTags: Set<String> = []
+            var rebased = 0
+            var dropped: [String] = []
+            for var set in ruleSets {
+                guard let tag = set["tag"] as? String else { kept.append(set); continue }
+                let raw = set["path"] as? String ?? ""
+                if let existing = RuleStore.existingPath(forStalePath: raw) {
+                    if existing != raw {
+                        set["path"] = existing
+                        rebased += 1
+                    }
+                    kept.append(set)
+                    keptTags.insert(tag)
+                } else {
+                    dropped.append(tag)
+                }
+            }
+            route["rule_set"] = kept
+            if !dropped.isEmpty {
+                route["rules"] = (route["rules"] as? [[String: Any]] ?? []).compactMap { rule in
+                    guard let refs = rule["rule_set"] as? [String] else { return rule }
+                    let keep = refs.filter { keptTags.contains($0) }
+                    if keep.isEmpty { return nil }
+                    if keep.count == refs.count { return rule }
+                    var copy = rule
+                    copy["rule_set"] = keep
+                    return copy
+                }
+                TunnelLog.write("config: наборы без файла сброшены — " + dropped.joined(separator: ", "))
+            }
+            if rebased > 0 {
+                TunnelLog.write("config: перебазировал \(rebased) rule-set на актуальные пути")
+            }
+            root["route"] = route
+            guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]),
+                  let json = String(data: data, encoding: .utf8) else { return regexRewritten(config, appRoot: appRoot) }
+            return json
+        }
+
+        /// Старый шаг: только замена UUID бандла в строке (оставлен как запасной путь,
+        /// если конфиг не разбирается как JSON).
+        private func regexRewritten(_ config: String, appRoot: URL) -> String {
             let pattern = "/(?:private/)?var/containers/Bundle/Application/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/Warden\\.app"
             guard let regex = try? NSRegularExpression(pattern: pattern) else { return config }
             let range = NSRange(config.startIndex..., in: config)
-            let matches = regex.matches(in: config, range: range)
-            if !matches.isEmpty {
-                TunnelLog.write("config: путь бандла протух — переписал \(matches.count) вхождений на актуальный")
-            }
             return regex.stringByReplacingMatches(in: config, range: range,
                                                   withTemplate: appRoot.path)
         }

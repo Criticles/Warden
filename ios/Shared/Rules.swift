@@ -1116,6 +1116,33 @@ final class RuleStore: ObservableObject {
         }
     }
 
+    /// Для расширения: несуществующий путь rule-set'а → существующий файл
+    /// с тем же именем (бандл, каталог правил или sets/). nil — файла нет нигде.
+    ///
+    /// Нужен после обновления приложения: сохранённый конфиг помнит абсолютные
+    /// пути (UUID бандла/даты меняются), и расширение падало на каждом старте,
+    /// пока приложение не пересобирало конфиг заново.
+    static func existingPath(forStalePath raw: String) -> String? {
+        if FileManager.default.fileExists(atPath: raw) { return raw }
+        let name = (raw as NSString).deletingPathExtension().lastPathComponent
+        var directories: [URL] = []
+        if let resource = Bundle.main.resourceURL { directories.append(resource) }
+        if let rules = rulesDirectory { directories.append(rules) }
+        if let sets = byNameDirectory { directories.append(sets) }
+        for directory in directories {
+            let candidate = directory.appendingPathComponent(name).path
+            if FileManager.default.fileExists(atPath: candidate) { return candidate }
+        }
+        // Файл может лежать с другим расширением (json ↔ srs).
+        for directory in directories {
+            for ext in ["srs", "json"] {
+                let candidate = directory.appendingPathComponent(name + "." + ext).path
+                if FileManager.default.fileExists(atPath: candidate) { return candidate }
+            }
+        }
+        return nil
+    }
+
     /// Каталог наборов, скачанных по имени правила (как это делает Throne на ПК).
     private static var byNameDirectory: URL? {
         guard let base = rulesDirectory else { return nil }
