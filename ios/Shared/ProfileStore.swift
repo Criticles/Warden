@@ -536,7 +536,10 @@ final class ProfileStore: ObservableObject {
         // `wireturn` — профили Throne с WARP-обвязкой, `turnable` — их «сырые» конфиги;
         // без WARP-аккаунта панель отвечает на wireturn 422, тогда берём второй формат.
         // Движка Turnable в сборке нет, но ключи обязаны быть в списке — с пометкой.
-        for format in ["wireturn"] {
+        // Запрос делаем только если протокол включён в настройках: выключенный
+        // тумблер = не искать вообще, а не «найти и выбросить фильтром».
+        if allowedKinds.contains(.wireturn) || allowedKinds.contains(.turnable) {
+            for format in ["wireturn"] {
             guard let turnableURL = Self.withQuery(url, [("format", format)]) else { continue }
             do {
                 // Формат Turnable панель отдаёт клиенту WireTurn — тем же UA, что шлёт
@@ -550,6 +553,7 @@ final class ProfileStore: ObservableObject {
                     // 422 = у этого пользователя нет узлов в этом формате, это не ошибка.
                     problems.append("\(format): \(Self.describe(error))")
                 }
+            }
             }
         }
 
