@@ -155,7 +155,13 @@ struct ProfilesView: View {
     private var aliveCount: Int {
         let map = rowsByID
         var count = 0
-        for profile in visible where map[profile.id]?.result?.ok == true { count += 1 }
+        for profile in visible {
+            let row = map[profile.id]
+            if row?.result?.ok == true { count += 1; continue }
+            // Строка обнулена под замер — сервер ещё не «умер»: считаем по
+            // последнему успешному замеру из кэша, как до нажатия «Пинг».
+            if row?.result == nil, ProbeCache.result(for: profile.id)?.ok == true { count += 1 }
+        }
         return count
     }
 
@@ -1198,6 +1204,7 @@ struct ProfilesView: View {
         engine.markProbing(profile)
         let seconds = prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5
         let result = await TunnelPinger.probe(profile: profile, tunnel: tunnel, timeoutSec: seconds)
+        TunnelLog.write("пинг: \(profile.name) → " + (result.ok ? "\(result.millis ?? 0) мс" : (result.error ?? "нет ответа")))
         engine.applyProbe(result, for: profile)
     }
 
@@ -1551,7 +1558,9 @@ struct ProfilesView: View {
             guard let active = store.selected else { return }
             // Обнуляем только то, что меряем: чужие строки остаются как были.
             engine.resetResults(for: [active])
-            Task { await tcpSeries([active]) }
+            // Меряем через пробный вход туннеля, а не прямым TCP: прямой dial на
+            // адрес сервера из РФ таймаутит (DPI), и живой сервер вылетает из живых.
+            Task { await tunnelPing(active) }
             return
         }
         // Новая серия — старые результаты долой: в списке снова кнопки «Пинг».
