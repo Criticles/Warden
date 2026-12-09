@@ -371,7 +371,7 @@ final class Prefs: ObservableObject {
         tunStack = TUNStack(rawValue: defaults.string(forKey: "prefs.tunStack") ?? "") ?? .gvisor
         let storedMTU = defaults.integer(forKey: "prefs.tunMTU")
         tunMTU = storedMTU == 0 ? 1420 : storedMTU
-        ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? true
+        ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? false
         notifyExpiry = defaults.object(forKey: "prefs.notifyExpiry") as? Bool ?? true
         // Прежний дефолт был http:// — ядро такие адреса в Clash-задержке игнорирует,
         // поэтому у тех, кто настройку не менял, подменяем на рабочий https-адрес.

@@ -33,7 +33,14 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
         if options.getAutoRoute() {
             // В libbox нет getDNSMode: ядро отдаёт один адрес DNS-хайджека (адрес TUN + 1).
             if let dnsIterator = try? options.getDNSServerAddress(), dnsIterator.hasNext() {
-                settings.dnsSettings = NEDNSSettings(servers: [dnsIterator.next()])
+                let dns = NEDNSSettings(servers: [dnsIterator.next()])
+                // Пустое имя в matchDomains делает этот резолвер основным для всех
+                // доменов (как в sing-box-for-apple). Без этого iOS может параллельно
+                // спрашивать DNS оператора/роутера и получать от него подменённые или
+                // заблокированные адреса — приложения иногда пишут «Нет интернета».
+                dns.matchDomains = [""]
+                dns.matchDomainsNoSearch = true
+                settings.dnsSettings = dns
             }
 
             // IPv4

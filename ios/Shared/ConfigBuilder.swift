@@ -345,7 +345,7 @@ enum ConfigBuilder {
         let storedMTU = defaults.integer(forKey: "prefs.tunMTU")
         let mtu = storedMTU == 0 ? 1420 : storedMTU
         let stack = defaults.string(forKey: "prefs.tunStack") ?? "gvisor"
-        let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? true
+        let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? false
         var addresses = ["172.19.0.1/30"]
         if ipv6 { addresses.append("fdfe:dcba:9876::1/126") }
 
@@ -436,10 +436,28 @@ enum ConfigBuilder {
             config["inbounds"] = inbounds
         }
 
+        forceIPv4DNSIfNoV6(&config)
         guard let out = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
               let text = String(data: out, encoding: .utf8)
         else { throw BuildError.encodingFailed }
         return (text, built.tags, selector, built.probePorts, built.xrayPorts)
+    }
+
+    /// Если у туннеля нет IPv6-адреса, DNS обязан отвечать только IPv4.
+    ///
+    /// Иначе приложение получает AAAA-запись (Instagram, Spotify, весь Meta и Google
+    /// двухстековые), а маршрута IPv6 в туннель нет — пакет уходит в обход VPN через
+    /// сеть оператора, где он блокируется или теряется. Итог: «Нет интернета» при
+    /// живом VPN, а соседние приложения без IPv6 работают. С `ipv4_only` ядро на AAAA
+    /// отвечает пустым ответом, и приложение идёт по IPv4 через туннель.
+    private static func forceIPv4DNSIfNoV6(_ config: inout [String: Any]) {
+        guard let inbounds = config["inbounds"] as? [[String: Any]],
+              let tun = inbounds.first(where: { ($0["tag"] as? String) == "tun-in" }),
+              let address = tun["address"] as? [String],
+              !address.contains(where: { $0.contains(":") }),
+              var dns = config["dns"] as? [String: Any] else { return }
+        dns["strategy"] = "ipv4_only"
+        config["dns"] = dns
     }
 
     /// Привязывает исходящие сокеты конфига к физическому интерфейсу.
@@ -492,7 +510,7 @@ enum ConfigBuilder {
         let storedMTU = defaults.integer(forKey: "prefs.tunMTU")
         let mtu = storedMTU == 0 ? 1420 : storedMTU
         let stack = defaults.string(forKey: "prefs.tunStack") ?? "gvisor"
-        let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? true
+        let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? false
 
         var addresses = ["172.19.0.1/30"]
         if ipv6 { addresses.append("fdfe:dcba:9876::1/126") }
@@ -510,6 +528,7 @@ enum ConfigBuilder {
         // всё равно не достучаться (свой сетевой стек у процесса расширения).
         config.removeValue(forKey: "experimental")
 
+        forceIPv4DNSIfNoV6(&config)
         guard let out = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
               let text = String(data: out, encoding: .utf8)
         else { throw BuildError.encodingFailed }
@@ -530,7 +549,7 @@ enum ConfigBuilder {
         let storedMTU = defaults.integer(forKey: "prefs.tunMTU")
         let mtu = storedMTU == 0 ? 1420 : storedMTU
         let stack = defaults.string(forKey: "prefs.tunStack") ?? "gvisor"
-        let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? true
+        let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? false
 
         var addresses = ["172.19.0.1/30"]
         if ipv6, ipv6Available(for: exit, in: config) {
@@ -589,6 +608,7 @@ enum ConfigBuilder {
         }
         config["route"] = route
 
+        forceIPv4DNSIfNoV6(&config)
         guard let out = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
               let text = String(data: out, encoding: .utf8)
         else { throw BuildError.encodingFailed }
