@@ -34,6 +34,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Без фазы поднимались два ядра и два utun в одном процессе.
     private enum TunnelPhase { case idle, starting, started }
     private var phase: TunnelPhase = .idle
+    /// Поколение старта: растёт при каждом startTunnel/stopTunnel/teardownCore.
+    /// Асинхронный блок старта сверяется с ним после каждой паузы — вытесненный
+    /// старт больше не поднимет ядро и мониторы поверх новых.
+    private var startGeneration = 0
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         let buildID = Bundle.main.object(forInfoDictionaryKey: "WardenBuild") as? String
