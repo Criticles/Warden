@@ -1064,7 +1064,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
         /// Старый шаг: только замена UUID бандла в строке (оставлен как запасной путь,
         /// если конфиг не разбирается как JSON).
-        private func regexRewritten(_ config: String, appRoot: URL) -> String {
+        func regexRewritten(_ config: String, appRoot: URL) -> String {
             let pattern = "/(?:private/)?var/containers/Bundle/Application/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/Warden\\.app"
             guard let regex = try? NSRegularExpression(pattern: pattern) else { return config }
             let range = NSRange(config.startIndex..., in: config)
