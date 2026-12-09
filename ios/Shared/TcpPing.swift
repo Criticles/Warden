@@ -16,22 +16,14 @@ enum TcpPing {
     /// гонка данных, на которой приложение иногда падало при отмене.
     private static let pathMonitor = NWPathMonitor()
     private static let pathQueue = DispatchQueue(label: "warden.tcpPing.path")
-    /// Доступ к interfaceType — только через lock: пишется из pathQueue,
-    /// читается из любых задач (в том числе параллельных замеров).
-    private static let typeLock = NSLock()
     private static var interfaceType: NWInterface.InterfaceType?
     private static let interfaceReady = DispatchSemaphore(value: 0)
     private static let monitorStarted: Bool = {
         pathMonitor.pathUpdateHandler = { path in
-            typeLock.lock()
-            if path.status == .satisfied {
-                if path.usesInterfaceType(.wifi) { interfaceType = .wifi }
-                else if path.usesInterfaceType(.cellular) { interfaceType = .cellular }
-                else if path.usesInterfaceType(.wiredEthernet) { interfaceType = .wiredEthernet }
-            }
-            typeLock.unlock()
-            // Сигналим на каждом апдейте: если первый пришёл «сети нет»,
-            // ожидающий замер не должен висеть полные 0,4 секунды.
+            guard path.status == .satisfied else { return }
+            if path.usesInterfaceType(.wifi) { interfaceType = .wifi }
+            else if path.usesInterfaceType(.cellular) { interfaceType = .cellular }
+            else if path.usesInterfaceType(.wiredEthernet) { interfaceType = .wiredEthernet }
             interfaceReady.signal()
         }
         pathMonitor.start(queue: pathQueue)
@@ -41,17 +33,10 @@ enum TcpPing {
     static func currentInterfaceType() -> NWInterface.InterfaceType? {
         _ = monitorStarted
         // Ждём первого ответа монитора только раз: дальше тип уже в кэше.
-        typeLock.lock()
-        let cached = interfaceType
-        typeLock.unlock()
-        if cached == nil {
+        if interfaceType == nil {
             _ = interfaceReady.wait(timeout: .now() + 0.4)
-            typeLock.lock()
-            let value = interfaceType
-            typeLock.unlock()
-            return value
         }
-        return cached
+        return interfaceType
     }
 
     /// Время до установки TCP-соединения, мс. `nil` — не подключились.

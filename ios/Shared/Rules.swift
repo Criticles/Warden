@@ -932,11 +932,7 @@ final class RuleStore: ObservableObject {
         // или выхода в «Быстрых правилах» делала их активными и меняла маршрут.
         savePlans()
         // Туннель читает конфиг только при старте: сообщаем, что его пора перезапустить.
-        // Только для активного/служебного профиля: правка выключенного плана
-        // конфиг не меняет, и лишний рестарт туннеля не нужен.
-        if updated.id == activePlanID || updated.isSystem {
-            NotificationCenter.default.post(name: .wardenConfigDirty, object: nil)
-        }
+        NotificationCenter.default.post(name: .wardenConfigDirty, object: nil)
     }
 
     func activate(_ id: UUID) {

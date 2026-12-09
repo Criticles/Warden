@@ -238,9 +238,7 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
             }
         }
         monitor.start(queue: DispatchQueue.global(qos: .utility))
-        // Таймаут обязателен: известный кейс iOS — первый path не приходит,
-        // и без таймаута старт libbox блокируется навсегда («Подключение…»).
-        _ = semaphore.wait(timeout: .now() + 10)
+        semaphore.wait()
     }
 
     func closeDefaultInterfaceMonitor(_: LibboxInterfaceUpdateListenerProtocol?) throws {

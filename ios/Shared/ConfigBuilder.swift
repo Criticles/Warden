@@ -215,7 +215,7 @@ enum ConfigBuilder {
             // Раздельный DNS (как у Karing): RU-домены резолвит прямой российский
             // резолвер — локальные узлы CDN и без подмены; остальные — через сервер,
             // иначе заблокированные домены получают фейковые адреса и висят в таймаутах.
-            let dnsDirectSets = ["geosite-ru", "geosite-category-ru"]
+            let dnsDirectSets = ["geosite-ru", "geosite-category-ru", "geoip-ru"]
                 .filter { ruleSetPaths[$0] != nil }
             var used = usedSets
             used.formUnion(dnsDirectSets)
@@ -227,10 +227,8 @@ enum ConfigBuilder {
             // Набор, чей файл не скачан, ядро не примет: «rule-set not found» на старте.
             // Такие ссылки вырезаем — правило без них просто не сработает, зато ядро
             // поднимется, а не упадёт целиком из-за одного отсутствующего набора.
-            // Раньше здесь фильтровался пустой route["rules"] и все собранные правила
-            // выбрасывались — маршрутизация в одиночном конфиге молча не работала.
             let allowed = Set(defs.compactMap { $0["tag"] as? String })
-            route["rules"] = allRules.compactMap { rule in
+            route["rules"] = (route["rules"] as? [[String: Any]] ?? []).compactMap { rule in
                 guard let refs = rule["rule_set"] as? [String] else { return rule }
                 let keep = refs.filter { allowed.contains($0) }
                 if keep.isEmpty { return nil }
@@ -241,19 +239,13 @@ enum ConfigBuilder {
             config["route"] = route
 
             // Раздельный DNS: RU-домены — прямой резолвер, остальные — через сервер.
-            // Правила добавляем только при живом dns-remote (он есть, когда DNS
-            // детурится через сервер); иначе не трогаем final вовсе.
-            if var dns = config["dns"] as? [String: Any],
-               (dns["servers"] as? [[String: Any]])?.contains(where: { ($0["tag"] as? String) == "dns-remote" }) == true {
+            if var dns = config["dns"] as? [String: Any] {
                 var servers = (dns["servers"] as? [[String: Any]]) ?? []
-                // dns-direct — российский резолвер напрямую: его UDP-диал обязан
-                // идти в обход туннеля, иначе получится петля.
-                servers.append(["type": "udp", "server": "77.88.8.8", "tag": "dns-direct",
-                                "detour": "direct"])
+                servers.append(["type": "udp", "server": "77.88.8.8", "tag": "dns-direct"])
                 dns["servers"] = servers
+                dns["final"] = "dns-remote"
                 if !dnsDirectSets.isEmpty {
                     dns["rules"] = [["rule_set": dnsDirectSets, "server": "dns-direct"]]
-                    dns["final"] = "dns-remote"
                 }
                 config["dns"] = dns
             }
@@ -979,7 +971,7 @@ enum ConfigBuilder {
             // Раздельный DNS (как у Karing): RU-домены — прямой российский резолвер
             // (локальные узлы CDN и без подмены адресов), остальные — через сервер,
             // иначе заблокированные домены получают фейковые IP и висят в таймаутах.
-            let dnsDirectSets = ["geosite-ru", "geosite-category-ru"]
+            let dnsDirectSets = ["geosite-ru", "geosite-category-ru", "geoip-ru"]
                 .filter { ruleSetPaths[$0] != nil }
             var usedAll = used
             usedAll.formUnion(dnsDirectSets)
@@ -1003,20 +995,16 @@ enum ConfigBuilder {
             route["rules"] = safe
             config["route"] = route
 
-            // Раздельный DNS: RU-домены — прямой резолвер, остальные — через сервер.
-            // Правила добавляем только при живом dns-remote (он есть, когда DNS
-            // детурится через сервер); иначе не трогаем final вовсе.
-            if var dns = config["dns"] as? [String: Any],
-               (dns["servers"] as? [[String: Any]])?.contains(where: { ($0["tag"] as? String) == "dns-remote" }) == true {
+            // Раздельный DNS (как у Karing): RU-домены — прямой российский резолвер
+            // (локальные узлы CDN и без подмены адресов), остальные — через сервер,
+            // иначе заблокированные домены получают фейковые IP и висят в таймаутах.
+            if var dns = config["dns"] as? [String: Any] {
                 var servers = (dns["servers"] as? [[String: Any]]) ?? []
-                // dns-direct — российский резолвер напрямую: его UDP-диал обязан
-                // идти в обход туннеля, иначе получится петля.
-                servers.append(["type": "udp", "server": "77.88.8.8", "tag": "dns-direct",
-                                "detour": "direct"])
+                servers.append(["type": "udp", "server": "77.88.8.8", "tag": "dns-direct"])
                 dns["servers"] = servers
+                dns["final"] = "dns-remote"
                 if !dnsDirectSets.isEmpty {
                     dns["rules"] = [["rule_set": dnsDirectSets, "server": "dns-direct"]]
-                    dns["final"] = "dns-remote"
                 }
                 config["dns"] = dns
             }

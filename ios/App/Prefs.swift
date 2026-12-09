@@ -166,10 +166,8 @@ final class Prefs: ObservableObject {
         didSet { defaults.set(autoFastest, forKey: "prefs.autoFastest") }
     }
     /// Финальный outbound: куда идёт всё, что не поймало ни одно правило.
-    /// Сохраняется, но не применяется: действие по умолчанию жёстко «через VPN»
-    /// (preferenceLayer), поэтому туннель из-за него не перезапускаем.
     @Published var finalAction: RuleAction {
-        didSet { defaults.set(finalAction.rawValue, forKey: "prefs.finalAction") }
+        didSet { defaults.set(finalAction.rawValue, forKey: "prefs.finalAction"); notifyConfigDirty() }
     }
     @Published var dnsMode: DNSMode {
         didSet { defaults.set(dnsMode.rawValue, forKey: "prefs.dnsMode") }
