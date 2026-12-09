@@ -6,6 +6,43 @@ import Foundation
 /// только tcp/ws/grpc/quic. Xray поднимается рядом с sing-box (оба линкуются в Libbox) и
 /// слушает собственный socks-инбаунд на 127.0.0.1:7892 — через него идёт проверка.
 enum XrayConfig {
+    /// Порт первого socks-входа helper'а: по одному на XHTTP-сервер, как в Throne.
+    static let helperPortBase = 10808
+
+    /// Конфиг helper'а «как в Throne»: по socks-входу на каждый XHTTP-сервер пула,
+    /// правило разводит вход в свой outbound. sing-box ходит в эти входы
+    /// (socks-outbound'ы пула), helper передаёт трафик в VLESS XHTTP.
+    static func helperConfig(links: [String: String], ports: [String: Int]) -> String {
+        var inbounds: [[String: Any]] = []
+        var outbounds: [[String: Any]] = []
+        var rules: [[String: Any]] = []
+        for tag in links.keys.sorted() {
+            guard let port = ports[tag],
+                  let parsed = try? VLESSLink.parse(links[tag] ?? "")
+            else { continue }
+            let inTag = "helper-" + tag
+            let outTag = "helper-out-" + tag
+            inbounds.append([
+                "tag": inTag,
+                "listen": "127.0.0.1",
+                "port": port,
+                "protocol": "socks",
+                "settings": ["auth": "noauth", "udp": true],
+            ])
+            outbounds.append(outbound(link: parsed, tag: outTag))
+            rules.append(["type": "field", "inboundTag": [inTag], "outboundTag": outTag])
+        }
+        let config: [String: Any] = [
+            "log": ["loglevel": "warning"],
+            "inbounds": inbounds,
+            "outbounds": outbounds,
+            "routing": ["rules": rules],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else { return "{}" }
+        return json
+    }
+
     /// Локальный socks-порт Xray. Не пересекается с mixed-инбаундом sing-box (7891).
     static let socksPort = 7892
     /// Первый порт общего конфига: по одному входу на сервер, как у sing-box в 21000+.

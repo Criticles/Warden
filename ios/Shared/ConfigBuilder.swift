@@ -333,7 +333,7 @@ enum ConfigBuilder {
     static func tunnelConfig(profiles: [Profile], selected: Profile,
                              plan: RoutePlan? = nil, quickPlan: RoutePlan? = nil,
                              ruleSetPaths: [String: String] = [:],
-                             chainEntries: [UUID: UUID] = [:]) throws -> (json: String, tags: [UUID: String], selector: String, probePorts: [UUID: Int]) {
+                             chainEntries: [UUID: UUID] = [:]) throws -> (json: String, tags: [UUID: String], selector: String, probePorts: [UUID: Int], xrayPorts: [UUID: Int]) {
         let built = try buildLive(profiles: profiles, selected: selected, plan: plan,
                                   quickPlan: quickPlan, ruleSetPaths: ruleSetPaths,
                                   chainEntries: chainEntries)
@@ -439,7 +439,7 @@ enum ConfigBuilder {
         guard let out = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
               let text = String(data: out, encoding: .utf8)
         else { throw BuildError.encodingFailed }
-        return (text, built.tags, selector, built.probePorts)
+        return (text, built.tags, selector, built.probePorts, built.xrayPorts)
     }
 
     /// Привязывает исходящие сокеты конфига к физическому интерфейсу.
@@ -771,7 +771,7 @@ enum ConfigBuilder {
     static func buildLive(profiles: [Profile], selected: Profile?, plan: RoutePlan? = nil,
                           quickPlan: RoutePlan? = nil,
                           ruleSetPaths: [String: String] = [:],
-                          chainEntries: [UUID: UUID] = [:]) throws -> (json: String, tags: [UUID: String], probePorts: [UUID: Int]) {
+                          chainEntries: [UUID: UUID] = [:]) throws -> (json: String, tags: [UUID: String], probePorts: [UUID: Int], xrayPorts: [UUID: Int]) {
         var outbounds: [[String: Any]] = []
         var endpoints: [[String: Any]] = []
         var tags: [UUID: String] = [:]
@@ -781,6 +781,9 @@ enum ConfigBuilder {
         /// Кого можно проверить своим инбаундом: в route.rules[].outbound называют и outbound,
         /// и endpoint, поэтому у каждого сервера (включая WireGuard) свой пробный вход.
         var probeable: [(id: UUID, tag: String)] = []
+        /// XHTTP-серверы: их outbound — socks на локальный Xray-helper (как в Throne).
+        var xrayPorts: [UUID: Int] = [:]
+        var xrayIndex = 0
 
         for profile in profiles {
             let tag = "s\(tags.count)"
@@ -878,6 +881,20 @@ enum ConfigBuilder {
                 if !entry.outbounds.isEmpty || !entry.endpoints.isEmpty {
                     probeable.append((profile.id, tag))
                 }
+            case .xray:
+                // Как в Throne: XHTTP-сервер — это socks-outbound на локальный
+                // Xray-helper, который и разговаривает с сервером по VLESS XHTTP.
+                // Селектор, Clash API и сторож видят его как обычный outbound —
+                // никакого отдельного ядра и «слепого» режима.
+                outbounds.append([
+                    "type": "socks",
+                    "tag": tag,
+                    "server": "127.0.0.1",
+                    "server_port": XrayConfig.helperPortBase + xrayIndex,
+                ])
+                xrayPorts[profile.id] = XrayConfig.helperPortBase + xrayIndex
+                xrayIndex += 1
+                probeable.append((profile.id, tag))
             default:
                 continue
             }
@@ -1013,7 +1030,7 @@ enum ConfigBuilder {
         guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8)
         else { throw BuildError.encodingFailed }
-        return (json, tags, probePorts)
+        return (json, tags, probePorts, xrayPorts)
     }
 
     /// Один конфиг со всеми серверами сразу — для параллельного пинга через Clash API.
@@ -1446,7 +1463,7 @@ enum ConfigBuilder {
     /// Адрес сервера для простого TCP-замера: хост и порт, без транспорта.
     static func serverAddress(_ profile: Profile) -> (host: String, port: Int)? {
         switch profile.kind {
-        case .vless:
+        case .vless, .xray:
             guard let link = try? VLESSLink.parse(profile.payload) else { return nil }
             return (link.host, link.port)
         case .vmess:

@@ -1118,20 +1118,9 @@ struct ProfilesView: View {
                 + "; их правила пропущены")
         }
         tunnelProblem = nil
-        // Xray (XHTTP) поднимает само расширение, на своём ядре: sing-box такой
-        // транспорт не умеет, а держать два ядра в памяти расширение не может.
-        if profile.kind == .xray {
-            await tunnel.toggleXray(link: profile.payload)
-            for _ in 0..<40 {
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                if tunnel.isConnected { return true }
-                // Расширение умеет падать за секунду — не держим пользователя 20 с в «Подключении».
-                if tunnel.lastTunnelError() != nil { break }
-            }
-            if tunnel.isConnected || tunnel.isConnecting { return true }
-            tunnelProblem = tunnel.lastTunnelError() ?? "Xray не поднялся. Подробности — в журнале."
-            return false
-        }
+        // XHTTP-сервер больше не исключение: prepare включает его в пул как
+        // socks-outbound на Xray-helper расширения (как в Throne), поэтому путь
+        // тот же, что и для обычных серверов.
         if tunnel.isConnected, let tag = TunnelMeta.read()?.tags[profile.id.uuidString] {
             if await tunnel.switchServer(tag: tag) { return true }
         }

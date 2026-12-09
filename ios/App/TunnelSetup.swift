@@ -32,7 +32,11 @@ enum TunnelSetup {
         // Пул туннеля: выбранный сервер + приоритет (пул сторожа). Все серверы подписки
         // сюда не кладём — каждый outbound и пробный вход ест память расширения.
         var pool = [profile]
-        let capable = store.profiles.filter { ConfigBuilder.poolableKinds.contains($0.kind) }
+        // XHTTP-серверы теперь тоже в пуле: как в Throne, их outbound — socks на
+        // локальный Xray-helper, и селектор/сторож видят их как обычные серверы.
+        let capable = store.profiles.filter {
+            ConfigBuilder.poolableKinds.contains($0.kind) || $0.kind == .xray
+        }
         for id in PriorityStore.shared.order {
             guard let next = capable.first(where: { $0.id == id }), next.id != profile.id else { continue }
             pool.append(next)
@@ -50,6 +54,14 @@ enum TunnelSetup {
         else { return nil }
 
         var meta = TunnelMeta()
+        // XHTTP-серверы: расширение по этим мапам поднимает Xray-helper (socks-входы),
+        // sing-box ходит в них socks-outbound'ами (см. buildLive, case .xray).
+        for (id, port) in built.xrayPorts {
+            guard let tag = built.tags[id],
+                  let item = pool.first(where: { $0.id == id }) else { continue }
+            meta.xhttpPorts[tag] = port
+            meta.xhttpLinks[tag] = item.payload
+        }
         meta.selectedID = profile.id.uuidString
         meta.selector = built.selector
         meta.tags = built.tags.reduce(into: [String: String]()) { result, pair in

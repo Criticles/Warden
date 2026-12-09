@@ -56,32 +56,37 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             do {
-                // XHTTP-профили sing-box не умеют: там расширение поднимает Xray,
-                // а sing-box в это время не стартует — в памяти одно ядро.
-                if let link = self.xrayLink(), !link.isEmpty {
-                    // Любая ошибка в этом режиме оставляет маршруты «всё в туннель»:
-                    // если их не снять, телефон остаётся без интернета, хотя VPN «не подключён».
-                    do {
-                        let opened = try XrayTunnel.open(provider: self)
-                        _ = try XrayTunnel.start(link: link, fd: opened.fd, interfaceName: opened.name)
-                    } catch {
-                        XrayTunnel.reset(provider: self)
-                        throw error
+                guard self.startGeneration == generation else {
+                    TunnelLog.write("startTunnel: старт вытеснен более новым вызовом — выхожу")
+                    finish(nil)
+                    return
+                }
+                // XHTTP-серверы пула обслуживает Xray-helper (socks-входы, как в
+                // Throne): поднимаем его до sing-box, чтобы селектор сразу мог
+                // переключиться на любой сервер, включая CDN.
+                self.startXrayHelper()
+                try self.setupCore()
+                let config = try self.resolveConfig(options: options)
+                self.lastConfig = config
+                // Первый старт иногда срывается на гонке за портом Clash API
+                // (ядро приложения гасится не мгновенно). Одна повторная попытка
+                // через полсекунды снимает этот сбой — туннель не падает.
+                do {
+                    try self.startService(config: config)
+                } catch {
+                    TunnelLog.write("startService не удался (\(Self.describe(error))), повтор")
+                    Thread.sleep(forTimeInterval: 0.5)
+                    guard self.startGeneration == generation else {
+                        TunnelLog.write("startTunnel: старт вытеснен во время паузы — выхожу")
+                        finish(nil)
+                        return
                     }
-                } else {
-                    try self.setupCore()
-                    let config = try self.resolveConfig(options: options)
-                    self.lastConfig = config
-                    // Первый старт иногда срывается на гонке за портом Clash API
-                    // (ядро приложения гасится не мгновенно). Одна повторная попытка
-                    // через полсекунды снимает этот сбой — туннель не падает.
-                    do {
-                        try self.startService(config: config)
-                    } catch {
-                        TunnelLog.write("startService не удался (\(Self.describe(error))), повтор")
-                        Thread.sleep(forTimeInterval: 0.5)
-                        try self.startService(config: config)
-                    }
+                    try self.startService(config: config)
+                }
+                guard self.startGeneration == generation else {
+                    TunnelLog.write("startTunnel: старт вытеснен перед запуском мониторов — выхожу")
+                    finish(nil)
+                    return
                 }
                 self.startedAt = Date()
                 self.phase = .started
@@ -91,11 +96,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.startRecovery()
                 self.startSignalMonitor()
                 TunnelLog.write("startTunnel: service started, libbox \(LibboxVersion()), память \(Self.footprintMB) МБ")
-                completionHandler(nil)
+                finish(nil)
             } catch {
-                TunnelLog.write("startTunnel: failed — \(error.localizedDescription)")
+                TunnelLog.write("startTunnel: failed — \(Self.describe(error))")
                 self.phase = .idle
-                completionHandler(error)
+                finish(error)
             }
         }
     }
@@ -339,12 +344,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     ?? meta.tags[meta.selectedID] ?? ""
                 guard !tag.isEmpty else { continue }
                 let alive: Bool
-                if self.xrayLink() != nil {
-                    // Xray-режим: Clash API нет — пробуем через http-вход Xray
-                    // (socks не понимает HTTP CONNECT, которым ходит Probe).
-                    let result = await Probe.timed(port: XrayConfig.httpPortBase, timeout: 10)
-                    alive = result?.ok == true
-                } else if let port = meta.ports[tag] {
+                if let port = meta.ports[tag] {
                     alive = await Probe.timed(port: port, timeout: 10) != nil
                 } else {
                     // Пробного входа нет (цепочка) — спрашиваем задержку у Clash API.
@@ -371,20 +371,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     TunnelLog.write("связь: проба не прошла (\(name)) — повтор через 10 с")
                 }
                 guard failed >= 2 else { continue }
-
-                // Xray-режим: селектора нет, переключать некому — сообщаем и
-                // предлагаем выбрать другой сервер вручную.
-                if self.xrayLink() != nil {
-                    failed = 0
-                    if Date().timeIntervalSince(networkWarnedAt) > 300 {
-                        networkWarnedAt = Date()
-                        TunnelLog.write("связь: XHTTP-сервер не отвечает — автопереход недоступен (Xray)")
-                        Self.notifyWatchdog(title: "Warden: связь через VPN пропала",
-                                            body: "\(name) не отвечает. XHTTP-серверы не переключаются автоматически — выбери другой сервер",
-                                            tag: tag)
-                    }
-                    continue
-                }
 
                 // Защита от ложных срабатываний: сначала убеждаемся, что сеть
                 // на телефоне вообще есть. Смена сервера при пропавшей сети
@@ -545,10 +531,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 guard Date().timeIntervalSince(lastNetChangeAt) >= 15,
                       Date().timeIntervalSince(startedAt) >= 15 else { continue }
 
-                // Xray-режим: Clash API нет, селектора нет — судить не по чему,
-                // а «сервер не отвечает» уже сообщает монитор связи.
-                if self.xrayLink() != nil { previous = nil; streak = 0; continue }
-                // Нет физической сети — трафик «в одну сторону» ничего не доказывает.
+                // Xray-режима больше нет: XHTTP-сервер — обычный outbound пула
+                // (socks на локальный Xray-helper), сторож судит по нему как по всем.
                 guard Self.hasPhysicalNetwork() else { previous = nil; streak = 0; continue }
 
                 // Судим только по трафику выбранного сервера: RU-правила идут direct
@@ -972,6 +956,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let stored = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration
         guard (stored?[Shared.coreKey] as? String) == "xray" else { return nil }
         return stored?[Shared.xrayLinkKey] as? String
+    }
+
+    /// Xray-helper для XHTTP-серверов пула: socks-входы, в которые ходит sing-box.
+    /// Без helper'а эти outbound'ы не подключаются (sing-box не умеет XHTTP).
+    private func startXrayHelper() {
+        guard let meta = TunnelMeta.read(), !meta.xhttpLinks.isEmpty else { return }
+        let config = XrayConfig.helperConfig(links: meta.xhttpLinks, ports: meta.xhttpPorts)
+        if XrayTunnel.startHelper(config: config) {
+            TunnelLog.write("xray helper: поднят, XHTTP-серверов \(meta.xhttpLinks.count)")
+        }
     }
 
     /// Уровень журнала ядра в расширении всегда `warn`.

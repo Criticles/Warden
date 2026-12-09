@@ -163,6 +163,20 @@ enum XrayTunnel {
         return true
     }
 
+    /// Запуск helper'а: socks-входы для XHTTP-серверов пула (как в Throne).
+    /// Повторный вызов не создаёт второй экземпляр.
+    static func startHelper(config: String) -> Bool {
+        guard !LibboxXrayIsRunning() else { return true }
+        LibboxXraySetLogSink(XrayTunnelLogSink.shared)
+        var error: NSError?
+        let ok = LibboxXrayStart(config, &error)
+        guard ok else {
+            TunnelLog.write("xray helper: не поднялся — \(error?.localizedDescription ?? "без текста")")
+            return false
+        }
+        return true
+    }
+
     static func stop() {
         guard LibboxXrayIsRunning() else { return }
         var error: NSError?

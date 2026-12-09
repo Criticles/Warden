@@ -118,6 +118,11 @@ struct TunnelMeta: Codable {
     /// Адрес сервера (host|port) для прямого TCP-пинга — как «Пинг все»:
     /// на белых списках и мобильном это то, что стабильно отвечает.
     var endpoints: [String: String] = [:]
+    /// XHTTP-серверы пула «как в Throne»: tag → порт socks-входа Xray-helper'а
+    /// и tag → ссылка профиля. sing-box ходит в helper через socks-outbound,
+    /// поэтому сторож, селектор и Clash API видят XHTTP как обычный сервер.
+    var xhttpPorts: [String: Int] = [:]
+    var xhttpLinks: [String: String] = [:]
 
     static let fileName = "tunnel-meta.json"
 
