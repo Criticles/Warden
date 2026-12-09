@@ -99,6 +99,7 @@ enum TunnelSetup {
         meta.failoverEnabled = prefs.autoFailover
         meta.failoverProbes = max(1, prefs.failoverProbes)
         meta.failoverInterval = max(10, prefs.failoverInterval)
+        meta.failoverRecheck = max(1, prefs.failoverRecheck) * 60
         TunnelMeta.write(meta)
         TunnelLog.write("туннель: пул \(pool.count) серверов, селектор \(built.selector)")
         let poolNames = pool.compactMap { built.tags[$0.id].flatMap { meta.names[$0] } }
@@ -115,6 +116,7 @@ enum TunnelSetup {
         meta.failoverEnabled = prefs.autoFailover
         meta.failoverProbes = max(1, prefs.failoverProbes)
         meta.failoverInterval = max(10, prefs.failoverInterval)
+        meta.failoverRecheck = max(1, prefs.failoverRecheck) * 60
         TunnelMeta.write(meta)
     }
 

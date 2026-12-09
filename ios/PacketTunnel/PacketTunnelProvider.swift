@@ -530,11 +530,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             /// Сколько TCP-проб подряд не ответили: сбрасывается успехом или сменой сервера.
             var tcpFailures = 0
             var deadReportedAt = Date.distantPast
-            /// Последний момент с исходящим трафиком и состояние режима тишины:
-            /// без трафика трафик-судья слеп, судим активными пробами (раз в минуту).
-            var lastTrafficAt = Date()
-            var lastIdleProbeAt = Date.distantPast
-            var idleProbeFails = 0
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard let meta = TunnelMeta.read(), meta.failoverEnabled,
@@ -579,56 +574,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     reachableStreak = 0
                     continue
                 }
-                // Тишина в отправке: по трафику судить не о чем. Но мёртвый сервер
-                // тоже молчит — после долгой тишины переходим на активные пробы
-                // (раз в минуту, две неудачи подряд = смерть сервера). Иначе сторож
-                // слепнет ночью и в простое: «сервер упал, пока ты не серфил».
+                // Тишина в отправке: ничего не требуется — судить не о чем.
                 if sent == 0 {
                     streak = 0
-                    let silence = Date().timeIntervalSince(lastTrafficAt)
-                    guard silence >= 180,
-                          Date().timeIntervalSince(lastIdleProbeAt) >= 60 else { continue }
-                    lastIdleProbeAt = Date()
-                    let currentName = meta.names[current] ?? current
-                    let alive: Bool
-                    if let port = meta.ports[current] {
-                        alive = await Probe.timed(port: port, timeout: 10) != nil
-                    } else {
-                        let millis = await ClashApi.delay(tag: current,
-                                                          url: "https://www.cloudflare.com/cdn-cgi/trace",
-                                                          timeout: 5_000)
-                        alive = millis != nil
-                    }
-                    if alive {
-                        if idleProbeFails > 0 {
-                            TunnelLog.write("сторож: тишина без трафика — проба сервера прошла")
-                        }
-                        idleProbeFails = 0
-                        continue
-                    }
-                    idleProbeFails += 1
-                    TunnelLog.write("сторож: тишина \(Int(silence) / 60) мин, проба не прошла (\(idleProbeFails)/2)")
-                    guard idleProbeFails >= 2 else { continue }
-                    idleProbeFails = 0
-                    lastTrafficAt = Date() // после перебора не сразу снова долбим
-                    guard await failoverGate.tryEnter() else {
-                        TunnelLog.write("сторож: перебор уже идёт — пропускаю ход")
-                        continue
-                    }
-                    Self.notifyWatchdog(title: "Warden: «\(currentName)» не отвечает",
-                                        body: "Трафика долго не было, проба не проходит — проверяю серверы из «Приоритета»",
-                                        tag: current)
-                    let moved = await failoverFromCurrent(meta: meta)
-                    await failoverGate.exit()
-                    if let moved {
-                        TunnelLog.write("сторож: " + moved.from + " не отвечает — переключился на " + moved.to)
-                        Self.notifyWatchdog(title: "Warden: смена сервера",
-                                            body: "\(moved.from) не отвечает — переключился на \(moved.to)")
-                        noteLogged = false
-                    }
                     continue
                 }
-                lastTrafficAt = Date()
                 streak += 1
                 if streak == 1 {
                     TunnelLog.write("сторож: ↑\(sent) ↓0 Б — односторонний трафик, серия 1/\(max(1, meta.failoverProbes))")
@@ -781,7 +731,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 var returnedAny = false
                 for tag in order {
                     guard let since = pending[tag],
-                          Date().timeIntervalSince(since) >= 600 else { continue }
+                          Date().timeIntervalSince(since) >= TimeInterval(meta.failoverRecheck) else { continue }
                     let alive = await Self.isAlive(tag: tag, meta: meta)
                     var returned = false
                     Self.deadLock.lock()

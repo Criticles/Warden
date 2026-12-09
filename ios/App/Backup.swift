@@ -217,15 +217,23 @@ struct PriorityView: View {
                         Text(String(prefs.failoverInterval) + " с").foregroundColor(.secondary)
                     }
                 }
+                Stepper(value: $prefs.failoverRecheck, in: 1...60) {
+                    HStack {
+                        Text("Перепроверять упавшие каждые")
+                        Spacer()
+                        Text(String(prefs.failoverRecheck) + " мин").foregroundColor(.secondary)
+                    }
+                }
             } header: {
                 Text("Условия")
             } footer: {
-                Text("Проверка идёт через активный сервер, подключение при этом не перезапускается. Пока идёт серия пинга, сторож спит.")
+                Text("Проверка идёт через активный сервер, подключение при этом не перезапускается. Пока идёт серия пинга, сторож спит. Упавшие серверы перепроверяются по таймеру: ожил — предложим вернуться, сами не переключаем.")
             }
         }
         .listStyle(.insetGrouped)
         .onChange(of: prefs.failoverProbes) { _ in TunnelSetup.syncFailover(prefs: prefs) }
         .onChange(of: prefs.failoverInterval) { _ in TunnelSetup.syncFailover(prefs: prefs) }
+        .onChange(of: prefs.failoverRecheck) { _ in TunnelSetup.syncFailover(prefs: prefs) }
         .onChange(of: priority.order) { order in TunnelSetup.syncPriority(order: order) }
         .onAppear {
             // Призраки удалённых подписок: на появлении экрана вычищаем их

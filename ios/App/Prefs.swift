@@ -226,6 +226,10 @@ final class Prefs: ObservableObject {
     @Published var failoverInterval: Int {
         didSet { defaults.set(failoverInterval, forKey: "prefs.failoverInterval") }
     }
+    /// Раз в сколько минут перепроверять упавшие серверы, чтобы предложить возврат.
+    @Published var failoverRecheck: Int {
+        didSet { defaults.set(failoverRecheck, forKey: "prefs.failoverRecheck") }
+    }
     /// Подробный журнал транспорта Turnable: профили, ответы VK, отпечаток браузера.
     /// По умолчанию выключен — в отладке видно лишнее (в том числе параметры конфигурации).
     @Published var coreDebug: Bool {
@@ -337,6 +341,7 @@ final class Prefs: ObservableObject {
         failoverProbes = defaults.object(forKey: "prefs.failoverProbes") as? Int ?? 3
         coreDebug = defaults.object(forKey: "prefs.coreDebug") as? Bool ?? false
         failoverInterval = defaults.object(forKey: "prefs.failoverInterval") as? Int ?? 10
+        failoverRecheck = defaults.object(forKey: "prefs.failoverRecheck") as? Int ?? 10
         notifyTunnelDrop = defaults.object(forKey: "prefs.notifyTunnelDrop") as? Bool ?? true
         menuStyle = MenuStyle(rawValue: defaults.string(forKey: "prefs.menuStyle") ?? "") ?? .tabs
         // В палитре осталось два цвета. Всё, что сохранено раньше (синий, зелёный,

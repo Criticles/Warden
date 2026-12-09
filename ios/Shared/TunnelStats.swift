@@ -110,6 +110,8 @@ struct TunnelMeta: Codable {
     var failoverEnabled = false
     var failoverProbes = 3
     var failoverInterval = 10
+    /// Раз в сколько секунд перепроверять упавшие серверы (цикл возврата).
+    var failoverRecheck = 600
     /// Теги серверов в порядке приоритета: первый — самый желанный.
     var priority: [String] = []
     /// Из кого сторож выбирает замену: только серверы, указанные пользователем
