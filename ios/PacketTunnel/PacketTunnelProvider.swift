@@ -47,6 +47,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             teardownCore()
         }
         phase = .starting
+        // Поколение старта: любой новый startTunnel/stopTunnel/teardownCore
+        // инвалидирует предыдущий асинхронный блок — иначе старый блок после
+        // вытеснения продолжил бы жить и поднял второе ядро с мониторами.
+        startGeneration += 1
+        let generation = startGeneration
+        var completionDone = false
+        func finish(_ error: Error?) {
+            guard !completionDone else { return }
+            completionDone = true
+            completionHandler(error)
+        }
         // Ядро стартуем на своей очереди. Внутри openTun ждём колбэк
         // setTunnelNetworkSettings, а он приходит на очередь провайдера: если
         // стартовать в ней, получаем взаимную блокировку и «Подключение…» навсегда.
