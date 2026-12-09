@@ -41,6 +41,15 @@ final class PriorityStore: ObservableObject {
         save()
     }
 
+    /// Убрать записи о несуществующих серверах: после удаления подписки их UUID
+    /// оставались в списке, счётчик показывал «4 шт.», а внутри был пустой список.
+    func prune(to existing: Set<UUID>) {
+        let alive = order.filter { existing.contains($0) }
+        guard alive != order else { return }
+        order = alive
+        save()
+    }
+
     /// Следующий сервер после текущего: если текущего нет в списке — первый из списка.
     func next(after active: UUID?) -> UUID? {
         guard !order.isEmpty else { return nil }

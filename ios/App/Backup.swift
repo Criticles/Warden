@@ -227,6 +227,11 @@ struct PriorityView: View {
         .onChange(of: prefs.failoverProbes) { _ in TunnelSetup.syncFailover(prefs: prefs) }
         .onChange(of: prefs.failoverInterval) { _ in TunnelSetup.syncFailover(prefs: prefs) }
         .onChange(of: priority.order) { order in TunnelSetup.syncPriority(order: order) }
+        .onAppear {
+            // Призраки удалённых подписок: на появлении экрана вычищаем их
+            // из хранилища, чтобы счётчик «N шт.» и перебор были честными.
+            priority.prune(to: Set(store.profiles.map(\.id)))
+        }
         .navigationTitle("Приоритет серверов")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

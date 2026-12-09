@@ -195,9 +195,14 @@ struct SettingsView: View {
             NavigationLink {
                 PriorityView()
             } label: {
+                // Считаем только существующие серверы: после удаления подписки
+                // в списке остаются «призраки», и счётчик врал («2 шт.» при пустом списке).
+                let alive = priority.order.filter { id in
+                    store.profiles.contains(where: { $0.id == id })
+                }
                 SettingsValueRow(icon: "list.number",
                                  title: "Приоритет серверов",
-                                 value: String(priority.order.count) + " шт.")
+                                 value: "\(alive.count) шт.")
             }
         } header: {
             Text("Отказоустойчивость")
