@@ -117,6 +117,21 @@ def main() -> int:
             print(f"сборка {number} уже в группе «{group['attributes'].get('name')}»")
             return 0
         if status == 404:
+            # Диагностика: существует ли сборка как ресурс вообще.
+            get_status, get_body = asc.call("GET", f"/v1/builds/{build['id']}")
+            print(f"проверка GET /v1/builds/{build['id']}: {get_status}")
+            if attempt >= 3:
+                # Совет владельца: выгрузить из группы то, что там лежит, и
+                # попробовать прикрепить заново — группа может «залипнуть».
+                g_status, g_body = asc.call("GET", f"/v1/betaGroups/{group['id']}/builds?limit=50")
+                if g_status == 200:
+                    inside = [b["id"] for b in g_body.get("data", [])]
+                    if inside:
+                        print(f"в группе сейчас: {len(inside)} сборок — выгружаю и пробую заново")
+                        del_status, del_body = asc.call(
+                            "DELETE", f"/v1/betaGroups/{group['id']}/relationships/builds",
+                            {"data": [{"type": "builds", "id": bid} for bid in inside]})
+                        print(f"выгрузка: {del_status}")
             alt_status, alt_body = asc.call("POST", "/v1/buildBetaGroups", {
                 "data": [{
                     "type": "buildBetaGroups",
