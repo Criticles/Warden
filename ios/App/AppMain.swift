@@ -253,9 +253,10 @@ private struct UpdateUnderline: View {
     var body: some View {
         GeometryReader { geo in
             let slot = geo.size.width / tabCount
-            // Надпись вкладки сидит над домашним индикатором; полоска — сразу
-            // под словом, на нижней кромке панели.
-            let y = geo.size.height - geo.safeAreaInsets.bottom - 6
+            // Надпись вкладки сидит у нижней кромки панели; полоска — сразу
+            // под словом. Без ignoresSafeArea: отсчёт от края панели,
+            // а не от края экрана (иначе полоска уезжала в домашний индикатор).
+            let y = geo.size.height - 10
             Capsule()
                 .fill(Theme.accent)
                 .frame(width: 30, height: 3)
@@ -268,6 +269,5 @@ private struct UpdateUnderline: View {
                 }
         }
         .allowsHitTesting(false)
-        .ignoresSafeArea(edges: .bottom)
     }
 }

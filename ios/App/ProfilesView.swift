@@ -1206,7 +1206,10 @@ struct ProfilesView: View {
             return
         }
         if tunnel.isConnected {
-            Task { await tcpSeries([profile]) }
+            // Через пробный вход туннеля — замер идёт тем путём, которым ты
+            // реально пользуешься. Прямой TCP на адрес сервера врёт: CDN-фронтинг
+            // (SE) напрямую из РФ не отвечает, а через туннель работает.
+            Task { await tunnelPing(profile) }
         } else {
             engine.runCheck(profile: profile)
         }
