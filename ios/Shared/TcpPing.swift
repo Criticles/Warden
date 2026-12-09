@@ -47,11 +47,12 @@ enum TcpPing {
 
         let parameters = NWParameters.tcp
         parameters.prohibitExpensivePaths = false
-        if let type = currentInterfaceType() {
-            // Привязка к физическому типу: utun относится к «other», поэтому
-            // соединение уходит мимо туннеля, даже когда VPN поднят.
-            parameters.requiredInterfaceType = type
-        }
+        parameters.prohibitConstrainedPaths = false
+        // utun (туннель) и loopback относятся к типу «other»: запрещаем его, а не
+        // привязываемся к закэшированному Wi-Fi/сотовой. Кэш монитора устаревает
+        // при смене сети, и requiredInterfaceType на несуществующий интерфейс давал
+        // ложное «нет ответа» именно в тот момент, когда сторож решает, жив ли сервер.
+        parameters.prohibitedInterfaceTypes = [.other]
         let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: parameters)
 
         return await withCheckedContinuation { continuation in

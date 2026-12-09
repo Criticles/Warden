@@ -54,12 +54,18 @@ enum LibboxBoot {
         options.tempPath = temp.path
         options.logMaxLines = 2000
         options.debug = debug
-        options.commandServerSecret = ""
+        // Loopback на iOS общий для всех приложений: с пустым секретом любое из них
+        // могло ходить в gRPC command server. Клиентов libbox в проекте нет
+        // (приложение говорит с ядром через Clash API), так что секрет ничего не ломает.
+        options.commandServerSecret = ClashSecret.value
         options.commandServerListenPort = port
         // OOM-killer форка: жёсткий memory limit для Go + агрессивный GC.
         // Без него Go растёт свободно, расширение долетает до ~50 МБ —
         // потолка iOS — и убивается молча, без stopTunnel (перезапуски «вечно»).
-        // 40 МБ — с запасом ниже лимита убийцы: GC подрежет пики сам.
+        // Важно: в режиме NetworkExtension убийца форка использует собственный
+        // фиксированный лимит 50 МБ и срабатывает с запасом 5 МБ (≈45 МБ):
+        // освобождает память, затем сбрасывает сеть и закрывает все соединения.
+        // Значение ниже влияет только на мягкий предел GC (GOMEMLIMIT ≈ 30 МБ).
         options.oomKillerEnabled = true
         options.oomMemoryLimit = 40 * 1024 * 1024
 

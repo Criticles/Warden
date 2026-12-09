@@ -61,9 +61,17 @@ enum ClashApi {
 
     /// Один и тот же отказ не повторяем чаще раза в минуту: журнал расширения короткий.
     private static var lastLog: (text: String, at: Date)?
+    /// Вызывается из нескольких задач сразу (статистика, сторож, пробы) — без замка
+    /// это гонка данных на статической переменной.
+    private static let logLock = NSLock()
     private static func logOnce(_ text: String) {
-        if let lastLog, lastLog.text == text, Date().timeIntervalSince(lastLog.at) < 60 { return }
+        logLock.lock()
+        if let lastLog, lastLog.text == text, Date().timeIntervalSince(lastLog.at) < 60 {
+            logLock.unlock()
+            return
+        }
         lastLog = (text, Date())
+        logLock.unlock()
         TunnelLog.write(text)
     }
 
@@ -85,9 +93,12 @@ enum ClashApi {
             URLQueryItem(name: "url", value: target),
             URLQueryItem(name: "timeout", value: String(timeout)),
         ]
-        guard let url = components.url,
-              let answer = await json(request(url))
-        else { return nil }
+        guard let url = components.url else { return nil }
+        // Общий таймаут сессии — 10 с, а ядро вправе ждать `timeout` мс: без своего
+        // лимита запрос с таймаутом дольше 10 с обрывался раньше ответа ядра.
+        var req = request(url)
+        req.timeoutInterval = max(10, Double(timeout) / 1000 + 3)
+        guard let answer = await json(req) else { return nil }
         if let delay = answer["delay"] as? Int, delay > 0 { return delay }
         if let delay = answer["delay"] as? Double, delay > 0 { return Int(delay) }
         return nil
@@ -193,14 +204,47 @@ enum ClashApi {
         await snapshot().list
     }
 
+    /// Только итоги трафика — без разбора списка соединений.
+    ///
+    /// Сторожу нужны два числа раз в две секунды. Полный снимок строит дерево объектов
+    /// на каждое соединение — в расширении с лимитом ~50 МБ это лишние пики памяти.
+    /// `nil` — Clash API не ответил: это не «нулевой трафик», и судить по такому
+    /// ответу о состоянии сервера нельзя.
+    static func totals() async -> Totals? {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/connections") else { return nil }
+        do {
+            let (data, response) = try await session.data(for: request(url))
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            guard code == 200 else {
+                logOnce("clash api: ответ \(code) на /connections")
+                return nil
+            }
+            let payload = try JSONDecoder().decode(TotalsPayload.self, from: data)
+            guard let down = payload.downloadTotal, let up = payload.uploadTotal else {
+                logOnce("clash api: в ответе нет итогов трафика")
+                return nil
+            }
+            return Totals(download: Int64(down), upload: Int64(up))
+        } catch {
+            logOnce("clash api: итоги — \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// Только два нужных поля: остальное декодер пропускает, не создавая объектов.
+    private struct TotalsPayload: Decodable {
+        let downloadTotal: Double?
+        let uploadTotal: Double?
+    }
+
     /// Список соединений и накопленный трафик за один запрос.
     static func snapshot() async -> (list: [Connection], totals: Totals) {
         guard let url = URL(string: "http://127.0.0.1:\(port)/connections") else {
             return ([], Totals())
         }
-        guard let answer = await json(request(url)),
-              let list = answer["connections"] as? [[String: Any]]
-        else { return ([], Totals()) }
+        // `connections` бывает `null`, когда соединений нет: это пустой список, а не отказ.
+        guard let answer = await json(request(url)) else { return ([], Totals()) }
+        let list = answer["connections"] as? [[String: Any]] ?? []
 
         let totals = Totals(download: int64Value(answer["downloadTotal"]),
                             upload: int64Value(answer["uploadTotal"]))

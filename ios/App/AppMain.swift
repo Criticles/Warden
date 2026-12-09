@@ -79,7 +79,12 @@ struct RootView: View {
                                                rules: rules, prefs: prefs) else { return }
         configPending = false
         TunnelLog.write("настройки: применяю изменения (\(reason))")
+        // Свёрнутое приложение система усыпляет через секунды: без фоновой задачи
+        // перезапуск мог оборваться между остановкой и стартом, и VPN оставался выключенным.
+        let background = BackgroundTaskBox()
+        background.begin()
         await tunnel.restart(with: config)
+        background.end()
     }
 
     private var tabs: some View {
@@ -142,6 +147,9 @@ struct RootView: View {
                 Task { await updater.checkBuild() }
                 return
             }
+            // `.inactive` — это шторка уведомлений, Control Center, системный диалог:
+            // приложение остаётся на экране, и перезапускать туннель под руками незачем.
+            guard phase == .background else { return }
             Task { await applyPendingConfig(reason: "приложение свернули") }
         }
         .onChange(of: notifications.pendingTag) { tag in
@@ -187,6 +195,25 @@ struct RootView: View {
     }
 }
 
+/// Фоновая задача на время перезапуска туннеля: держит приложение живым, пока
+/// не пройдут и остановка, и повторный старт.
+@MainActor
+private final class BackgroundTaskBox {
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+
+    func begin() {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "warden.restart") { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
+    }
+}
+
 extension RootView {
     /// Автоподключение: если включено и сервер выбран, поднимаем системный туннель
     /// с реальным конфигом. В LiveContainer расширения нет — там запуск не пройдёт,
@@ -195,7 +222,10 @@ extension RootView {
         // Сначала спрашиваем систему: локальный флаг устаревает, пока приложение
         // не работало, и автоподключение поднимало второй туннель поверх живого.
         await tunnel.reload()
-        guard prefs.autoConnect, !tunnel.isConnected, let profile = store.selected else { return }
+        // Выключенный вручную VPN автоподключение не трогает — до следующего явного включения.
+        guard prefs.autoConnect, !TunnelController.userDisabled,
+              !tunnel.isConnected, !tunnel.isConnecting,
+              let profile = store.selected else { return }
         guard let config = TunnelSetup.prepare(selected: profile, store: store, rules: rules, prefs: prefs) else { return }
         TunnelLog.write("autoConnect: \(profile.name)")
         await tunnel.toggle(config: config)

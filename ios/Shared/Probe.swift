@@ -107,6 +107,9 @@ enum Probe {
         configuration.timeoutIntervalForRequest = 12
         configuration.connectionProxyDictionary = proxySettings(port: port)
         let session = URLSession(configuration: configuration)
+        // Без invalidate сессия и её соединение с локальным входом жили до выгрузки процесса:
+        // на мёртвых серверах такие пробы шли серией и копили память и дескрипторы расширения.
+        defer { session.invalidateAndCancel() }
         let clock = Date()
         do {
             let (data, response) = try await session.data(from: url)
@@ -191,6 +194,9 @@ enum Probe {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.connectionProxyDictionary = proxySettings(port: port)
         let session = URLSession(configuration: configuration)
+        // Выход по провалу прогрева раньше оставлял сессию живой — а провал и есть
+        // типичный исход для мёртвого сервера.
+        defer { session.invalidateAndCancel() }
 
         // Прогрев: поднимаем туннель и TLS. Его время в замер не входит.
         guard (try? await session.data(from: url)) != nil else { return nil }
@@ -220,6 +226,7 @@ enum Probe {
         // mixed-инбаунд понимает и HTTP CONNECT, и SOCKS5; через HTTP-прокси CFNetwork надёжнее.
         configuration.connectionProxyDictionary = proxySettings(port: port)
         let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
         do {
             let (data, response) = try await session.data(from: url)
             let status = (response as? HTTPURLResponse)?.statusCode ?? -1

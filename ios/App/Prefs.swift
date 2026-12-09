@@ -299,7 +299,10 @@ final class Prefs: ObservableObject {
     init() {
         routingMode = RoutingMode(rawValue: defaults.string(forKey: "prefs.routing") ?? "") ?? .rules
         autoConnect = defaults.object(forKey: "prefs.autoConnect") as? Bool ?? true
-        keepConnected = defaults.object(forKey: "prefs.keepConnected") as? Bool ?? true
+        // По умолчанию выключено — как и в TunnelController.prepareManager: раньше тумблер
+        // показывал «вкл», а on-demand при этом не включался (или включался после первого
+        // захода в настройки), и поведение расходилось с интерфейсом.
+        keepConnected = defaults.object(forKey: "prefs.keepConnected") as? Bool ?? false
         bypassLocalNetwork = defaults.object(forKey: "prefs.bypassLAN") as? Bool ?? true
         blockAds = defaults.object(forKey: "prefs.blockAds") as? Bool ?? false
         testTimeoutSec = defaults.object(forKey: "prefs.testTimeoutSec") as? Int ?? 0

@@ -17,6 +17,15 @@ final class TunnelController: ObservableObject {
     private var manager: NETunnelProviderManager?
     private var observer: NSObjectProtocol?
 
+    /// Пользователь сам выключил VPN. Пока он не включит его вручную, автоподключение
+    /// при возврате в приложение молчит: раньше оно поднимало туннель снова, и выключить
+    /// VPN можно было только до следующего открытия приложения. Хранится на диске —
+    /// приложение система вправе выгрузить в любой момент.
+    nonisolated static var userDisabled: Bool {
+        get { UserDefaults.standard.bool(forKey: "tunnel.userDisabled") }
+        set { UserDefaults.standard.set(newValue, forKey: "tunnel.userDisabled") }
+    }
+
     init() {
         coreVersion = LibboxVersion()
         observer = NotificationCenter.default.addObserver(
@@ -84,9 +93,12 @@ final class TunnelController: ObservableObject {
             manager?.isOnDemandEnabled = false
             try? await manager?.saveToPreferences()
             userStopped = true
+            Self.userDisabled = true
             manager?.connection.stopVPNTunnel()
             return
         }
+        // Явное включение (кнопка, тап по серверу) снимает запрет на автоподключение.
+        Self.userDisabled = false
         do {
             let manager = try await prepareManager(config: config)
             // Повторная проверка после подготовки: пользователь мог нажать дважды.
@@ -129,12 +141,12 @@ final class TunnelController: ObservableObject {
         if manager?.connection.status == .connected || manager?.connection.status == .connecting {
             manager?.isOnDemandEnabled = false
             manager?.connection.stopVPNTunnel()
-            for _ in 0..<50 {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                await reload()
-                if !isConnected && !isConnecting { break }
-            }
-            TunnelLog.write("restart: сессия остановлена, применяю новый конфиг")
+            // Ждём именно `.disconnected`: `.disconnecting` ещё не конец, и сохранение
+            // настроек поверх гаснущей сессии давало «заменён новым подключением».
+            let stopped = await waitUntilDisconnected(timeout: 10)
+            TunnelLog.write(stopped
+                ? "restart: сессия остановлена, применяю новый конфиг"
+                : "restart: сессия не остановилась за 10 с — продолжаю")
         }
         do {
             guard let manager else { return }
@@ -144,12 +156,38 @@ final class TunnelController: ObservableObject {
                 proto.providerConfiguration = stored
                 manager.protocolConfiguration = proto
             }
+            // «Держать соединение» возвращаем по настройке: раньше перезапуск навсегда
+            // оставлял on-demand выключенным, и после него туннель сам уже не поднимался.
+            let keep = UserDefaults.standard.object(forKey: "prefs.keepConnected") as? Bool ?? false
+            manager.isOnDemandEnabled = keep
+            manager.onDemandRules = keep ? [NEOnDemandRuleConnect()] : []
             try await manager.saveToPreferences()
-            try manager.connection.startVPNTunnel()
-            TunnelLog.write("restart: конфиг обновлён, туннель перезапущен")
+            try await manager.loadFromPreferences()
+            // С включённым on-demand система могла поднять туннель сама: второй старт не нужен.
+            let live = manager.connection.status
+            if live == .disconnected || live == .invalid {
+                try manager.connection.startVPNTunnel()
+                TunnelLog.write("restart: конфиг обновлён, туннель перезапущен")
+            } else {
+                TunnelLog.write("restart: конфиг обновлён, туннель уже поднимается (\(live.rawValue))")
+            }
         } catch {
             TunnelLog.write("restart failed: \(Self.describe(error))")
         }
+    }
+
+    /// Ждём, пока iOS реально погасит сессию. `.disconnecting` — ещё не конец: стартовать
+    /// и сохранять настройки можно только с `.disconnected`. false — не дождались.
+    @discardableResult
+    func waitUntilDisconnected(timeout: TimeInterval = 10) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            await reload()
+            let status = manager?.connection.status
+            if status == nil || status == .disconnected || status == .invalid { return true }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        return false
     }
 
     /// Домен и код важны: именно они отличают «нет entitlement Network Extension»
@@ -172,9 +210,11 @@ final class TunnelController: ObservableObject {
             manager?.isOnDemandEnabled = false
             try? await manager?.saveToPreferences()
             userStopped = true
+            Self.userDisabled = true
             manager?.connection.stopVPNTunnel()
             return
         }
+        Self.userDisabled = false
         do {
             let manager = try await prepareManager(core: "xray", xrayLink: link)
             do {
@@ -327,11 +367,15 @@ final class TunnelController: ObservableObject {
         LinkState.shared.tunnelConnected = connected
         // Приложение читает Clash API по этому признаку: у туннеля свой порт.
         UserDefaults.standard.set(connected, forKey: "tunnel.active")
-        if wasConnected, !connected, !userStopped {
-            notifyDrop()
+        // `.reasserting` — переезд на другую сеть, а не обрыв: «VPN отключился» тут
+        // был ложным и выглядел как самопроизвольный перезапуск.
+        if connection.status != .reasserting {
+            if wasConnected, !connected, !userStopped {
+                notifyDrop()
+            }
+            if connected { userStopped = false }
+            wasConnected = connected
         }
-        if connected { userStopped = false }
-        wasConnected = connected
         isConnected = connected
     }
 }

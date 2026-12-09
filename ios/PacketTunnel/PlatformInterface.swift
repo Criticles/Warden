@@ -154,6 +154,13 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
 
     func autoDetectControl(_: Int32) throws {}
 
+    // Имена из протокола форка (experimental/libbox/platform.go @183cf759):
+    // без них Swift не видит реализацию обязательных методов. Старые оставлены
+    // на случай сборки с прежней версией libbox.
+    func usePlatformAutoDetectInterfaceControl() -> Bool { false }
+
+    func autoDetectInterfaceControl(_: Int32) throws {}
+
     func usePlatformShell() -> Bool { false }
 
     func checkPlatformShell() throws {

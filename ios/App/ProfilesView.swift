@@ -1174,6 +1174,8 @@ struct ProfilesView: View {
             current = updated
             // Новый эндпоинт — это другой конфиг, значит туннель перезапускаем.
             await tunnel.toggle()
+            // Старт поверх гаснущей сессии — гонка: ждём `.disconnected`.
+            await tunnel.waitUntilDisconnected(timeout: 10)
             guard let config = TunnelSetup.prepare(selected: updated, store: store,
                                                    rules: rules, prefs: prefs) else { return nil }
             await tunnel.toggle(config: config)

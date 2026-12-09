@@ -247,12 +247,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // MARK: - Ядро
 
     /// Раз в две секунды собираем снимок для приложения: итоги, соединения, выбранный сервер.
+    private let statsGate = StatsGate()
+
     private func startStats() {
         statsTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "throne.stats"))
         timer.schedule(deadline: .now() + 2, repeating: 2, leeway: .milliseconds(500))
         timer.setEventHandler { [weak self] in
-            Task { await self?.refreshStats() }
+            // Медленный /connections раньше копил по Task каждые 2 с — каждый со своим
+            // разобранным JSON в памяти. Теперь новый запуск ждёт завершения прежнего.
+            guard let self, self.statsGate.tryBegin() else { return }
+            Task {
+                await self.refreshStats()
+                self.statsGate.end()
+            }
         }
         timer.resume()
         statsTimer = timer
@@ -337,7 +345,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     let result = await Probe.timed(port: XrayConfig.httpPortBase, timeout: 10)
                     alive = result?.ok == true
                 } else if let port = meta.ports[tag] {
-                    alive = await Probe.timed(port: port, timeout: 4) != nil
+                    alive = await Probe.timed(port: port, timeout: 10) != nil
                 } else {
                     // Пробного входа нет (цепочка) — спрашиваем задержку у Clash API.
                     let millis = await ClashApi.delay(tag: tag,
@@ -516,6 +524,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             /// «Отпечаток» сети на прошлом ходе: смена сети обнуляет серию.
             var lastSignature = Self.networkSignature()
             var noteLogged = false
+            /// Сколько серий подряд TCP до сервера проходил, а приёма не было.
+            var reachableStreak = 0
             var deadReportedAt = Date.distantPast
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -533,46 +543,79 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 guard Date().timeIntervalSince(lastNetChangeAt) >= 15,
                       Date().timeIntervalSince(startedAt) >= 15 else { continue }
 
-                let snapshot = await ClashApi.snapshot()
-                let up = snapshot.totals.upload
-                let down = snapshot.totals.download
+                // Xray-режим: Clash API нет, селектора нет — судить не по чему,
+                // а «сервер не отвечает» уже сообщает монитор связи.
+                if self.xrayLink() != nil { previous = nil; streak = 0; continue }
+                // Нет физической сети — трафик «в одну сторону» ничего не доказывает.
+                guard Self.hasPhysicalNetwork() else { previous = nil; streak = 0; continue }
+
+                // Лёгкий запрос только счётчиков (без разбора всего /connections).
+                // Ошибка API — это «не знаю», а не «ноль байт»: раньше она читалась
+                // как тишина и сбрасывала серию обрыва посреди настоящего обрыва.
+                guard let totals = await ClashApi.totals() else {
+                    previous = nil
+                    continue
+                }
+                let up = Int64(totals.upload)
+                let down = Int64(totals.download)
                 let last = previous
                 previous = (up, down)
                 guard let last else { continue }
                 let sent = up - last.up
                 let received = down - last.down
                 if sent < 0 || received < 0 { continue }
-                // Окно с приёмом — сервер работает: двусторонний трафик или чистая загрузка.
+                // Окно с приёмом — сервер работает. Логи по каждому окну убраны:
+                // раз в 2 с они забивали журнал и гоняли запись файла.
                 if received > 0 {
                     streak = 0
                     noteLogged = false
-                    TunnelLog.write("сторож: окно ↑\(sent) ↓\(received) Б — приём есть, серия сброшена")
+                    reachableStreak = 0
                     continue
                 }
                 // Тишина в отправке: ничего не требуется — судить не о чем.
                 if sent == 0 {
                     streak = 0
-                    TunnelLog.write("сторож: окно ↑0 ↓\(received) Б — тишина/загрузка, серия сброшена")
                     continue
                 }
                 streak += 1
-                TunnelLog.write("сторож: окно ↑\(sent) ↓0 Б — односторонний трафик, серия \(streak)/\(max(1, meta.failoverProbes))")
+                if streak == 1 {
+                    TunnelLog.write("сторож: ↑\(sent) ↓0 Б — односторонний трафик, серия 1/\(max(1, meta.failoverProbes))")
+                }
                 guard streak >= max(1, meta.failoverProbes) else { continue }
                 streak = 0
-                TunnelLog.write("сторож: серия набрана — проверяю сервер прямым TCP-пингом")
-                guard let current = await ClashApi.selected(in: "proxy") else { continue }
+                TunnelLog.write("сторож: серия набрана — проверяю сервер")
+                guard let current = await ClashApi.selected(in: meta.selector) else { continue }
 
                 if await Self.tcpAlive(current, meta: meta) {
-                    if !noteLogged {
-                        TunnelLog.write("сторож: " + current + " — трафик в одну сторону, сервер отвечает")
-                        noteLogged = true
+                    tcpFailures = 0
+                    // TCP до сервера проходит, но приёма нет. Для живого сервера это
+                    // норма (одна серия), а если повторяется — проверяем настоящим
+                    // запросом через прокси: открытый порт не значит, что прокси работает.
+                    reachableStreak += 1
+                    if reachableStreak < 3 {
+                        if !noteLogged {
+                            TunnelLog.write("сторож: " + current + " — трафик в одну сторону, сервер отвечает")
+                            noteLogged = true
+                        }
+                        continue
                     }
-                    streak = 0
-                    continue
+                    reachableStreak = 0
+                    if await Self.aliveOnce(tag: current, meta: meta) {
+                        continue
+                    }
+                    TunnelLog.write("сторож: " + current + " принимает соединения, но трафик через него не идёт")
+                } else {
+                    reachableStreak = 0
+                    // Счёт неудачных проб отдельный: после каждой неудачи серия
+                    // начинается заново (окна с приёмом её сбрасывают), и без этого
+                    // счётчика ретрай мог бы не наступить никогда.
+                    tcpFailures += 1
+                    guard tcpFailures >= 2 else {
+                        TunnelLog.write("сторож: сервер не ответил (\(tcpFailures)/2) — повтор по следующей серии")
+                        continue
+                    }
+                    tcpFailures = 0
                 }
-                streak += 1
-                guard streak >= max(1, meta.failoverProbes) else { continue }
-                streak = 0
                 // Перебор уже идёт из другого цикла — второй ход пропускаем.
                 guard await failoverGate.tryEnter() else {
                     TunnelLog.write("сторож: перебор уже идёт — пропускаю ход")
@@ -626,8 +669,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             TunnelLog.write("сторож: TCP-пинг \(host):\(port) — \(second) мс (со второй попытки)")
             return true
         }
-        TunnelLog.write("сторож: TCP-пинг \(host):\(port) — нет ответа дважды, сервер мёртв")
-        return false
+        // TCP молчит дважды — но для UDP-протоколов (Hysteria2, TUIC, WireGuard)
+        // это норма: порт TCP там не слушается. Последнее слово за настоящей пробой
+        // через ядро; мёртвым сервер объявляем, только если не прошла и она.
+        TunnelLog.write("сторож: TCP-пинг \(host):\(port) — нет ответа дважды, проверяю пробой через ядро")
+        let viaCore = await Self.aliveOnce(tag: tag, meta: meta)
+        TunnelLog.write("сторож: проба через ядро — " + (viaCore ? "сервер отвечает (UDP-протокол?)" : "нет ответа, сервер мёртв"))
+        return viaCore
     }
 
     /// Сервер отвечает? Сначала полная проба через его вход, иначе задержка через Clash API.
@@ -714,13 +762,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Расширение может показать баннер само, но система вправе его не пропустить —
     /// поэтому событие дублируется в App Group и попадёт в журнал приложения.
     private static var lastNotifyAt = Date.distantPast
+    /// Статик читают и пишут сторож, монитор связи и перебор из разных задач.
+    private static let notifyLock = NSLock()
     private static func notifyWatchdog(title: String, body: String, tag: String = "") {
         // Один баннер не чаще раза в минуту: при флаппинге иначе завалит экран.
-        guard Date().timeIntervalSince(lastNotifyAt) > 60 else {
+        notifyLock.lock()
+        let allowed = Date().timeIntervalSince(lastNotifyAt) > 60
+        if allowed { lastNotifyAt = Date() }
+        notifyLock.unlock()
+        guard allowed else {
             TunnelLog.write("сторож: \(title) — \(body) (без баннера, слишком часто)")
             return
         }
-        lastNotifyAt = Date()
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -778,9 +831,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         case "pingAll":
             let tags = object["tags"] as? [String] ?? []
             var result: [String: Int] = [:]
-            for tag in tags {
-                if let delay = await ClashApi.delay(tag: tag, url: target, timeout: timeout) {
-                    result[tag] = delay
+            // Параллельно, но не более 6 одновременно: последовательный перебор
+            // 12 мёртвых серверов с таймаутом 3 с занимал по полминуты.
+            await withTaskGroup(of: (String, Int?).self) { group in
+                var iterator = tags.makeIterator()
+                var running = 0
+                while running < 6, let tag = iterator.next() {
+                    group.addTask { (tag, await ClashApi.delay(tag: tag, url: target, timeout: timeout)) }
+                    running += 1
+                }
+                while let (tag, delay) = await group.next() {
+                    if let delay { result[tag] = delay }
+                    if let next = iterator.next() {
+                        group.addTask { (next, await ClashApi.delay(tag: next, url: target, timeout: timeout)) }
+                    }
                 }
             }
             return Self.json(["delays": result])
@@ -857,6 +921,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         configuration.timeoutIntervalForResource = limit
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
         let clock = Date()
         guard let (data, response) = try? await session.data(from: target),
               (response as? HTTPURLResponse)?.statusCode == 200,
@@ -993,5 +1058,26 @@ actor FailoverGate {
     /// Отпустить перебор. Вызывается строго после успешного tryEnter.
     func exit() {
         busy = false
+    }
+}
+
+
+/// Пропускает не больше одного сбора статистики за раз.
+final class StatsGate {
+    private let lock = NSLock()
+    private var busy = false
+
+    func tryBegin() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if busy { return false }
+        busy = true
+        return true
+    }
+
+    func end() {
+        lock.lock()
+        busy = false
+        lock.unlock()
     }
 }
