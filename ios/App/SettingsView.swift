@@ -9,7 +9,9 @@ struct SettingsView: View {
     @EnvironmentObject private var tunnel: TunnelController
     @EnvironmentObject private var prefs: Prefs
     @Environment(\.openURL) private var openURL
-    @StateObject private var updates = UpdateChecker()
+    // Один чекер на всё приложение (бинжектится из RootView): баннер в настройках
+    // и точка на вкладке — это один и тот же результат, а не два разных запроса.
+    @EnvironmentObject private var updates: UpdateChecker
     /// Порядок переключения: показываем, сколько серверов в приоритете.
     @ObservedObject private var priority = PriorityStore.shared
     @State private var showProtocols = false

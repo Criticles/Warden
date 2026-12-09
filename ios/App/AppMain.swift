@@ -137,6 +137,9 @@ struct RootView: View {
             guard phase != .active else {
                 // Вернулись в приложение, а туннель не поднят — поднимаем снова.
                 Task { await autoConnectIfNeeded() }
+                // Сеть теперь точно есть — перепроверяем обновления: при старте
+                // запрос мог не пройти, пока туннель поднимался.
+                Task { await updater.checkBuild() }
                 return
             }
             Task { await applyPendingConfig(reason: "приложение свернули") }
