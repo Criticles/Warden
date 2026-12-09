@@ -1283,6 +1283,10 @@ final class RuleStore: ObservableObject {
         let base = Shared.containerURL
         var directories: [URL] = []
         if let resource = Bundle.main.resourceURL { directories.append(resource) }
+        // Корень бандла приложения (Warden.app): вшитые .srs лежат там, а не в appex.
+        directories.append(Bundle.main.bundleURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent())
         if let base { directories.append(base.appendingPathComponent("rules", isDirectory: true)) }
         if let base { directories.append(base.appendingPathComponent("sets", isDirectory: true)) }
         for directory in directories {

@@ -1051,7 +1051,28 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     copy["rule_set"] = keep
                     return copy
                 }
-                TunnelLog.write("config: наборы без файла сброшены — " + dropped.joined(separator: ", "))
+                // DNS-правила ссылаются на те же теги: не отфильтровать их —
+                // ядро падает на первом dns rule («rule-set not found») и туннель
+                // не поднимается вовсе, сколько ни повторяй старт.
+                var dnsDropped = 0
+                if var dns = root["dns"] as? [String: Any],
+                   let dnsRules = dns["rules"] as? [[String: Any]] {
+                    let filtered = dnsRules.compactMap { rule -> [[String: Any]]? in
+                        guard let refs = rule["rule_set"] as? [String] else { return [rule] }
+                        let keep = refs.filter { keptTags.contains($0) }
+                        if keep.isEmpty { dnsDropped += 1; return nil }
+                        if keep.count == refs.count { return [rule] }
+                        var copy = rule
+                        copy["rule_set"] = keep
+                        return [copy]
+                    }
+                    if dnsDropped > 0 || filtered.count != dnsRules.count {
+                        dns["rules"] = filtered.flatMap { $0 }
+                        root["dns"] = dns
+                    }
+                }
+                TunnelLog.write("config: наборы без файла сброшены — " + dropped.joined(separator: ", ")
+                                + (dnsDropped > 0 ? " (dns-правил: \(dnsDropped))" : ""))
             }
             if rebased > 0 {
                 TunnelLog.write("config: перебазировал \(rebased) rule-set на актуальные пути")
