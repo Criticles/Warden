@@ -22,13 +22,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var startedAt = Date()
     /// Последний рабочий конфиг: по нему поднимаем сервис заново, если ядро зависло.
     private var lastConfig = ""
-    /// Наблюдение за связью через VPN: сообщаем, когда она пропала и вернулась.
-    private var signalTask: Task<Void, Never>?
-    /// Замок на перебор серверов: монитор связи и сторож трафика не должны
-    /// переключать параллельно — иначе двойные пробы и гонка за селектор.
+    /// Замок на перебор серверов: одновременные переборы не должны гонять
+    /// селектор вдвоём — иначе двойные пробы и гонка за выбор.
     private let failoverGate = FailoverGate()
-    /// Момент последней смены сети: после неё пробы врут, решения откладываем.
-    private var lastNetChangeAt = Date.distantPast
     /// Фаза жизненного цикла: iOS может вызвать `startTunnel` повторно, пока
     /// предыдущий старт ещё идёт (приложение сохранило preferences с onDemand).
     /// Без фазы поднимались два ядра и два utun в одном процессе.
@@ -109,7 +105,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.startStats()
                 self.startWatchdog()
                 self.startRecovery()
-                self.startSignalMonitor()
                 TunnelLog.write("startTunnel: service started, libbox \(LibboxVersion()), память \(Self.footprintMB) МБ")
                 finish(nil)
             } catch {
@@ -127,8 +122,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         statsTimer = nil
         watchdogTask?.cancel()
         watchdogTask = nil
-        signalTask?.cancel()
-        signalTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
         Self.deadLock.lock()
@@ -159,8 +152,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         statsTimer = nil
         watchdogTask?.cancel()
         watchdogTask = nil
-        signalTask?.cancel()
-        signalTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
         Self.deadLock.lock()
@@ -319,108 +310,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return nil
     }
 
-    /// Связь через VPN: раз в 45 секунд проба через выход активного сервера.
-    ///
-    /// Нужна, чтобы понимать, что происходит на самом деле: пропал интернет вообще,
-    /// умер сервер или зависло ядро. Баннер приходит на смену состояния, а не по таймеру.
-    private func startSignalMonitor() {
-        signalTask?.cancel()
-        signalTask = Task { [weak self] in
-            var healthy = true
-            /// Сколько проб подряд не прошло. Переключение — со второго провала.
-            var failed = 0
-            var networkWarnedAt = Date.distantPast
-            var lastProbeAt = Date.distantPast
-            while !Task.isCancelled {
-                // Пока всё хорошо — проверяем реже, чтобы не будить радио зря.
-                // Связь пропала — каждые 10 секунд. Но если сеть сменилась
-                // (появилась, пропала, Wi-Fi ↔ LTE), проверяем сразу: ждать
-                // 15 секунд после появления сети бессмысленно.
-                let sigBefore = Self.networkSignature()
-                let wait = healthy ? 15 : 10
-                var waited = 0.0
-                while waited < Double(wait), !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    waited += 1
-                    if Self.networkSignature() != sigBefore {
-                        TunnelLog.write("связь: сеть изменилась (" + sigBefore + " → " + Self.networkSignature() + ")")
-                        self?.lastNetChangeAt = Date()
-                        break
-                    }
-                }
-                if Task.isCancelled { return }
-                guard let self, !Task.isCancelled else { return }
-                guard let meta = TunnelMeta.read() else { continue }
-                // Автопереход выключен — только наблюдаем, раз в минуту.
-                let probeGap = meta.failoverEnabled ? 5.0 : 60.0
-                guard Date().timeIntervalSince(lastProbeAt) >= probeGap else { continue }
-                lastProbeAt = Date()
-                let tag = await ClashApi.selected(in: meta.selector)
-                    ?? meta.tags[meta.selectedID] ?? ""
-                guard !tag.isEmpty else { continue }
-                let alive: Bool
-                if let port = meta.ports[tag] {
-                    alive = await Probe.timed(port: port, timeout: 10) != nil
-                } else {
-                    // Пробного входа нет (цепочка) — спрашиваем задержку у Clash API.
-                    let millis = await ClashApi.delay(tag: tag,
-                                                      url: "https://www.cloudflare.com/cdn-cgi/trace",
-                                                      timeout: 5_000)
-                    alive = millis != nil
-                }
-                let name = meta.names[tag] ?? tag
-
-                if alive {
-                    failed = 0
-                    healthy = true
-                    continue
-                }
-
-                // Grace-период после смены сети или старта туннеля: первые секунды
-                // пробы дают ложные провалы — не считаем их и решений не принимаем.
-                if self.inNetGrace() { continue }
-
-                failed += 1
-                if healthy {
-                    healthy = false
-                    TunnelLog.write("связь: проба не прошла (\(name)) — повтор через 10 с")
-                }
-                guard failed >= 2 else { continue }
-
-                // Защита от ложных срабатываний: сначала убеждаемся, что сеть
-                // на телефоне вообще есть. Смена сервера при пропавшей сети
-                // только рвёт соединения и прячет настоящую причину.
-                guard Self.hasPhysicalNetwork() else {
-                    failed = 0
-                    if Date().timeIntervalSince(networkWarnedAt) > 300 {
-                        networkWarnedAt = Date()
-                        TunnelLog.write("связь: нет ни Wi-Fi, ни сотовой — переключение не нужно")
-                        Self.notifyWatchdog(title: "Warden: нет сети",
-                                            body: "Пропали и Wi-Fi, и сотовая — сервер тут ни при чём")
-                    }
-                    continue
-                }
-
-                // Переключает отдельный сторож по счётчикам трафика (startWatchdog):
-                // окно «отправка есть, приёма нет» → перебор пула. Этот монитор
-                // только фиксирует факт пропажи связи, раз в пять минут.
-                if Date().timeIntervalSince(networkWarnedAt) > 300 {
-                    networkWarnedAt = Date()
-                    TunnelLog.write("связь: \(name) не отвечает два раза подряд — следит сторож")
-                    Self.notifyWatchdog(title: "Warden: связь через VPN пропала",
-                                        body: "\(name) не отвечает. Сторож проверит серверы из «Приоритета» и переключится на живой",
-                                        tag: tag)
-                }
-                failed = 0
-            }
-        }
-    }
-
-    /// Grace-период: сеть сменилась или туннель поднялся меньше 15 секунд назад.
-    /// Первые секунды после такого пробы дают ложные провалы — решений не принимаем.
-    private func inNetGrace() -> Bool {
-        Date().timeIntervalSince(lastNetChangeAt) < 15 || Date().timeIntervalSince(startedAt) < 15
-    }
 
     /// «Отпечаток» сети: какие физические интерфейсы подняты и с какими адресами.
     /// По нему видно, что связь появилась, пропала или переехала на другую сеть.
@@ -511,141 +400,96 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         TunnelStats.write(stats)
     }
 
-    /// Сторож обрыва. Один судья — счётчики трафика из Clash API, окна по 2 секунды:
-    /// отправка идёт, приём стоит → сервер проверяется прямым TCP-пингом (как
-    /// «Пинг все») → мёртв → переключение по «Приоритету серверов». Тишина и приём
-    /// без отправки — не обрыв. Ядро не трогаем и не опрашиваем: висеть ему нельзя,
-    /// а стучаться в него сторожу незачем. Прежний выбранный сервер и пул проверяет
-    /// отдельный цикл возврата (startRecovery).
-    private func startWatchdog() {
-        watchdogTask?.cancel()
-        watchdogTask = Task {
-            var previous: (up: Int64, down: Int64)?
-            var streak = 0
-            /// «Отпечаток» сети на прошлом ходе: смена сети обнуляет серию.
-            var lastSignature = Self.networkSignature()
-            var noteLogged = false
-            /// Сколько серий подряд TCP до сервера проходил, а приёма не было.
-            var reachableStreak = 0
-            /// Сколько TCP-проб подряд не ответили: сбрасывается успехом или сменой сервера.
-            var tcpFailures = 0
-            var deadReportedAt = Date.distantPast
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                guard let meta = TunnelMeta.read(), meta.failoverEnabled,
-                      !meta.failoverPool.isEmpty else { continue }
+/// Сетевой детектор — единственный цикл сторожа (схема 2026-12-10).
+///
+/// Раз в N минут прямые пинги мимо туннеля отвечают на три вопроса: доступно ли
+/// зарубежное (8.8.8.8, 1.1.1.1), доступен ли российский (77.88.8.8), работает
+/// ли активный сервер (проба через туннель). По матрице — перебор «Приоритета»,
+/// уведомление или тишина. Трафик-судья и монитор связи удалены: одна матрица
+/// решений вместо трёх соревнующихся циклов.
+private func startWatchdog() {
+    watchdogTask?.cancel()
+    watchdogTask = Task {
+        var lastSignature = Self.networkSignature()
+        var lastSelected: String?
+        /// «Работа окончена»: весь приоритет молчал или сети нет. Будят только
+        /// внешние события — смена сети или ручной выбор другого сервера.
+        var gaveUp = false
+        var lastRun = Date.distantPast
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard let meta = TunnelMeta.read(), meta.failoverEnabled,
+                  !meta.failoverPool.isEmpty else { continue }
+            let signature = Self.networkSignature()
+            if signature != lastSignature {
+                lastSignature = signature
+                if gaveUp { TunnelLog.write("сторож: сеть изменилась — снова в работе") }
+                gaveUp = false
+            }
+            let selected = await ClashApi.selected(in: meta.selector)
+            if let selected {
+                if selected != lastSelected, gaveUp {
+                    TunnelLog.write("сторож: сервер сменился вручную — снова в работе")
+                }
+                lastSelected = selected
+            }
+            guard !gaveUp else { continue }
+            guard let current = selected ?? meta.tags[meta.selectedID] else { continue }
+            let gap = TimeInterval(max(1, meta.failoverNetCheck) * 60)
+            guard Date().timeIntervalSince(lastRun) >= gap else { continue }
+            lastRun = Date()
 
-                // Сеть сменилась — пробы врут: сбрасываем серию и ждём, пока устаканится.
-                let signature = Self.networkSignature()
-                if signature != lastSignature {
-                    lastSignature = signature
-                    lastNetChangeAt = Date()
-                    streak = 0
-                    TunnelLog.write("сторож: сеть изменилась — серия обрыва сброшена")
-                }
-                guard Date().timeIntervalSince(lastNetChangeAt) >= 15,
-                      Date().timeIntervalSince(startedAt) >= 15 else { continue }
-
-                // Xray-режима больше нет: XHTTP-сервер — обычный outbound пула
-                // (socks на локальный Xray-helper), сторож судит по нему как по всем.
-                guard Self.hasPhysicalNetwork() else { previous = nil; streak = 0; continue }
-
-                // Судим только по трафику выбранного сервера: RU-правила идут direct
-                // и создают приём даже при мёртвом сервере — общий счётчик туннеля
-                // маскировал обрыв, и сторож молчал, пока не падало всё.
-                guard let current = await ClashApi.selected(in: meta.selector),
-                      let totals = await ClashApi.serverTotals(tag: current) else {
-                    previous = nil
-                    continue
-                }
-                let up = Int64(totals.upload)
-                let down = Int64(totals.download)
-                let last = previous
-                previous = (up, down)
-                guard let last else { continue }
-                let sent = up - last.up
-                let received = down - last.down
-                if sent < 0 || received < 0 { continue }
-                // Окно с приёмом — сервер работает. Логи по каждому окну убраны:
-                // раз в 2 с они забивали журнал и гоняли запись файла.
-                if received > 0 {
-                    streak = 0
-                    noteLogged = false
-                    reachableStreak = 0
-                    continue
-                }
-                // Тишина в отправке: ничего не требуется — судить не о чем.
-                if sent == 0 {
-                    streak = 0
-                    continue
-                }
-                streak += 1
-                if streak == 1 {
-                    TunnelLog.write("сторож: ↑\(sent) ↓0 Б — односторонний трафик, серия 1/\(max(1, meta.failoverProbes))")
-                }
-                guard streak >= max(1, meta.failoverProbes) else { continue }
-                streak = 0
-                TunnelLog.write("сторож: серия набрана — проверяю сервер")
-
-                if await Self.tcpAlive(current, meta: meta) {
-                    tcpFailures = 0
-                    // TCP до сервера проходит, но приёма нет. Для живого сервера это
-                    // норма (одна серия), а если повторяется — проверяем настоящим
-                    // запросом через прокси: открытый порт не значит, что прокси работает.
-                    reachableStreak += 1
-                    if reachableStreak < 3 {
-                        if !noteLogged {
-                            TunnelLog.write("сторож: " + current + " — трафик в одну сторону, сервер отвечает")
-                            noteLogged = true
-                        }
-                        continue
-                    }
-                    reachableStreak = 0
-                    if await Self.aliveOnce(tag: current, meta: meta) {
-                        continue
-                    }
-                    TunnelLog.write("сторож: " + current + " принимает соединения, но трафик через него не идёт")
-                } else {
-                    reachableStreak = 0
-                    // Счёт неудачных проб отдельный: после каждой неудачи серия
-                    // начинается заново (окна с приёмом её сбрасывают), и без этого
-                    // счётчика ретрай мог бы не наступить никогда.
-                    tcpFailures += 1
-                    guard tcpFailures >= 2 else {
-                        TunnelLog.write("сторож: сервер не ответил (\(tcpFailures)/2) — повтор по следующей серии")
-                        continue
-                    }
-                    tcpFailures = 0
-                }
-                // Перебор уже идёт из другого цикла — второй ход пропускаем.
-                guard await failoverGate.tryEnter() else {
-                    TunnelLog.write("сторож: перебор уже идёт — пропускаю ход")
-                    continue
-                }
-                // Текущий не ответил TCP — говорим об этом сразу, дальше видно
-                // в уведомлениях, как перебирается приоритет.
-                let currentName = meta.names[current] ?? current
-                Self.notifyWatchdog(title: "Warden: «\(currentName)» не отвечает",
-                                    body: "Трафик уходит, ответа нет — проверяю серверы из «Приоритета»",
+            let foreign = await Self.directAlive("8.8.8.8", 53)
+                          || await Self.directAlive("1.1.1.1", 53)
+            let ru = await Self.directAlive("77.88.8.8", 53)
+                    || await Self.directAlive("77.88.8.8", 53)
+            if !foreign && !ru {
+                TunnelLog.write("сторож: ни зарубежного, ни российского доступа — интернета нет")
+                Self.notifyWatchdog(title: "Warden: нет интернета",
+                                    body: "Не отвечают и зарубежные, и российский адреса — сеть пропала. Сервер не трогаю.",
                                     tag: current)
-                let moved = await failoverFromCurrent(meta: meta)
-                await failoverGate.exit()
-                if let moved {
-                    TunnelLog.write("сторож: " + moved.from + " не отвечает — переключился на " + moved.to)
-                    Self.notifyWatchdog(title: "Warden: смена сервера",
-                                        body: "\(moved.from) не отвечает — переключился на \(moved.to)")
-                    noteLogged = false
-                } else if Date().timeIntervalSince(deadReportedAt) > 600 {
-                    // Весь приоритет молчит. XHTTP-кандидатов проверяет цикл возврата —
-                    // он предложит вручную, если их адрес живой.
-                    deadReportedAt = Date()
-                    TunnelLog.write("сторож: приоритет молчит — рабочих серверов нет")
-                    Self.notifyWatchdog(title: "Warden: нет рабочих серверов",
-                                        body: "Серверы из «Приоритета» не отвечают. Проверьте сеть или зайдите в приложение")
-                }
+                gaveUp = true
+                continue
+            }
+            let name = meta.names[current] ?? current
+            let serverAlive = await Self.isAlive(tag: current, meta: meta)
+            if serverAlive { continue }
+
+            TunnelLog.write("сторож: сервер «\(name)» не отвечает"
+                            + (foreign ? "" : " (зарубежный доступ режется сетью)") + " — перебираю «Приоритет»")
+            Self.notifyWatchdog(title: "Warden: «\(name)» не отвечает",
+                                body: foreign
+                                    ? "Сервер не отвечает — проверяю серверы из «Приоритета»"
+                                    : "Зарубежный трафик сетью режется, сервер не отвечает — проверяю «Приоритет»",
+                                tag: current)
+            guard await failoverGate.tryEnter() else {
+                TunnelLog.write("сторож: перебор уже идёт — пропускаю ход")
+                continue
+            }
+            let moved = await failoverFromCurrent(meta: meta)
+            await failoverGate.exit()
+            if let moved {
+                TunnelLog.write("сторож: " + moved.from + " не отвечает — переключился на " + moved.to)
+                Self.notifyWatchdog(title: "Warden: смена сервера",
+                                    body: "\(moved.from) не отвечает — переключился на \(moved.to)")
+            } else {
+                TunnelLog.write("сторож: весь приоритет молчит — работа окончена")
+                Self.notifyWatchdog(title: "Warden: живых серверов нет",
+                                    body: foreign
+                                        ? "Никто из «Приоритета» не ответил. Жду смены сети или твоего выбора."
+                                        : "Сеть блокирует зарубежный трафик, из «Приоритета» никто не ответил. Жду.",
+                                    tag: current)
+                gaveUp = true
             }
         }
     }
+}
+
+/// Прямой TCP-пинг мимо туннеля: сокеты расширения ходят через физический
+/// интерфейс, поэтому это честная проверка доступности сети, а не туннеля.
+private static func directAlive(_ host: String, _ port: Int) async -> Bool {
+    await TcpPing.measure(host: host, port: port, timeout: 5) != nil
+}
 
     /// Прямой TCP-пинг адреса сервера — как «Пинг все» в приложении. Две попытки:
     /// разовый таймаут (радио спит, потеря пакета) не объявляет сервер мёртвым.

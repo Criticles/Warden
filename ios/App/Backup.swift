@@ -224,16 +224,24 @@ struct PriorityView: View {
                         Text(String(prefs.failoverRecheck) + " мин").foregroundColor(.secondary)
                     }
                 }
+                Stepper(value: $prefs.failoverNetCheck, in: 1...60) {
+                    HStack {
+                        Text("Проверять сеть каждые")
+                        Spacer()
+                        Text(String(prefs.failoverNetCheck) + " мин").foregroundColor(.secondary)
+                    }
+                }
             } header: {
                 Text("Условия")
             } footer: {
-                Text("Проверка идёт через активный сервер, подключение при этом не перезапускается. Пока идёт серия пинга, сторож спит. Упавшие серверы перепроверяются по таймеру: ожил — предложим вернуться, сами не переключаем.")
+                Text("Раз в цикл детектор проверяет зарубежный доступ (8.8.8.8, 1.1.1.1), российский (77.88.8.8) и активный сервер. Сервер мёртв — перебор «Приоритета»; интернета нет — уведомление и бездействие. Упавшие серверы перепроверяются отдельно: ожил — предложим вернуться, сами не переключаем.")
             }
         }
         .listStyle(.insetGrouped)
         .onChange(of: prefs.failoverProbes) { _ in TunnelSetup.syncFailover(prefs: prefs) }
         .onChange(of: prefs.failoverInterval) { _ in TunnelSetup.syncFailover(prefs: prefs) }
         .onChange(of: prefs.failoverRecheck) { _ in TunnelSetup.syncFailover(prefs: prefs) }
+        .onChange(of: prefs.failoverNetCheck) { _ in TunnelSetup.syncFailover(prefs: prefs) }
         .onChange(of: priority.order) { order in TunnelSetup.syncPriority(order: order) }
         .onAppear {
             // Призраки удалённых подписок: на появлении экрана вычищаем их
