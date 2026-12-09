@@ -75,8 +75,15 @@ struct RouteInsertSheet: View {
             ZStack(alignment: .bottom) {
             List {
                 Section {
-                    Text(prefill.value)
-                        .font(.system(.footnote, design: .monospaced))
+                    if prefill.values.count > 1 {
+                        ForEach(prefill.values, id: \.self) { value in
+                            Text(value)
+                                .font(.system(.footnote, design: .monospaced))
+                        }
+                    } else {
+                        Text(prefill.value)
+                            .font(.system(.footnote, design: .monospaced))
+                    }
                 } header: {
                     Text(prefill.title.isEmpty ? "Из соединения" : prefill.title)
                 }
@@ -186,6 +193,12 @@ struct RouteInsertSheet: View {
                 showNewProfile = false
                 showNewFolder = false
                 newFolderOutbound = plan.isSystem ? "proxy" : plan.finalTarget
+                // Папка-сервис: форма создания открывается сразу с готовым именем —
+                // от пользователя остаётся только выбрать outbound.
+                if !prefill.folderName.isEmpty {
+                    newFolderName = prefill.folderName
+                    showNewFolder = true
+                }
             } label: {
                 HStack(spacing: 10) {
                     // «Быстрые правила» не выбирают кружком: они стоят над профилем.
@@ -530,16 +543,21 @@ struct RouteInsertSheet: View {
             failure = "Сначала выбери папку — значение добавляется только в неё."
             return
         }
-        let value = prefill.value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else {
+        let values = prefill.values.isEmpty ? [prefill.value] : prefill.values
+        for value in values {
+            let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+            guard rules.addValue(clean, attr: prefill.attr, to: plan.id, ruleID: folder.id) else {
+                failure = "Папка «" + folder.name + "» не найдена в профиле «" + plan.name + "»."
+                return
+            }
+        }
+        guard !values.isEmpty else {
             failure = "Пустое значение — добавлять нечего."
             return
         }
-        guard rules.addValue(value, attr: prefill.attr, to: plan.id, ruleID: folder.id) else {
-            failure = "Папка «" + folder.name + "» не найдена в профиле «" + plan.name + "»."
-            return
-        }
-        LogStore.shared.append("маршрут: «" + value + "» → " + plan.name + " / " + folder.name)
+        LogStore.shared.append("маршрут: " + String(values.count) + " значений → "
+                               + plan.name + " / " + folder.name)
         // Правило добавлено осознанным действием — применяем сразу, не дожидаясь
         // выхода из настроек: человек ждёт, что оно заработает сейчас.
         NotificationCenter.default.post(name: .wardenApplyConfig, object: nil)

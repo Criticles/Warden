@@ -498,23 +498,53 @@ struct ConnectionsView: View {
         }
     }
 
-    /// Заголовок папки: имя сервиса, счётчик и предупреждение о прямом выходе.
+    /// Заголовок папки: тап — создать правило маршрутизации со всеми доменами сервиса.
     private func serviceHeader(_ bucket: ServiceBucket) -> some View {
-        HStack(spacing: 8) {
-            Text(bucket.name)
-                .font(.footnote.weight(.semibold))
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            if bucket.leaks {
-                Text("direct!")
-                    .font(.caption2.weight(.bold))
-                    .foregroundColor(.red)
+        Button {
+            activeSheet = .insert(servicePrefill(bucket))
+        } label: {
+            HStack(spacing: 8) {
+                Text(bucket.name)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if bucket.leaks {
+                    Text("direct!")
+                        .font(.caption2.weight(.bold))
+                        .foregroundColor(.red)
+                }
+                Text(String(bucket.groups.count))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundColor(.secondary)
+                Image(systemName: "folder.badge.plus")
+                    .font(.caption2)
+                    .foregroundColor(Theme.accent)
             }
-            Text(String(bucket.groups.count))
-                .font(.caption2.monospacedDigit())
-                .foregroundColor(.secondary)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 5)
+        .buttonStyle(.plain)
+    }
+
+    /// Предзаполнение правила из папки-сервиса: вшитые домены сервиса плюс
+    /// базовые домены живых соединений, которых в карте нет.
+    private func servicePrefill(_ bucket: ServiceBucket) -> RouteInsertPrefill {
+        let suffixes = Set(Self.serviceMap.filter { $0.name == bucket.name }.map(\.suffix))
+        var values = Array(suffixes).sorted()
+        for group in bucket.groups {
+            let host = group.head.host.lowercased()
+            guard !host.isEmpty,
+                  !suffixes.contains(where: { host.hasSuffix($0) }) else { continue }
+            let parts = host.split(separator: ".")
+            guard parts.count >= 2 else { continue }
+            let base = parts.suffix(2).joined(separator: ".")
+            if !values.contains(base) { values.append(base) }
+        }
+        let clean = String(bucket.name.drop(while: { !$0.isLetter }))
+        return RouteInsertPrefill(title: "Папка «\(clean)»", attr: "domain",
+                                  value: values.first ?? "",
+                                  values: values,
+                                  folderName: clean)
     }
 
     private var listSection: some View {
