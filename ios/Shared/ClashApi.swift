@@ -231,6 +231,26 @@ enum ClashApi {
         }
     }
 
+    /// Трафик только через указанный outbound (по `chains` соединений).
+    ///
+    /// Сторож судит о сервере по этим числам, а не по totals() всего туннеля:
+    /// RU-правила идут direct и создают приём даже при мёртвом сервере — общий
+    /// счётчик маскировал обрыв, и сторож молчал, пока не падало всё.
+    static func serverTotals(tag: String) async -> Totals? {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/connections") else { return nil }
+        guard let answer = await json(request(url)) else { return nil }
+        let list = answer["connections"] as? [[String: Any]] ?? []
+        var upload: Int64 = 0
+        var download: Int64 = 0
+        for item in list {
+            let chains = item["chains"] as? [String] ?? []
+            guard chains.last == tag else { continue }
+            upload += int64Value(item["upload"])
+            download += int64Value(item["download"])
+        }
+        return Totals(download: download, upload: upload)
+    }
+
     /// Только два нужных поля: остальное декодер пропускает, не создавая объектов.
     private struct TotalsPayload: Decodable {
         let downloadTotal: Double?

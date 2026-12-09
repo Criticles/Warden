@@ -551,10 +551,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 // Нет физической сети — трафик «в одну сторону» ничего не доказывает.
                 guard Self.hasPhysicalNetwork() else { previous = nil; streak = 0; continue }
 
-                // Лёгкий запрос только счётчиков (без разбора всего /connections).
-                // Ошибка API — это «не знаю», а не «ноль байт»: раньше она читалась
-                // как тишина и сбрасывала серию обрыва посреди настоящего обрыва.
-                guard let totals = await ClashApi.totals() else {
+                // Судим только по трафику выбранного сервера: RU-правила идут direct
+                // и создают приём даже при мёртвом сервере — общий счётчик туннеля
+                // маскировал обрыв, и сторож молчал, пока не падало всё.
+                guard let current = await ClashApi.selected(in: meta.selector),
+                      let totals = await ClashApi.serverTotals(tag: current) else {
                     previous = nil
                     continue
                 }
@@ -586,7 +587,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 guard streak >= max(1, meta.failoverProbes) else { continue }
                 streak = 0
                 TunnelLog.write("сторож: серия набрана — проверяю сервер")
-                guard let current = await ClashApi.selected(in: meta.selector) else { continue }
 
                 if await Self.tcpAlive(current, meta: meta) {
                     tcpFailures = 0
