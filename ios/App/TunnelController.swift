@@ -138,6 +138,9 @@ final class TunnelController: ObservableObject {
         guard !busy, isActive else { return }
         busy = true
         defer { busy = false }
+        // Перезапуск по своей инициативе (смена конфига): падение туннеля тут —
+        // не «упал сам», уведомление не нужно. Снимется при следующем подключении.
+        userStopped = true
         if manager?.connection.status == .connected || manager?.connection.status == .connecting {
             manager?.isOnDemandEnabled = false
             manager?.connection.stopVPNTunnel()
@@ -337,6 +340,9 @@ final class TunnelController: ObservableObject {
 
     private func notifyDrop() {
         guard UserDefaults.standard.object(forKey: "prefs.notifyTunnelDrop") as? Bool ?? true else { return }
+        // Приложение на экране = пользователь сам орудует тумблером (настройки iOS,
+        // шторка) — «упал сам» тут почти всегда его же действие, не пугаем.
+        if UIApplication.shared.applicationState == .active { return }
         let content = UNMutableNotificationContent()
         content.title = "Warden"
         content.body = "Системный VPN отключился. Откройте приложение, чтобы поднять его снова."
