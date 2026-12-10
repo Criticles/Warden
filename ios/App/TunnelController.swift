@@ -71,6 +71,8 @@ final class TunnelController: ObservableObject {
 
     /// `config` — готовый конфиг sing-box. Без него поднимаем P0-заглушку
     /// (tun + direct): это только проверка, что дескриптор utun доходит до ядра.
+    private var autoConnectInFlight = false
+
     func toggle(config: String? = nil) async {
         guard !busy else { return }
         busy = true
@@ -109,6 +111,36 @@ final class TunnelController: ObservableObject {
                 TunnelLog.write("toggle: туннель уже поднимается (\(live.rawValue)) — второй старт не нужен")
                 return
             }
+            try manager.connection.startVPNTunnel()
+        } catch {
+            let described = Self.describe(error)
+            statusText = "Ошибка запуска: \(described)"
+            TunnelLog.write("start failed: \(described)")
+        }
+    }
+
+    /// Автоподключение: только поднимает туннель и никогда его не гасит.
+    ///
+    /// `toggle` переключает: если к моменту вызова туннель уже поднялся, он его выключает
+    /// и ставит `userDisabled`. Автоподключение зовётся из `.task` и из смены scenePhase
+    /// почти одновременно, а подготовка конфига занимает секунды — вторая копия успевала
+    /// застать уже «Подключено» и убивала только что поднятый туннель («жил 5 с,
+    /// выключен пользователем»), после чего флаг запрещал автоподключению работать вовсе.
+    func connectIfIdle(config: String) async {
+        guard !busy, !autoConnectInFlight else { return }
+        autoConnectInFlight = true
+        busy = true
+        defer { busy = false; autoConnectInFlight = false }
+        await reload()
+        if let live = manager?.connection.status,
+           live == .connected || live == .connecting || live == .reasserting {
+            return
+        }
+        do {
+            let manager = try await prepareManager(config: config)
+            // Пока готовили конфиг, туннель могли поднять другим путём — не трогаем.
+            let live = manager.connection.status
+            if live == .connected || live == .connecting || live == .reasserting { return }
             try manager.connection.startVPNTunnel()
         } catch {
             let described = Self.describe(error)

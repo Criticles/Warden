@@ -246,7 +246,7 @@ extension RootView {
               let profile = store.selected else { return }
         guard let config = TunnelSetup.prepare(selected: profile, store: store, rules: rules, prefs: prefs) else { return }
         TunnelLog.write("autoConnect: \(profile.name)")
-        await tunnel.toggle(config: config)
+        await tunnel.connectIfIdle(config: config)
     }
 
     /// Напоминания о конце подписки: одно уведомление на подписку, за 3 дня.
