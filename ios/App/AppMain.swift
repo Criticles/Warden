@@ -88,6 +88,15 @@ struct RootView: View {
         background.end()
     }
 
+    /// Вкладка «Настройки» с точкой-бейджем, когда в TestFlight лежит сборка новее:
+    /// пробел в бейдже рисует пустую капсулу (голая точка, без цифры).
+    private var settingsTab: some View {
+        SettingsView()
+            .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
+            .tag(3)
+            .badge(updater.newBuild != nil ? " " : 0)
+    }
+
     private var tabs: some View {
         TabView(selection: $router.tab) {
             ProfilesView()
@@ -99,12 +108,7 @@ struct RootView: View {
             ConnectionsView()
                 .tabItem { Label("Статистика", systemImage: "chart.bar.xaxis") }
                 .tag(2)
-            SettingsView()
-                .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
-                .tag(3)
-                // Красная точка-бейдж, когда в TestFlight лежит сборка новее:
-                // пробел рисует пустую капсулу (голая точка, без цифры).
-                .badge(updater.newBuild != nil ? " " : 0)
+            settingsTab
         }
         .environmentObject(store)
         .environmentObject(engine)
