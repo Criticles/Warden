@@ -92,7 +92,7 @@ struct SideMenuRoot: View {
                 .padding(.bottom, 10)
 
             item(0, "square.stack.3d.up.fill", "Серверы")
-            item(nil, "square.grid.2x2", "Группы") {
+            item(nil, "square.grid.2x2", "Группы", page: .groups) {
                 router.sidePage = .groups
             }
             item(1, "arrow.triangle.branch", "Маршруты")
@@ -106,7 +106,7 @@ struct SideMenuRoot: View {
                 NotificationCenter.default.post(name: .throneOpenLog, object: nil)
             }
             item(3, "gearshape.fill", "Настройки")
-            item(nil, "info.circle", "О приложении") {
+            item(nil, "info.circle", "О приложении", page: .about) {
                 router.sidePage = .about
             }
 
@@ -142,6 +142,7 @@ struct SideMenuRoot: View {
     }
 
     private func item(_ tab: Int?, _ symbol: String, _ title: String,
+                      page: SidePage? = nil,
                       action: (() -> Void)? = nil) -> some View {
         Button {
             closePanel()
@@ -163,12 +164,18 @@ struct SideMenuRoot: View {
                 Text(title).font(.system(size: 15.5, weight: .semibold))
                 Spacer()
             }
-            .foregroundColor(tab != nil && router.tab == tab ? Theme.accent : .primary)
+            // Подсветка: открытая боковая страница светит своим пунктом («Группы»,
+            // «О приложении»), иначе — текущая вкладка. Раньше «Группы» подсвечивала
+            // «Серверы», потому что страница живёт поверх вкладки 0.
+            let isActive = page != nil
+                ? router.sidePage == page
+                : (tab != nil && router.sidePage == nil && router.tab == tab)
+            .foregroundColor(isActive ? Theme.accent : .primary)
             .padding(.vertical, 11)
             .padding(.horizontal, 14)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(tab != nil && router.tab == tab ? Theme.accent.opacity(0.16) : .clear)
+                    .fill(isActive ? Theme.accent.opacity(0.16) : .clear)
             )
         }
         .buttonStyle(.plain)
