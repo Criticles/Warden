@@ -434,6 +434,9 @@ private func startWatchdog() {
                 lastSelected = selected
             }
             guard !gaveUp else { continue }
+            // Первые полминуты после старта туннеля пробы врут (хендшейк через
+            // LTE только поднимается) — детектор молчит, как и при смене сети.
+            guard Date().timeIntervalSince(startedAt) >= 30 else { continue }
             guard let current = selected ?? meta.tags[meta.selectedID] else { continue }
             let gap = TimeInterval(max(1, meta.failoverNetCheck) * 60)
             guard Date().timeIntervalSince(lastRun) >= gap else { continue }
@@ -455,7 +458,7 @@ private func startWatchdog() {
             let serverAlive = await Self.isAlive(tag: current, meta: meta)
             if serverAlive { continue }
 
-            TunnelLog.write("сторож: сервер «\(name)» не отвечает"
+            TunnelLog.write("сторож: сервер «\(name)» [тег \(current)] не отвечает"
                             + (foreign ? "" : " (зарубежный доступ режется сетью)") + " — перебираю «Приоритет»")
             Self.notifyWatchdog(title: "Warden: «\(name)» не отвечает",
                                 body: foreign
