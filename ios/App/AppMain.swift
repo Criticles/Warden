@@ -90,11 +90,18 @@ struct RootView: View {
 
     /// Вкладка «Настройки» с точкой-бейджем, когда в TestFlight лежит сборка новее:
     /// пробел в бейдже рисует пустую капсулу (голая точка, без цифры).
+    @ViewBuilder
     private var settingsTab: some View {
-        SettingsView()
-            .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
-            .tag(3)
-            .badge(updater.newBuild != nil ? " " : 0)
+        if updater.newBuild != nil {
+            SettingsView()
+                .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
+                .tag(3)
+                .badge(" ")
+        } else {
+            SettingsView()
+                .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
+                .tag(3)
+        }
     }
 
     private var tabs: some View {
