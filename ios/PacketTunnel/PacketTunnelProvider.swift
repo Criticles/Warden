@@ -295,10 +295,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         for candidate in meta.failoverPool where candidate != current {
             let cname = meta.names[candidate] ?? candidate
             guard await Self.tcpAlive(candidate, meta: meta) else {
-                TunnelLog.write("сторож: кандидат «\(cname)» не пингуется (TCP) — пропускаю")
-                Self.notifyWatchdog(title: "Warden: «\(cname)» не доступен",
-                                    body: "Подключиться не удалось — перехожу к следующему из приоритета",
-                                    tag: candidate)
+                // Провал кандидата — только в журнал: уведомление на каждый
+                // мёртвый кандидат превращает перебор в спам.
+                TunnelLog.write("сторож: кандидат «\(cname)» не прошёл (TCP, повтор через 2 с) — пропускаю")
                 continue
             }
             TunnelLog.write("сторож: кандидат «\(cname)» живой (TCP) — переключаюсь")
@@ -416,6 +415,9 @@ private func startWatchdog() {
         /// внешние события — смена сети или ручной выбор другого сервера.
         var gaveUp = false
         var lastRun = Date.distantPast
+        /// Момент последнего переключения: новому серверу — 90 секунд тишины.
+        var lastSwitchAt = Date.distantPast
+        /// Причина последнего цикла — для подробного журнала.
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard let meta = TunnelMeta.read(), meta.failoverEnabled,
@@ -437,6 +439,10 @@ private func startWatchdog() {
             // Первые полминуты после старта туннеля пробы врут (хендшейк через
             // LTE только поднимается) — детектор молчит, как и при смене сети.
             guard Date().timeIntervalSince(startedAt) >= 30 else { continue }
+            // И после каждого переключения: новому серверу даём 90 секунд на
+            // установку, иначе детектор тут же объявит мёртвым и перебор
+            // закрутится по кругу (в БС прямой TCP у многих проходит, а прокси нет).
+            guard Date().timeIntervalSince(lastSwitchAt) >= 90 else { continue }
             guard let current = selected ?? meta.tags[meta.selectedID] else { continue }
             let gap = TimeInterval(max(1, meta.failoverNetCheck) * 60)
             guard Date().timeIntervalSince(lastRun) >= gap else { continue }
@@ -446,6 +452,12 @@ private func startWatchdog() {
             if !foreign { foreign = await Self.directAlive("1.1.1.1", 53) }
             var ru = await Self.directAlive("77.88.8.8", 53)
             if !ru { ru = await Self.directAlive("77.88.8.8", 53) }
+            let name = meta.names[current] ?? current
+            let serverAlive = await Self.isAlive(tag: current, meta: meta)
+            // Подробный отчёт каждого цикла — в журнал, всегда.
+            TunnelLog.write("сторож: цикл — зарубежное \(foreign ? "✓" : "✗") · "
+                            + "российское \(ru ? "✓" : "✗") · "
+                            + "сервер «\(name)» \(serverAlive ? "✓" : "✗")")
             if !foreign && !ru {
                 TunnelLog.write("сторож: ни зарубежного, ни российского доступа — интернета нет")
                 Self.notifyWatchdog(title: "Warden: нет интернета",
@@ -454,15 +466,13 @@ private func startWatchdog() {
                 gaveUp = true
                 continue
             }
-            let name = meta.names[current] ?? current
-            let serverAlive = await Self.isAlive(tag: current, meta: meta)
             if serverAlive { continue }
 
             TunnelLog.write("сторож: сервер «\(name)» [тег \(current)] не отвечает"
                             + (foreign ? "" : " (зарубежный доступ режется сетью)") + " — перебираю «Приоритет»")
             Self.notifyWatchdog(title: "Warden: «\(name)» не отвечает",
                                 body: foreign
-                                    ? "Сервер не отвечает — проверяю серверы из «Приоритета»"
+                                    ? "Проба через туннель не проходит — проверяю серверы из «Приоритета»"
                                     : "Зарубежный трафик сетью режется, сервер не отвечает — проверяю «Приоритет»",
                                 tag: current)
             guard await failoverGate.tryEnter() else {
@@ -472,6 +482,7 @@ private func startWatchdog() {
             let moved = await failoverFromCurrent(meta: meta)
             await failoverGate.exit()
             if let moved {
+                lastSwitchAt = Date()
                 TunnelLog.write("сторож: " + moved.from + " не отвечает — переключился на " + moved.to)
                 Self.notifyWatchdog(title: "Warden: смена сервера",
                                     body: "\(moved.from) не отвечает — переключился на \(moved.to)")
