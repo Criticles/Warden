@@ -139,7 +139,6 @@ struct RootView: View {
             }
         }
         .onChange(of: scenePhase) { phase in
-            // Свернули приложение — применяем накопленные правки маршрута одним разом.
             guard phase != .active else {
                 // Вернулись в приложение, а туннель не поднят — поднимаем снова.
                 Task { await autoConnectIfNeeded() }
@@ -148,10 +147,29 @@ struct RootView: View {
                 Task { await updater.checkBuild() }
                 return
             }
-            // `.inactive` — это шторка уведомлений, Control Center, системный диалог:
-            // приложение остаётся на экране, и перезапускать туннель под руками незачем.
-            guard phase == .background else { return }
-            Task { await applyPendingConfig(reason: "приложение свернули") }
+            // Свернули приложение — накопленные правки маршрута НЕ применяем:
+            // перезапуск туннеля теперь только по явным событиям — выход из
+            // «Маршрутизации», тумблеры локальной сети/рекламы, смена режима.
+        }
+        // Вышли из вкладки «Маршрут» — применяем накопленные правки одним перезапуском.
+        .onChange(of: router.tab) { tab in
+            guard tab != 1, configPending else { return }
+            Task { await applyPendingConfig(reason: "вышли из Маршрутизации") }
+        }
+        // Тумблеры настроек маршрутизации применяются сразу после переключения.
+        .onChange(of: prefs.blockAds) { _ in
+            Task {
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                configPending = true
+                await applyPendingConfig(reason: "сменился тумблер рекламы")
+            }
+        }
+        .onChange(of: prefs.bypassLocalNetwork) { _ in
+            Task {
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                configPending = true
+                await applyPendingConfig(reason: "сменился тумблер локальной сети")
+            }
         }
         .onChange(of: notifications.pendingTag) { tag in
             guard let tag, !tag.isEmpty else { return }
