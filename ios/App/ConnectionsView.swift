@@ -39,6 +39,8 @@ struct ConnectionsView: View {
     @State private var refreshed = Date()
     /// Один активный лист на весь экран: несколько `.sheet` на одном виде в iOS 15 конфликтуют.
     @State private var activeSheet: ConnectionsSheet?
+    /// Развернутые папки-сервисы: по умолчанию все свёрнуты.
+    @State private var expandedServices: Set<String> = []
 
     /// Пауза: сбор соединений останавливается, список замирает на моменте нажатия —
     /// вместе с теми соединениями, что закрылись в последние пять секунд.
@@ -498,32 +500,45 @@ struct ConnectionsView: View {
         }
     }
 
-    /// Заголовок папки: тап — создать правило маршрутизации со всеми доменами сервиса.
+    /// Заголовок папки: тап — развернуть/свернуть соединения сервиса;
+    /// иконка папки — создать правило со всеми доменами сервиса.
     private func serviceHeader(_ bucket: ServiceBucket) -> some View {
-        Button {
-            activeSheet = .insert(servicePrefill(bucket))
-        } label: {
-            HStack(spacing: 8) {
-                Text(bucket.name)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                if bucket.leaks {
-                    Text("direct!")
-                        .font(.caption2.weight(.bold))
-                        .foregroundColor(.red)
+        HStack(spacing: 8) {
+            Button {
+                if expandedServices.contains(bucket.id) {
+                    expandedServices.remove(bucket.id)
+                } else {
+                    expandedServices.insert(bucket.id)
                 }
-                Text(String(bucket.groups.count))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundColor(.secondary)
+            } label: {
+                HStack(spacing: 8) {
+                    Text(bucket.name)
+                        .font(.footnote.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(String(bucket.groups.count))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundColor(.secondary)
+                    Image(systemName: expandedServices.contains(bucket.id)
+                          ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                activeSheet = .insert(servicePrefill(bucket))
+            } label: {
                 Image(systemName: "folder.badge.plus")
                     .font(.caption2)
                     .foregroundColor(Theme.accent)
+                    .padding(4)
             }
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 5)
     }
 
     /// Предзаполнение правила из папки-сервиса: вшитые домены сервиса плюс
@@ -569,6 +584,7 @@ struct ConnectionsView: View {
             }
             ForEach(serviceBuckets) { bucket in
                 serviceHeader(bucket)
+                if expandedServices.contains(bucket.id) {
                 ForEach(bucket.groups) { group in
                 Button {
                     activeSheet = .detailGroup(group)
@@ -583,6 +599,7 @@ struct ConnectionsView: View {
                         Label("В правило", systemImage: "arrow.triangle.branch")
                     }
                     .tint(Theme.accent)
+                }
                 }
                 }
             }
