@@ -22,7 +22,6 @@ struct LicensesView: View {
                       body: """
                       • sing-box (форк throneproj) — GPL-3.0-or-later
                       • Xray-core (форк throneproj) — MPL-2.0
-                      • Turnable v0.8.7 — GPL-2.0
                       • Throne (настольный клиент): иконка и значения конфигурации — GPL-3.0
                       """)
 

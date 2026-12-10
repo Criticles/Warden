@@ -3,13 +3,12 @@
 ## Что собрано внутри фреймворка
 
 Всё лежит в одном `Libbox.xcframework`: второй gomobile-фреймворк дал бы второй Go-рантайм
-и приложение падало бы при старте. Поэтому Xray и Turnable подключены оверлеями:
+и приложение падало бы при старте. Поэтому Xray подключён оверлеем:
 
 | Ядро | Источник | Как попадает в сборку |
 |---|---|---|
 | sing-box | `throneproj/sing-box`, ветка `wip/1.15.0-alpha.13-resync`, коммит из `core/singbox-ref.txt` | gomobile bind пакета `./experimental/libbox` |
 | Xray | `xtls/xray-core` с `replace` на `throneproj/xray-core` | оверлей `core/xray_overlay/zz_xray.go` в том же пакете |
-| Turnable (WireTurn) | `github.com/theairblow/turnable@v0.8.7` | оверлей `core/turnable_overlay/zz_turnable.go` |
 
 Теги сборки sing-box (см. `core/singbox-ref.txt`):
 
@@ -39,19 +38,11 @@ with_openvpn, with_low_memory
 
 Ядра вшиты в приложение — обновление приходит новой сборкой. Чтобы не искать версии вручную,
 в приложении есть экран **«Проверка обновлений ядер»** (Настройки → О приложении): он
-спрашивает GitHub про последний релиз `throneproj/sing-box`, `throneproj/Xray-core` и
-`TheAirBlow/Turnable` и даёт ссылку.
+спрашивает GitHub про последний релиз `throneproj/sing-box` и `throneproj/Xray-core` и даёт ссылку.
 
 Порядок обновления в репозитории:
 
 1. взять новый коммит/тег;
-2. поправить `SINGBOX_REF` (или версию Turnable в workflow) в `core/singbox-ref.txt`;
+2. поправить `SINGBOX_REF` в `core/singbox-ref.txt`;
 3. прогнать CI — кэш ядра инвалидируется по хешу `core/singbox-ref.txt` и оверлеев;
-4. проверить, что Swift-биндинги не поменялись (`LibboxXrayStart`, `LibboxTurnableStart`).
-
-## WireTurn: ядро или транспорт
-
-`Turnable` — это транспорт (клиент TURN/SRTP, он же WireTurn-обвязка), а не отдельное ядро
-маршрутизации. Он поднимает локальный UDP-порт `127.0.0.1:9000`, к которому подключается
-`wireguard`-эндпоинт sing-box. То есть туннель несёт sing-box, а пакеты до сервера тащит
-Turnable.
+4. проверить, что Swift-биндинги не поменялись (`LibboxXrayStart`).

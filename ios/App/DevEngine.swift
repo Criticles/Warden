@@ -9,10 +9,6 @@ final class DevEngine: ObservableObject {
     @Published private(set) var running = false
     @Published private(set) var lastError: String?
     @Published private(set) var activeName: String?
-    /// MTU для WireTurn: поверх TURN/SRTP панельные 1280 фрагментируются.
-    @Published var wireturnMTU: Int = 1200
-    /// Поднят только транспорт Turnable (профиль без wgConfig): туннеля нет, проверяем VK/SRTP.
-    @Published private(set) var transportOnly = false
 
     private var server: LibboxCommandServer?
     private var platform: DevPlatform?
@@ -33,12 +29,6 @@ final class DevEngine: ObservableObject {
     private var routeQuickPlan: RoutePlan?
     /// Скачанные наборы правил (имя → путь): на них ссылаются папки с атрибутом `rule_set`.
     private var routeRuleSetPaths: [String: String] = [:]
-    private lazy var turnable = TurnableEngine { [weak self] line in
-        Task { @MainActor in self?.append(line) }
-    }
-
-    /// Транспорт Turnable для WireTurn-профилей: sing-box ждёт его на 127.0.0.1:9000.
-    static let turnablePort = 9000
 
     /// Результат замера скорости: скачивание и отдача.
     struct SpeedResult {
@@ -67,9 +57,6 @@ final class DevEngine: ObservableObject {
         return stored > 0 ? min(stored, 50) : 0
     }
 
-    /// Транспорту (Turnable) нужно больше, чем обычной пробе: VK-авторизация и SRTP.
-    /// Поэтому его время — выставленное плюс пять секунд.
-    static var transportTimeoutMS: Int { probeTimeoutMS + 5_000 }
 
     /// Зеркала для теста скорости: берём первое, которое ответило.
     /// Cloudflare в России часто недоступен, поэтому TELE2 идёт первым.
@@ -204,18 +191,6 @@ final class DevEngine: ObservableObject {
 
     var socksAddress: String { "127.0.0.1:\(ConfigBuilder.inboundPort)" }
 
-    /// Поднят ли транспорт Turnable (нужно для отчёта по профилям без wgConfig).
-    var isTransportRunning: Bool { turnable.running }
-
-    /// Нужен ли транспорту Turnable: WireTurn всегда, Turnable — только если есть ключи WG.
-    static func needsTransport(_ profile: Profile) -> Bool {
-        switch profile.kind {
-        case .wireturn: return true
-        case .turnable: return ConfigBuilder.hasWireGuard(profile.payload)
-        default: return false
-        }
-    }
-
     /// Профили, которые sing-box умеет держать в одном конфиге.
     static let singboxKinds: Set<ProfileKind> = ConfigBuilder.poolableKinds
 
@@ -238,14 +213,11 @@ final class DevEngine: ObservableObject {
         return names
     }
 
-    /// `probing` — режим проверки: транспорт Turnable поднимается с одним пиром
-    /// вместо восьми, потому что для замера задержки второго пути не нужно,
-    /// а восемь relay-сессий VK — самая долгая часть старта.
     func start(profile: Profile, pool: [Profile] = [], plan: RoutePlan? = nil,
                quickPlan: RoutePlan? = nil,
                ruleSetPaths: [String: String] = [:],
                chainEntries: [UUID: UUID] = [:],
-               probing: Bool = false) {
+               ) {
         // Пока поднят системный туннель, своё ядро не запускаем: два ядра подерутся
         // за порты, а трафик приложения уже идёт через расширение.
         guard !LinkState.shared.tunnelConnected else {
@@ -262,19 +234,7 @@ final class DevEngine: ObservableObject {
             startXray(profile)
             return
         }
-        // Профиль Turnable без ключей WireGuard — это только транспорт: запускаем Turnable
-        // и честно говорим, что туннеля не будет. Если ключи подмешаны — идём общим путём.
-        if profile.kind == .turnable && !ConfigBuilder.hasWireGuard(profile.payload) {
-            startTransportOnly(profile)
-            return
-        }
         do {
-            if Self.needsTransport(profile) {
-                ConfigBuilder.wireturnMTU = wireturnMTU
-                append("транспорт: MTU \(wireturnMTU)")
-            } else {
-                ConfigBuilder.wireturnMTU = nil
-            }
             // Всё, что ядро умеет держать вместе, кладём в один конфиг: final = выбранный сервер.
             var candidates = pool.filter { Self.singboxKinds.contains($0.kind) }
             // Входы цепочек папок должны быть в том же конфиге: иначе detour некуда ставить.
@@ -289,7 +249,7 @@ final class DevEngine: ObservableObject {
             // Ошибку сборки общего конфига больше не глотаем: без её текста в журнале
             // видно только «не собрался», и причину приходится угадывать.
             var pool: (json: String, tags: [UUID: String], probePorts: [UUID: Int], xrayPorts: [UUID: Int])?
-            if !Self.needsTransport(profile), profile.kind != .chain, candidates.count > 1 {
+            if profile.kind != .chain, candidates.count > 1 {
                 do {
                     pool = try ConfigBuilder.buildLive(profiles: candidates, selected: profile,
                                                        plan: routePlan, quickPlan: routeQuickPlan,
@@ -314,7 +274,7 @@ final class DevEngine: ObservableObject {
                 append("маршрут: \(routePlan?.name ?? "—"), папок \(routePlan?.rules.count ?? 0), режим «\(modeTitle)», наборов \(routeRuleSetPaths.count)")
             } else {
                 // Цепочка всегда собирается одиночным конфигом — это не сбой.
-                if !Self.needsTransport(profile), profile.kind != .chain, candidates.count > 1 {
+            if profile.kind != .chain, candidates.count > 1 {
                     append("общий конфиг не собрался — поднимаю один сервер")
                 }
                 config = try ConfigBuilder.build(profile: profile, plan: routePlan,
@@ -327,15 +287,6 @@ final class DevEngine: ObservableObject {
                 selectedTag = singleTag
                 tagNames = [singleTag: profile.name]
                 probePorts = [:]
-            }
-
-            // WireTurn и Turnable-с-ключами: сначала транспорт, иначе wireguard-эндпоинту некуда стучаться.
-            if Self.needsTransport(profile) {
-                let kernelJSON = try Self.kernelConfigJSON(from: profile.payload,
-                                                           peersLimit: probing ? 1 : nil)
-                try turnable.start(configJSON: kernelJSON,
-                                   listen: "127.0.0.1:\(Self.turnablePort)")
-                append("wireturn: транспорт поднят на 127.0.0.1:\(Self.turnablePort)")
             }
 
             try boot()
@@ -430,28 +381,7 @@ final class DevEngine: ObservableObject {
         }
     }
 
-    /// Проверка одного Turnable: авторизация VK, капча, SRTP-хендшейк с гейтвеем.
-    private func startTransportOnly(_ profile: Profile) {
-        do {
-            try turnable.start(configJSON: profile.payload,
-                               listen: "127.0.0.1:\(Self.turnablePort)")
-            transportOnly = true
-            activeName = profile.name
-            activeCoreName = "WireTurn (транспорт)"
-            running = false
-            lastError = nil
-            append("turnable: транспорт поднят на 127.0.0.1:\(Self.turnablePort)")
-            append("turnable: транспорт работает — VK авторизация и SRTP-сессия подняты")
-        } catch {
-            let described = Self.describe(error)
-            lastError = described
-            append("ошибка транспорта Turnable: \(described)")
-            stop()
-        }
-    }
-
     func stop() {
-        transportOnly = false
         stopXrayIfIdle()
         activeProfileID = nil
         liveTags = [:]
@@ -460,7 +390,6 @@ final class DevEngine: ObservableObject {
         probePorts = [:]
         activeCoreName = "—"
         connectedSince = nil
-        turnable.stop()
         stopXrayIfIdle()
         proxyPort = ConfigBuilder.inboundPort
         probePort = proxyPort
@@ -526,7 +455,7 @@ final class DevEngine: ObservableObject {
     static let parallelKinds: Set<ProfileKind> = singboxKinds
 
     /// Проверка всех серверов: сначала параллельно в уже поднятом ядре, потом WireGuard и Xray
-    /// по очереди, и в самом конце WireTurn — он долгий (VK-авторизация, капча, SRTP).
+    /// по очереди.
     func checkAll(profiles: [Profile]) async {
         guard !bulkRunning, !profiles.isEmpty else { return }
         bulkRunning = true
@@ -544,13 +473,11 @@ final class DevEngine: ObservableObject {
         let xrayLeft = await xrayProbe
         keepXray = false
 
-        let plain = rest.filter { !Self.needsTransport($0) && $0.kind != .xray }
+        let plain = rest.filter { $0.kind != .xray }
         let xray = xrayLeft.filter { $0.kind == .xray }
-        let turnable = rest.filter { Self.needsTransport($0) }
 
         await checkSequential(plain)
         await checkSequential(xray)
-        await checkSequential(turnable, limitTransport: true)
         append("проверка всех серверов завершена")
     }
 
@@ -699,29 +626,18 @@ final class DevEngine: ObservableObject {
     }
 
     /// Поочерёдная проверка: старт профиля → проба → стоп.
-    private func checkSequential(_ profiles: [Profile], limitTransport: Bool = false) async {
+    private func checkSequential(_ profiles: [Profile]) async {
         guard !profiles.isEmpty else { return }
-        var wireturnChecked = 0
         for profile in profiles {
             if cancelRequested || Task.isCancelled { return }
             guard let index = bulk.firstIndex(where: { $0.id == profile.id }) else { continue }
             append("проверка: \(profile.name) [\(profile.kind.title)]")
-            if limitTransport, Self.needsTransport(profile) {
-                if wireturnChecked >= 8 {
-                    bulk[index].note = "в серии пропущен: не больше 8 VK-авторизаций подряд"
-                    bulk[index].done = true
-                    append("пропуск: \(profile.name) — лимит капчи VK на серию")
-                    continue
-                }
-                wireturnChecked += 1
-            }
             // Проба не нуждается в маршрутизации: без правил и наборов конфиг
             // собирается и стартует заметно быстрее.
             routePlan = nil
             routeQuickPlan = nil
             routeRuleSetPaths = [:]
-            // Замер задержки: транспорт Turnable поднимаем с одним пиром.
-            start(profile: profile, probing: true)
+            start(profile: profile)
             guard await waitListening() else {
                 bulk[index].note = lastError ?? "ядро не слушает \(socksAddress)"
                 bulk[index].result = ProbeResult(ok: false, error: lastError)
@@ -729,19 +645,17 @@ final class DevEngine: ObservableObject {
                 stop()
                 continue
             }
-            let transport = Self.needsTransport(profile)
-            // Endpoint-профилям (WireGuard, WARP, AWG, WireTurn/Turnable) шлём IP-литерал: домена
+            // Endpoint-профилям (WireGuard, WARP, AWG) шлём IP-литерал: домена
             // в схеме нет вовсе, поэтому DNS-таймауты 10 с из лога больше не участвуют, а живой
             // эндпоинт отвечает за 2–4 с. Мёртвый (WARP без валидных ключей) не отвечает никогда —
             // 16 с хватает, чтобы это увидеть, и не задерживает весь прогон.
             let endpointKind = ConfigBuilder.isEndpointProfile(profile)
             let probeSec = max(2.0, Double(Self.probeTimeoutMS) / 1_000)
-            let transportSec = Double(Self.transportTimeoutMS) / 1_000
             // Endpoint-профили (WireGuard, WARP, цепочки) меряются тем же таймаутом, что и
             // остальные: отдельные 16 секунд были нужны только для мёртвых эндпоинтов,
             // а живой отвечает за 1–3 секунды, как и в Throne на ПК.
-            let attempt = transport ? transportSec : probeSec
-            let deadline = Date().addingTimeInterval(transport ? attempt * 3 : probeSec * 3)
+            let attempt = probeSec
+            let deadline = Date().addingTimeInterval(probeSec * 3)
             var result = await Probe.timed(port: probePort, timeout: attempt,
                                            addressOnly: endpointKind)
                 ?? ProbeResult(ok: false, error: "таймаут проверки")
@@ -764,7 +678,7 @@ final class DevEngine: ObservableObject {
     /// Проверка уже поднятого соединения: IP, страна и пинг без перезапуска ядра.
     /// Вызывается автоматически после подключения, чтобы карточка сразу показывала выход.
     func probeActive(profile: Profile) async {
-        guard running, !transportOnly else { return }
+        guard running else { return }
         let port = probePort
         // Для endpoint-профилей — по IP-литералу, без DNS (см. Probe.addressOnly).
         let result = await Probe.timed(port: port,
@@ -1010,45 +924,6 @@ final class DevEngine: ObservableObject {
         return false
     }
 
-    /// Достаёт из payload wireturn-профиля вложенный конфиг клиента Turnable.
-    private static func kernelConfigJSON(from payload: String,
-                                         peersLimit: Int? = nil) throws -> String {
-        guard let data = payload.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data),
-              let root = object as? [String: Any],
-              var kernel = root["kernel"] as? [String: Any] else {
-            throw NSError(domain: "orbita.turnable", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: "в wireturn-профиле нет kernel-конфига"])
-        }
-        // relay/direct-клиент Turnable: "peers" — число relay-сессий на старте,
-        // допускается любое >= 1 (pkg/connection/relay/config.go Validate).
-        if let peersLimit {
-            // В панелях встречаются обе формы: peers на верхнем уровне клиента
-            // и внутри providers["<id>"]. Правим ту, что есть.
-            func trimmed(_ value: Any?) -> Int? {
-                guard let current = value as? Int, current > 0 else { return nil }
-                return max(1, min(peersLimit, current))
-            }
-            if let peers = trimmed(kernel["peers"]) { kernel["peers"] = peers }
-            if var providers = kernel["providers"] as? [String: Any] {
-                for (key, raw) in providers {
-                    guard var entry = raw as? [String: Any],
-                          let peers = trimmed(entry["peers"]) else { continue }
-                    entry["peers"] = peers
-                    providers[key] = entry
-                }
-                kernel["providers"] = providers
-            }
-        }
-        guard let json = try? JSONSerialization.data(withJSONObject: kernel, options: [.sortedKeys]),
-              let text = String(data: json, encoding: .utf8)
-        else {
-            throw NSError(domain: "orbita.turnable", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: "в wireturn-профиле нет kernel-конфига"])
-        }
-        return text
-    }
-
     private func boot() throws {
         let container = try FileManager.default.url(for: .applicationSupportDirectory,
                                                     in: .userDomainMask,
@@ -1057,10 +932,6 @@ final class DevEngine: ObservableObject {
         let base = container.appendingPathComponent("libbox", isDirectory: true)
         let working = base.appendingPathComponent("working", isDirectory: true)
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("libbox-temp", isDirectory: true)
-
-        // Транспорт Turnable готовим один раз: каталог + неинтерактивный режим (капчи без браузера).
-        try? TurnableEngine.prepare(basePath: base,
-                                   debug: UserDefaults.standard.bool(forKey: "prefs.coreDebug"))
 
         // В приложении лимит памяти расширения не нужен: LibboxSetMemoryLimit из API убран,
         // а SetupOptions памяти не касается — ведём себя как обычный клиент.

@@ -3,7 +3,7 @@ import Foundation
 /// WireGuard / AmneziaWG из подписки: две формы записи.
 ///
 /// 1. `wg://host:port?private_key=…&public_key=…&enable_amnezia=true&s1=37&h1=…`
-/// 2. `amneziawg://<base64 от wg-quick INI>` — так отдаёт панель клиенту WireTurn.
+/// 2. `amneziawg://<base64 от wg-quick INI>` — так отдаёт панель.
 ///
 /// Оба варианта сводятся к одному endpoint-у sing-box: `type: wireguard` + вложенный
 /// `amnezia_wg`. Ядро форка Трона умеет AmneziaWG нативно (`option.AmneziaWGOptions`),

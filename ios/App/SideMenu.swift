@@ -226,7 +226,7 @@ struct AboutView: View {
                 } header: {
                     Text("Приложение")
                 } footer: {
-                    Text("Warden для iOS. Ядро — sing-core на базе sing-box (форк throneproj) и Turnable как транспорт.")
+                    Text("Warden для iOS. Ядро — sing-core на базе sing-box (форк throneproj).")
                 }
             }
             .listStyle(.insetGrouped)

@@ -151,10 +151,11 @@ struct RootView: View {
             // перезапуск туннеля теперь только по явным событиям — выход из
             // «Маршрутизации», тумблеры локальной сети/рекламы, смена режима.
         }
-        // Вышли из вкладки «Маршрут» — применяем накопленные правки одним перезапуском.
-        .onChange(of: router.tab) { tab in
-            guard tab != 1, configPending else { return }
-            Task { await applyPendingConfig(reason: "вышли из Маршрутизации") }
+        // Смена вкладки (ушёл из «Маршрута»/«Настроек») — применяем накопленное
+        // одним перезапуском; внутри вкладки правки копятся без рестартов.
+        .onChange(of: router.tab) { _ in
+            guard configPending else { return }
+            Task { await applyPendingConfig(reason: "вышел из настроек маршрута") }
         }
         // Тумблеры настроек маршрутизации применяются сразу после переключения.
         .onChange(of: prefs.blockAds) { _ in

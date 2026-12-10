@@ -2,7 +2,7 @@ import Foundation
 
 /// Два журнала вместо одного:
 ///
-/// - `core` — то, что пишут ядра: sing-box (`core: …`) и Turnable (`turnable: …`);
+/// - `core` — то, что пишут ядра: sing-box (`core: …`) и Xray (`xray: …`);
 /// - `app`  — то, что делает приложение: импорт подписки, маршрут, замеры, ошибки.
 ///
 /// Раньше всё лежало в одном потоке, и старт ядра с сотнями строк вытеснял сообщения
@@ -37,11 +37,11 @@ final class LogStore: ObservableObject {
     private var pendingApp = ""
     private var flushScheduled = false
 
-    /// Канал определяется по префиксу: ядра всегда пишут «core: …» или «turnable: …»,
+    /// Канал определяется по префиксу: ядра всегда пишут «core: …» или «xray: …»,
     /// а всё из расширения туннеля приходит с префиксом «туннель: » — это тоже ядро,
     /// иначе вкладка «Ядра» оставалась пустой, пока VPN поднят.
     private static func channel(for line: String) -> Channel {
-        if line.hasPrefix("core: ") || line.hasPrefix("turnable: ") || line.hasPrefix("xray: ")
+        if line.hasPrefix("core: ") || line.hasPrefix("xray: ")
             || line.hasPrefix("туннель: ") {
             return .core
         }

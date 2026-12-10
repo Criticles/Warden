@@ -6,11 +6,11 @@
 
 ## Готово и работает
 
-- **Ядро.** `libbox` из форка `throneproj/sing-box` (пин `183cf75`) с оверлеями Xray и
-  Turnable в одном фреймворке. Пины — `core/singbox-ref.txt`, сборка кэшируется в CI.
+- **Ядро.** `libbox` из форка `throneproj/sing-box` (пин `183cf75`) с оверлеем Xray
+  в одном фреймворке. Пины — `core/singbox-ref.txt`, сборка кэшируется в CI.
 - **Протоколы.** VLESS (+Reality/XHTTP), VMess, Trojan, Shadowsocks, TUIC, Hysteria2, Mieru,
-  WireGuard, AmneziaWG, WireTurn, MasterDNS, JSON-подписки.
-- **Подписки.** Три User-Agent плюс `?format=wireturn`, дедупликация по «личности сервера»,
+  WireGuard, AmneziaWG, MasterDNS, JSON-подписки.
+- **Подписки.** Пользовательские User-Agent, дедупликация по «личности сервера»,
   папка = подписка, автообновление, срок и остаток трафика.
 - **Маршрутизация.** Режимы, гео-списки, `.srs`, профили с атрибутами, цепочки через `detour`,
   экспорт и импорт `throne://route`.
@@ -34,7 +34,7 @@
   `Authorization: Bearer` во всех запросах, `?token=` для вебсокета `/traffic`.
 - Исключения ATS убраны: гео и проверка выхода только по HTTPS (`ipinfo.io`, `ipwho.is`),
   `http://`-подписки не поддерживаются.
-- Подробный журнал Turnable выключается тумблером `prefs.coreDebug`, по умолчанию молчит.
+- Ядро пишет в журнал `warn` и выше, расширение — только важное; секретов в журнале нет.
 - Открыто: пароли и ключи профилей пока в `UserDefaults`, перенос в Keychain — следующий шаг
   (план в `docs/security.md`).
 

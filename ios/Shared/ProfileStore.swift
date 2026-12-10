@@ -43,7 +43,7 @@ final class ProfileStore: ObservableObject {
         let kinds = stored.compactMap { ProfileKind(rawValue: $0) }
         // Список уже сохранён у тех, кто когда-то трогал настройку: без объединения
         // новые протоколы (VMess/Trojan/SS/TUIC) у них молча не импортировались бы.
-        // Обрезаем по импортируемым: цепочек и Turnable из подписки не бывает, а в счётчике
+        // Обрезаем по импортируемым: цепочек из подписки не бывает, а в счётчике
         // настроек они давали «15 из 12» вместо двенадцати протоколов.
         allowedKinds = kinds.isEmpty
             ? Set(ProfileKind.importable)
@@ -516,7 +516,7 @@ final class ProfileStore: ObservableObject {
 
 
         // Дополнительные User-Agent: иногда панель отдаёт «своему» клиенту лишние
-        // серверы (например, AmneziaWG — только клиенту WireTurn). Каждый UA — ещё один запрос.
+        // серверы. Каждый UA — ещё один запрос.
         for userAgent in Self.extraUserAgents {
             do {
                 let extra = try await fetch(url, userAgent: userAgent).text
@@ -525,38 +525,6 @@ final class ProfileStore: ObservableObject {
                 added += importParsed(ProfileParser.parse(text: extra), folderID: target.id)
             } catch {
                 problems.append(userAgent + ": " + Self.describe(error))
-            }
-        }
-
-        // Всё, кроме транспорта, берём с UA Throne — как настольный клиент.
-        // Отдельный запрос клиента WireTurn остался только для Turnable/WireTurn:
-        // там панель отдаёт формат, которого больше никому не даёт.
-
-        log("  -- Turnable: сначала wireturn (с WARP-обвязкой), затем turnable как дополнение")
-
-        // Turnable-узлы есть ТОЛЬКО в отдельных форматах: ни в xray-списке, ни в Clash,
-        // ни в sing-box их не бывает (проверено: 2 / 4 / 4 узла против 6 здесь).
-        // `wireturn` — профили Throne с WARP-обвязкой, `turnable` — их «сырые» конфиги;
-        // без WARP-аккаунта панель отвечает на wireturn 422, тогда берём второй формат.
-        // Движка Turnable в сборке нет, но ключи обязаны быть в списке — с пометкой.
-        // Запрос делаем только если протокол включён в настройках: выключенный
-        // тумблер = не искать вообще, а не «найти и выбросить фильтром».
-        if allowedKinds.contains(.wireturn) || allowedKinds.contains(.turnable) {
-            for format in ["wireturn"] {
-            guard let turnableURL = Self.withQuery(url, [("format", format)]) else { continue }
-            do {
-                // Формат Turnable панель отдаёт клиенту WireTurn — тем же UA, что шлёт
-                // приложение WireTurn для Android: `WireTurn/<версия>`.
-                let text = try await fetch(turnableURL, userAgent: Self.turnableUserAgent).text
-                if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") { continue }
-                log("  формат (\(Self.turnableUserAgent)): \(ProfileParser.describe(text))")
-                added += importParsed(ProfileParser.parse(text: text), folderID: target.id)
-            } catch {
-                if (error as NSError).code != 422 {
-                    // 422 = у этого пользователя нет узлов в этом формате, это не ошибка.
-                    problems.append("\(format): \(Self.describe(error))")
-                }
-            }
             }
         }
 
@@ -684,8 +652,6 @@ final class ProfileStore: ObservableObject {
         return components.url
     }
 
-    /// `?format=turnable` и `?format=wireturn` отдают одни и те же серверы в двух обёртках —
-    /// поэтому Turnable-профили сравниваем по имени, иначе список удваивается.
     ///
     /// Остальные — по «личности сервера» (протокол + хост + порт): панель присылает один и тот же
     /// сервер дважды, ссылкой в base64-списке и куском JSON-конфига, и без этого в списке
@@ -700,9 +666,6 @@ final class ProfileStore: ObservableObject {
         return trimmed.isEmpty ? "Throne/1.3.2" : trimmed
     }
 
-    /// Формат Turnable/WireTurn панель отдаёт «своему» клиенту — тем же UA, что шлёт
-    /// приложение WireTurn для Android (`User-Agent: WireTurn/<версия>`), версия — текущий релиз.
-    static var turnableUserAgent: String { "WireTurn/9.15.4" }
 
     /// Дополнительные UA из настроек: каждый — отдельный запрос при импорте.
     static var extraUserAgents: [String] {
@@ -720,10 +683,6 @@ final class ProfileStore: ObservableObject {
     private func dedupeKey(_ profile: Profile) -> String {
         let folder = profile.folderID?.uuidString ?? "-"
         switch profile.kind {
-        case .turnable, .wireturn:
-            // Это не дубли: wireturn несёт WG-обвязку, turnable — «сырой» конфиг.
-            // Пользователь сам увидит, какой путь рабочий, поэтому держим оба.
-            return "\(folder)|\(profile.kind.rawValue)|\(profile.name)"
         default:
             if let identity = Self.serverIdentity(profile.payload) {
                 return "\(folder)|\(identity)"
@@ -955,14 +914,7 @@ final class ProfileStore: ObservableObject {
     private func load() {
         if let data = defaults.data(forKey: profilesKey),
            let stored = try? JSONDecoder().decode([Profile].self, from: data) {
-            // Turnable-профили убраны: панель отдаёт в них только транспорт без ключей WG,
-            // туннель не собрать. Оставляем WireTurn (тот же транспорт + wgConfig).
-            let cleaned = stored.filter { $0.kind != .turnable }
-            profiles = cleaned
-            if cleaned.count != stored.count {
-                save()
-                LogStore.shared.append("импорт: удалены Turnable-профили без ключей (\(stored.count - cleaned.count))", stamp: false)
-            }
+            profiles = stored
         }
         if let raw = defaults.string(forKey: selectedKey), let id = UUID(uuidString: raw) {
             selectedID = id

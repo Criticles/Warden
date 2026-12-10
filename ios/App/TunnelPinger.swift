@@ -10,7 +10,7 @@ enum TunnelPinger {
     static func probe(profile: Profile, tunnel: TunnelController, timeoutSec: Int) async -> ProbeResult {
         var result = ProbeResult()
         guard let tag = TunnelMeta.read()?.tags[profile.id.uuidString] else {
-            result.error = "сервер не в конфиге туннеля (Xray и Turnable живут отдельно)"
+            result.error = "сервер не в конфиге туннеля (Xray живёт отдельно)"
             return result
         }
         let reply = await tunnel.send(["cmd": "probe", "tag": tag,

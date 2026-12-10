@@ -28,7 +28,7 @@ https://github.com/Criticles/warden
 - Что используется: сам libbox и добавленные в форке поля AmneziaWG 3.1
   (`random_trailers`, `disable_cookies`), без которых handshake с AmneziaWG 3.1
   серверами падает с `Received message with unknown type`.
-- Файлы `core/turnable_overlay/zz_turnable.go` и `core/xray_overlay/zz_xray.go` —
+- Файл `core/xray_overlay/zz_xray.go` —
   собственный код проекта, но линкуются внутрь пакета `libbox` и распространяются
   на условиях GPL-3.0 как часть производной работы.
 
@@ -42,14 +42,7 @@ https://github.com/Criticles/warden
   к нашему коду не применяется.
 - Что используется: протоколы, которых нет в sing-box, в первую очередь VLESS + XHTTP.
 
-## 4. Turnable (WireTurn) — GPL-2.0
-
-- Upstream: https://github.com/theairblow/turnable, версия `v0.8.7`
-- Лицензия: GNU General Public License v2.0.
-- Что используется: транспорт WireTurn. Биндинг для iOS — `core/turnable_overlay/zz_turnable.go`
-  (наш код), который вызывает библиотеку Turnable внутри того же пакета `libbox`.
-
-## 5. Throne (настольный клиент) — GPL-3.0
+## 4. Throne (настольный клиент) — GPL-3.0
 
 - Upstream: https://github.com/throneproj/Throne
 - Лицензия: GNU General Public License v3.0.
@@ -58,11 +51,11 @@ https://github.com/Criticles/warden
   а также логика работы с подписками как референс. Исходный код Throne (Qt/C++)
   в приложение не переносился: приложение написано на Swift.
 
-## 6. Прочие зависимости
+## 5. Прочие зависимости
 
 Язык и стандартная библиотека Swift/UIKit/SwiftUI (Apple), системный
-`NetworkExtension`. Прочие Go-зависимости перечислены в `core/turnablecore/go.mod`
-и разворачиваются из исходников при сборке ядра (см. `.github/workflows/ios.yml`).
+`NetworkExtension`. Прочие Go-зависимости (Xray-core и его require-цепочка)
+разворачиваются из исходников при сборке ядра (см. `.github/workflows/ios.yml`).
 
 ## О названии
 

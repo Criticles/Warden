@@ -1,7 +1,7 @@
 import Foundation
 
 /// Разбор всего, что может лежать в подписке: по одной share-ссылке на строку,
-/// либо JSON-массив формата wireturn (Throne: turnable + wgConfig).
+/// либо JSON-конфиги sing-box целиком.
 enum ProfileParser {
     static func parse(text: String) -> [Profile] {
         let decoded = decodeBase64IfNeeded(text)
@@ -25,11 +25,9 @@ enum ProfileParser {
         return result
     }
 
-    /// «Структурный» ответ: wireturn, turnable или конфиг sing-box целиком.
+    /// «Структурный» ответ: конфиг sing-box целиком.
     private static func parseStructural(_ text: String) -> [Profile] {
         guard text.hasPrefix("{") || text.hasPrefix("[") else { return [] }
-        if let profiles = parseWireturn(text), !profiles.isEmpty { return profiles }
-        if let profiles = parseTurnable(text), !profiles.isEmpty { return profiles }
         if let profiles = parseSingboxConfig(text), !profiles.isEmpty { return profiles }
         return []
     }
@@ -348,62 +346,6 @@ enum ProfileParser {
         }
     }
 
-    // MARK: - wireturn (Throne)
-    /// Формат `?format=turnable`: массив конфигов клиента Turnable.
-    /// Движка в сборке нет, поэтому профили добавляются только для наглядности.
-    static func parseTurnable(_ text: String) -> [Profile]? {
-        guard let data = text.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data),
-              let array = object as? [[String: Any]]
-        else { return nil }
-
-        var profiles: [Profile] = []
-        for item in array {
-            guard item["platform_id"] != nil, item["call_id"] != nil else { continue }
-            guard let encoded = try? JSONSerialization.data(withJSONObject: item),
-                  let json = String(data: encoded, encoding: .utf8)
-            else { continue }
-            let name = (item["name"] as? String) ?? "turnable"
-            // В формате turnable панель отдаёт только описание транспорта (gateway, call_id,
-            // pub_key, routes): ни ключей WireGuard, ни адреса в туннеле здесь нет.
-            // Turnable — транспортный профиль: запускает VK-авторизацию и SRTP-сессию.
-            // Это его штатный режим, поэтому никаких «ограничено» в списке.
-            profiles.append(Profile(name: name, kind: .turnable, payload: json, note: nil))
-        }
-        return profiles
-    }
-
-    /// Формат: массив объектов `{kernelConfig:{type:"turnable",config:{…}}, wgConfig:{…}}`.
-    /// Из него собирается цепочка «WireGuard → локальный порт Turnable → WARP».
-    static func parseWireturn(_ text: String) -> [Profile]? {
-        guard let data = text.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data),
-              let array = object as? [[String: Any]]
-        else { return nil }
-
-        var profiles: [Profile] = []
-        for item in array {
-            let name = (item["name"] as? String) ?? "wireturn"
-            guard let kernel = item["kernelConfig"] as? [String: Any],
-                  let config = kernel["config"] as? [String: Any],
-                  let wg = item["wgConfig"] as? [String: Any]
-            else { continue }
-
-            var payload: [String: Any] = ["kernel": config, "wg": wg]
-            if let vless = item["vlessConfig"] as? [String: Any] { payload["vless"] = vless }
-            guard let data = try? JSONSerialization.data(withJSONObject: payload),
-                  let json = String(data: data, encoding: .utf8)
-            else { continue }
-
-            profiles.append(Profile(
-                name: name,
-                kind: .wireturn,
-                payload: json,
-                note: nil
-            ))
-        }
-        return profiles
-    }
 }
 
 // MARK: - Разбор authority

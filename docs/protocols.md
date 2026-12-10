@@ -10,7 +10,6 @@
 | Mieru | sing-box | `mierus://` (и JSON панели) | `Mieru` |
 | WireGuard | sing-box | `wg://`, JSON подписки | `WireGuard` |
 | AmneziaWG | sing-box | `amneziawg://`, JSON подписки | `AmneziaWG` |
-| WireTurn | sing-box + Turnable | `?format=wireturn` | `WireTurn` |
 | sing-box JSON | sing-box | `?format=`/JSON в подписке | `JSON подписки` |
 
 Разделение AWG и WG сделано намеренно: у AmneziaWG свои поля обфускации

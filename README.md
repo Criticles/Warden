@@ -1,6 +1,6 @@
 # Warden for iOS
 
-**Warden — прокси-клиент для iPhone на ядре ThroneCore: sing-box + Xray + Turnable в одном приложении.**
+**Warden — прокси-клиент для iPhone на ядре ThroneCore: sing-box + Xray в одном приложении.**
 
 Подписки панели, проверка серверов, маршрутизация правилами, живая статистика и системный
 VPN через `NEPacketTunnelProvider`. Интерфейс — SwiftUI, ядро — Go (`libbox`) через gomobile.
@@ -18,7 +18,7 @@ VPN через `NEPacketTunnelProvider`. Интерфейс — SwiftUI, ядр�
 
 | Блок | Состояние |
 |---|---|
-| Ядро: sing-box + Xray + Turnable | работает, пины зафиксированы |
+| Ядро: sing-box + Xray | работает, пины зафиксированы |
 | Системный VPN (`NEPacketTunnelProvider`) | работает на устройстве |
 | Маршрутизация, профили, наборы правил | работает в туннеле |
 | Сторож ядра и серверов, уведомления | работает, проверено по коду и журналам |
@@ -36,7 +36,7 @@ VPN через `NEPacketTunnelProvider`. Интерфейс — SwiftUI, ядр�
 ## Возможности
 
 **Протоколы.** VLESS (+ Reality, XHTTP), VMess, Trojan, Shadowsocks, TUIC, Hysteria2, Mieru,
-WireGuard, AmneziaWG, WireTurn (Turnable), MasterDNS, JSON-подписки. Xray отвечает за XHTTP,
+WireGuard, AmneziaWG, MasterDNS, JSON-подписки. Xray отвечает за XHTTP,
 остальное несёт sing-box.
 
 **Подписки.** Импорт по ссылке, из буфера, по QR и по ссылке `throne://`. Панель отдаёт
@@ -46,8 +46,6 @@ WireGuard, AmneziaWG, WireTurn (Turnable), MasterDNS, JSON-подписки. Xra
 | Запрос | Что даёт |
 |---|---|
 | UA `Throne/1.3.2` | ссылки + JSON-конфиг sing-box (появляются Mieru и WG) |
-| UA `WireTurn/9.15.4` | base64-список с `amneziawg://` |
-| `?format=wireturn` | массив `{kernelConfig, wgConfig}` — профили WireTurn |
 
 Дедупликация — по «личности сервера» (протокол + хост + порт), поэтому один сервер из разных
 форматов не дублируется. Папка = подписка. Автообновление со своим интервалом, срок и остаток
@@ -110,8 +108,7 @@ PTR-записи. Журнал с двумя каналами, причина о
 iOS-приложение (SwiftUI)
  ├─ DevEngine ──────── libbox: одно Go-ядро в процессе приложения (локальный режим)
  │   ├─ sing-box: VLESS, VMess, Trojan, SS, TUIC, Hysteria2, Mieru, WG, AmneziaWG
- │   ├─ Xray-оверлей: VLESS + XHTTP / Reality      (core/xray_overlay)
- │   └─ Turnable-оверлей: транспорт WireTurn        (core/turnable_overlay)
+ │   └─ Xray-оверлей: VLESS + XHTTP / Reality      (core/xray_overlay)
  ├─ Clash API ядра (127.0.0.1:19090): задержки, соединения, трафик
  └─ PacketTunnel (NEPacketTunnelProvider) — системный VPN
      ├─ то же ядро на utun, Clash API 127.0.0.1:19091
@@ -124,16 +121,9 @@ outbound'ами, `route.final` указывает на селектор `proxy`,
 конкретный outbound (`/proxies/<tag>/delay`). Поэтому проверка серверов не рвёт соединение и
 не перезапускает ядро.
 
-**Почему оверлеи, а не отдельные фреймворки.** Два gomobile-фреймворка в одном процессе iOS
-не уживаются: каждый тянет свой Go-рантайм, приложение падает на старте. Поэтому Xray и
-Turnable линкуются в тот же пакет `libbox`, что и ядро.
-
-**Что такое WireTurn.** Turnable прячет WireGuard внутрь обычного HTTPS-обмена: снаружи это
-похоже на браузер, который ходит на разрешённые сайты, а полезная нагрузка едет внутри. Там,
-где WG режут по признакам рукопожатия, туннель продолжает работать. Схема: Turnable слушает
-локальный UDP `127.0.0.1:9000`, а sing-box ходит в него как в рядовой WG-эндпоинт и про
-Turnable ничего не знает. Авторизация у панели может требовать капчи — это делает сам
-Turnable, около 6 секунд на профиль.
+**Почему оверлей, а не отдельный фреймворк.** Два gomobile-фреймворка в одном процессе iOS
+не уживаются: каждый тянет свой Go-рантайм, приложение падает на старте. Поэтому Xray
+линкуется в тот же пакет `libbox`, что и ядро.
 
 ---
 
@@ -151,7 +141,7 @@ gh run download <run_id> -n Warden-unsigned -D dist/run_<sha>
 
 1. проверяет Swift на парность скобок и строковых литералов — быстро, до тяжёлой сборки;
 2. читает пин ядра из `core/singbox-ref.txt`;
-3. клонирует форк sing-box и копирует оверлеи `zz_turnable.go`, `zz_xray.go` в пакет libbox;
+3. клонирует форк sing-box и копирует оверлей `zz_xray.go` в пакет libbox;
 4. `gomobile bind -target ios` → `Libbox.xcframework` (кэшируется по хешу пина и оверлеев);
 5. XcodeGen → `xcodebuild` для приложения и расширения туннеля;
 6. пакует неподписанный `.ipa` в артефакты;
@@ -180,8 +170,6 @@ cd ios && xcodegen generate && xcodebuild -scheme Warden -destination 'generic/p
 ```
 core/
   singbox-ref.txt        пин ядра: репозиторий, коммит, ветка, теги сборки
-  turnablecore/          Go-модуль биндинга Turnable
-  turnable_overlay/      zz_turnable.go — Turnable внутри пакета libbox
   xray_overlay/          zz_xray.go — Xray внутри пакета libbox
 ios/
   project.yml            XcodeGen-спека: Warden, PacketTunnel
@@ -218,7 +206,7 @@ signing/                 сертификат и профили (в git не п�
 
 ## Дорожная карта
 
-- [x] sing-box + Xray + Turnable в одном фреймворке
+- [x] sing-box + Xray в одном фреймворке
 - [x] подписки, папки, автообновление, срок и трафик
 - [x] параллельный пинг через Clash API, тест скорости
 - [x] профили маршрутизации с атрибутами, экспорт и импорт `throne://route`
@@ -243,8 +231,7 @@ signing/                 сертификат и профили (в git не п�
   `Authorization: Bearer`. Проверка: `curl 127.0.0.1:19090/connections` → `401`.
 - **Открытых HTTP-запросов нет.** Гео и проверка выхода идут по HTTPS, исключения ATS удалены.
   Следствие: подписка по `http://` не загрузится, ссылка панели должна быть `https://`.
-- **Подробный журнал транспорта** выключен по умолчанию, включается тумблером в настройках;
-  ключи и пароли профилей в журнал не пишутся.
+- **Журнал не пишет секреты.** Ключи и пароли профилей в журнал не попадают.
 - **Открытый пункт:** пароли и приватные ключи профилей пока лежат в `UserDefaults`, а не в
   Keychain. План переноса — в [docs/security.md](docs/security.md).
 
@@ -254,8 +241,7 @@ signing/                 сертификат и профили (в git не п�
 
 - **Network Extension требует платной подписи.** Без entitlement `packet-tunnel-provider`
   системный VPN не запускается.
-- **Память расширения.** iOS даёт расширению порядка 50 МБ, а внутри живут sing-box, Xray и
-  Turnable. Ядро собирается с `with_low_memory`, буферы ограничены, работа идёт на 12–20 МБ,
+- **Память расширения.** iOS даёт расширению порядка 50 МБ, а внутри живут sing-box и Xray. Ядро собирается с `with_low_memory`, буферы ограничены, работа идёт на 12–20 МБ,
   но на больших профилях с сотнями серверов и объёмными `.srs` лимит может упереться.
 - **Правил по приложениям нет.** `NEAppProxy` есть только на macOS; на iOS per-app
   маршрутизация штатно недоступна.
@@ -295,7 +281,6 @@ signing/                 сертификат и профили (в git не п�
 |---|---|
 | `throneproj/sing-box` (форк sing-box, пин `183cf75`) | GPL-3.0-or-later |
 | `throneproj/xray-core` | MPL-2.0 |
-| `TheAirBlow/Turnable` v0.8.7 | GPL-2.0 |
 | настольный `throneproj/Throne` (иконка, дефолты) | GPL-3.0 |
 | код приложения на Swift | GPL-3.0 |
 

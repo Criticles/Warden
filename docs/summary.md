@@ -10,8 +10,6 @@
 
 ```
 core/singbox-ref.txt          пин ядра: репозиторий, коммит, ветка, теги сборки
-core/turnablecore/            Go-модуль биндинга Turnable (go.mod, go.sum, turnable.go)
-core/turnable_overlay/        zz_turnable.go — Turnable внутри пакета libbox
 core/xray_overlay/            zz_xray.go — Xray внутри пакета libbox
 ios/project.yml               XcodeGen-спека: таргеты Warden, PacketTunnel
 ios/App/                      67 Swift-файлов: интерфейс, движок, настройки
@@ -31,19 +29,18 @@ STATE.md                      рабочее состояние (читать в
 подключении собирается конфиг со всеми outbound'ами, `route.final` указывает на выбранный,
 а пинг спрашивает Clash API про конкретный outbound (`/proxies/<tag>/delay`). Поэтому
 проверка серверов не рвёт соединение и не перезапускает ядро. В тот же фреймворк
-слинкованы Xray (VLESS + XHTTP) и Turnable (транспорт WireTurn) — два Go-рантайма в одном
-процессе iOS не уживаются, поэтому они живут внутри пакета `libbox`, а не отдельными
-фреймворками. Для подписанной сборки тот же конфиг собирает `PacketTunnelProvider`.
+слинкован Xray (VLESS + XHTTP): два Go-рантайма в одном процессе iOS не уживаются,
+поэтому он живёт внутри пакета `libbox`, а не отдельным фреймворком. Для подписанной сборки тот же конфиг собирает `PacketTunnelProvider`.
 
 ## 3. Что реализовано
 
 **Протоколы и ядра.** VLESS (+Reality/XHTTP), VMess, Trojan, Shadowsocks, TUIC, Hysteria2,
-Mieru, WireGuard, AmneziaWG, WireTurn (Turnable), MasterDNS, «JSON подписки». Xray — для
+Mieru, WireGuard, AmneziaWG, MasterDNS, «JSON подписки». Xray — для
 протоколов, которых нет в sing-box. Пины ядра зафиксированы в `core/singbox-ref.txt`,
 сборка фреймворка кэшируется в CI по хешу пина и оверлеев.
 
 **Подписки.** Импорт по ссылке, из буфера, по QR и по `throne://`. Три User-Agent
-(`Throne/1.3.2`, `WireTurn/9.15.4`, дополнительный список), формат `?format=wireturn`.
+(`Throne/1.3.2`, пользовательские из настроек).
 Дедупликация по «личности сервера» (протокол + хост + порт), папка = подписка,
 автообновление по своему интервалу, срок и остаток трафика из `subscription-userinfo`,
 удаление серверов, которых панель больше не отдаёт.
@@ -75,7 +72,7 @@ Mieru, WireGuard, AmneziaWG, WireTurn (Turnable), MasterDNS, «JSON подпис
 без подписи туннель в ней не поднимался, а с подписью она не нужна.
 
 **Лицензионная часть.** `LICENSE` (GPL-3.0), `NOTICE.md` с атрибуцией sing-box, форков
-ядра и Xray, Turnable и настольного Throne, `docs/licensing.md` с правилами и ограничениями,
+ядра и Xray и настольного Throne, `docs/licensing.md` с правилами и ограничениями,
 раздел «Лицензия» в README, экран лицензий в приложении. `signing/` исключён из
 репозитория.
 

@@ -57,22 +57,6 @@ struct UASettingsView: View {
                 Text("Каждый дополнительный UA — ещё один запрос подписки. Нужен, если панель отдаёт разным клиентам разные серверы.")
             }
 
-            Section {
-                HStack {
-                    Text("WireTurn / Turnable")
-                    Spacer()
-                    Text("WireTurn/9.15.4 · встроенный").font(.caption).foregroundColor(.secondary)
-                }
-                HStack {
-                    Text("Остальные протоколы")
-                    Spacer()
-                    Text("основной UA").font(.caption).foregroundColor(.secondary)
-                }
-            } header: {
-                Text("Где применяется")
-            } footer: {
-                Text("Для WireTurn панели отдают серверы клиенту WireTurn — этот UA встроен и не меняется. Остальные запросы идут с основным UA и дополнительными по списку.")
-            }
         }
         .navigationTitle("User-Agent")
         .navigationBarTitleDisplayMode(.inline)

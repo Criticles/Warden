@@ -29,7 +29,7 @@ final class WARPRotator {
         guard let updated = store.profiles.first(where: { $0.id == profile.id }) else { return nil }
         engine.start(profile: updated, pool: store.profiles, plan: plan,
                      quickPlan: quickPlan, ruleSetPaths: ruleSetPaths)
-        guard engine.running, !engine.transportOnly else { return nil }
+        guard engine.running else { return nil }
         await engine.probeActive(profile: updated)
         let ok = engine.bulk.first(where: { $0.id == updated.id })?.result?.ok ?? false
         return ok ? updated : nil

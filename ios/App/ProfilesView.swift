@@ -54,10 +54,6 @@ struct ProfilesView: View {
     @State private var createFolder = true
     @State private var noteText = ""
     @State private var renameText = ""
-    /// Панель про транспорт рисуем поверх списка, а не отдельным окном: полноэкранный
-    /// sheet превращал весь экран в тёмное пятно, и было непонятно, что происходит.
-    @State private var transportAskShown = false
-    @State private var transportMoveShown = false
     /// Сколько проб подряд не ответило и когда проверяли в прошлый раз.
     @State private var failStreak = 0
     @State private var failoverCheckedAt = Date.distantPast
@@ -65,11 +61,6 @@ struct ProfilesView: View {
     @State private var failoverTraffic: (up: Int64, down: Int64)?
     /// Запись «трафик идёт в одну сторону» — один раз на эпизод, чтобы не забивать журнал.
     @State private var failoverNoteLogged = false
-    /// Сколько транспортных профилей в текущей серии и запомнить ли ответ.
-    @State private var transportCount = 0
-    @State private var transportRemember = false
-    /// Серия, отложенная до ответа на вопрос про транспорт.
-    @State private var pendingSeries: [Profile] = []
     @State private var folderName = ""
     /// Куда класть новую подписку, когда выбрано «в существующую папку».
     @State private var targetFolderID: UUID?
@@ -283,38 +274,6 @@ struct ProfilesView: View {
                                 }
                             }
                         )
-                    }
-                    if transportAskShown {
-                        TransportPromptSheet(mode: .ask, count: transportCount,
-                                             remember: $transportRemember,
-                                             onConfirm: {
-                            if transportRemember { prefs.transportProbe = "yes" }
-                            let targets = pendingSeries
-                            withAnimation(.easeOut(duration: 0.15)) { transportAskShown = false }
-                            startSeries(targets)
-                        },
-                                             onDecline: {
-                            if transportRemember { prefs.transportProbe = "no" }
-                            let targets = pendingSeries.filter { !Self.isTransport($0) }
-                            pendingSeries = []
-                            withAnimation(.easeOut(duration: 0.15)) { transportAskShown = false }
-                            startSeries(targets)
-                            // Транспорт остался за бортом — предлагаем убрать его в отдельную папку.
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                                withAnimation(.easeOut(duration: 0.2)) { transportMoveShown = true }
-                            }
-                        })
-                    }
-                    if transportMoveShown {
-                        TransportPromptSheet(mode: .move, count: transportCount,
-                                             remember: .constant(false),
-                                             onConfirm: {
-                            moveTransportToFolder()
-                            withAnimation(.easeOut(duration: 0.15)) { transportMoveShown = false }
-                        },
-                                             onDecline: {
-                            withAnimation(.easeOut(duration: 0.15)) { transportMoveShown = false }
-                        })
                     }
                 }
             )
@@ -1126,9 +1085,9 @@ struct ProfilesView: View {
         }
         guard let config = TunnelSetup.prepare(selected: profile, store: store, rules: rules,
                                                prefs: prefs) else {
-            // Xray и Turnable живут только в ядре приложения: конфиг системного туннеля
-            // из них не собирается, и раньше это выглядело как «VPN недоступен» без причины.
-            tunnelProblem = "\(profile.name): системный туннель для этого типа сервера не собирается — Xray и Turnable работают только в локальном режиме. Выберите VLESS, Hysteria2, Mieru или WireGuard."
+            // Xray живёт только в ядре приложения: конфиг системного туннеля
+            // из него не собирается, и раньше это выглядело как «VPN недоступен» без причины.
+            tunnelProblem = "\(profile.name): системный туннель для этого типа сервера не собирается. Выберите VLESS, Hysteria2, Mieru или WireGuard."
             return false
         }
         await tunnel.toggle(config: config)
@@ -1352,7 +1311,7 @@ struct ProfilesView: View {
 
         let isWARP = WARPCreator.isWARP(profile)
         var working: Profile? = profile
-        if engine.running, !engine.transportOnly {
+        if engine.running {
             probeLine = "определяю выход…"
             await engine.probeActive(profile: profile)
             let ok = engine.bulk.first(where: { $0.id == profile.id })?.result?.ok ?? false
@@ -1396,7 +1355,7 @@ struct ProfilesView: View {
 
     private func checkWARPHealth() async {
         guard prefs.autoEndpoint,
-              engine.running, !engine.transportOnly,
+              engine.running,
               let selected = store.selected,
               WARPCreator.isWARP(selected)
         else { warpFailures = 0; return }
@@ -1509,38 +1468,9 @@ struct ProfilesView: View {
         // VPN не трогаем: если он поднят, замеры делает расширение — каждому серверу
         // свой пробный вход, поэтому пинг идёт мимо активного выхода, а не через него.
         let targets = visible
-        let transports = targets.filter { Self.isTransport($0) }
-        guard !transports.isEmpty else {
-            startSeries(targets)
-            return
-        }
-        transportCount = transports.count
-        switch prefs.transportProbe {
-        case "yes":
-            startSeries(targets)
-        case "no":
-            // Ответ уже запомнен: транспорт не проверяем, но папку предлагаем один раз за серию.
-            startSeries(targets.filter { !Self.isTransport($0) })
-            withAnimation(.easeOut(duration: 0.2)) { transportMoveShown = true }
-        default:
-            pendingSeries = targets
-            transportRemember = false
-            withAnimation(.easeOut(duration: 0.2)) { transportAskShown = true }
-        }
+        startSeries(targets)
     }
 
-    private static func isTransport(_ profile: Profile) -> Bool {
-        profile.kind == .wireturn || profile.kind == .turnable
-    }
-
-    /// Папка «Транспорт»: создаём, если её ещё нет, и переносим туда транспортные профили.
-    private func moveTransportToFolder() {
-        let existing = store.folders.first { $0.name == "Транспорт" }
-        let folderID = existing?.id ?? store.addFolder(name: "Транспорт").id
-        for profile in store.profiles where Self.isTransport(profile) {
-            store.move(profile, to: folderID)
-        }
-    }
 
     private func startSeries(_ targets: [Profile]) {
         guard !targets.isEmpty else { return }

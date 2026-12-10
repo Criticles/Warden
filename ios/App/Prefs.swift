@@ -234,19 +234,9 @@ final class Prefs: ObservableObject {
     @Published var failoverNetCheck: Int {
         didSet { defaults.set(failoverNetCheck, forKey: "prefs.failoverNetCheck") }
     }
-    /// Подробный журнал транспорта Turnable: профили, ответы VK, отпечаток браузера.
-    /// По умолчанию выключен — в отладке видно лишнее (в том числе параметры конфигурации).
-    @Published var coreDebug: Bool {
-        didSet { defaults.set(coreDebug, forKey: "prefs.coreDebug") }
-    }
     /// Уведомлять, если системный туннель упал сам.
     @Published var notifyTunnelDrop: Bool {
         didSet { defaults.set(notifyTunnelDrop, forKey: "prefs.notifyTunnelDrop") }
-    }
-    /// Ответ на вопрос «проверять транспортные серверы»: пусто — спрашивать,
-    /// «yes»/«no» — выбор запомнен и вопрос больше не показывается.
-    @Published var transportProbe: String {
-        didSet { defaults.set(transportProbe, forKey: "prefs.transportProbe") }
     }
     /// Где живёт навигация: нижняя панель в четыре кнопки или выезжающее боковое меню.
     @Published var menuStyle: MenuStyle {
@@ -325,7 +315,6 @@ final class Prefs: ObservableObject {
         if defaults.string(forKey: "prefs.finalAction") != RuleAction.proxy.rawValue {
             defaults.set(RuleAction.proxy.rawValue, forKey: "prefs.finalAction")
         }
-        transportProbe = defaults.string(forKey: "prefs.transportProbe") ?? ""
         subscriptionUA = defaults.string(forKey: "prefs.subscriptionUA") ?? ""
         extraUAs = defaults.stringArray(forKey: "prefs.extraUAs") ?? []
         appIcon = defaults.string(forKey: "prefs.appIcon") ?? AppIconSwitcher.primary
@@ -343,7 +332,6 @@ final class Prefs: ObservableObject {
         }
         autoFailover = defaults.object(forKey: "prefs.autoFailover") as? Bool ?? true
         failoverProbes = defaults.object(forKey: "prefs.failoverProbes") as? Int ?? 3
-        coreDebug = defaults.object(forKey: "prefs.coreDebug") as? Bool ?? false
         failoverInterval = defaults.object(forKey: "prefs.failoverInterval") as? Int ?? 10
         failoverRecheck = defaults.object(forKey: "prefs.failoverRecheck") as? Int ?? 10
         failoverNetCheck = defaults.object(forKey: "prefs.failoverNetCheck") as? Int ?? 1

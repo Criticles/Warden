@@ -8,7 +8,7 @@ import Foundation
 @MainActor
 enum TunnelSetup {
     /// Готовый конфиг для `NETunnelProviderProtocol`. nil — собрать не удалось
-    /// (Xray, Turnable или цепочка в пул не входят).
+    /// (Xray или цепочка в пул не входят).
     static func prepare(selected profile: Profile, store: ProfileStore, rules: RuleStore,
                         prefs: Prefs) -> String? {
         // Цепочка — не пул из одного профиля: у неё несколько связанных звеньев,
