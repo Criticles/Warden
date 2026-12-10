@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UserNotifications
 
 /// Проверка обновлений по релизам GitHub: сборку мы выкладываем вручную, поэтому
 /// источник версии — тег последнего релиза, а не App Store.
@@ -35,6 +36,30 @@ final class UpdateChecker: ObservableObject {
         else { return }
         let current = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
         newBuild = remote > current ? remote : nil
+        // Напоминание о новой сборке — локальным уведомлением: на вкладке «Настройки»
+        // вечно не заглядывать. Одно уведомление на сборку: номер запоминаем на диске.
+        if let build = newBuild,
+           UserDefaults.standard.integer(forKey: "updates.notifiedBuild") != build {
+            UserDefaults.standard.set(build, forKey: "updates.notifiedBuild")
+            await notifyNewBuild(build)
+        }
+    }
+
+    /// Локальное уведомление «Доступно обновление». Тап открывает TestFlight.
+    private func notifyNewBuild(_ build: Int) async {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized
+                || settings.authorizationStatus == .provisional else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Warden"
+        content.body = "Доступно обновление · сборка \(build). Открыть TestFlight и обновить."
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "updates.build.\(build)",
+            content: content,
+            trigger: nil)  // сразу
+        try? await center.add(request)
     }
 
 

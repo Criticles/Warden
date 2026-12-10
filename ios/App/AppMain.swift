@@ -103,14 +103,6 @@ struct RootView: View {
                 .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
                 .tag(3)
         }
-        // Точка обновления над иконкой «Настроек»: спокойная под цвет акцента на
-        // неактивной вкладке, мигает белым на активной. Системный бейдж крупный
-        // и не анимируется — рисуем сами.
-        .overlay(alignment: .bottom) {
-            if updater.newBuild != nil {
-                UpdateDot(active: router.tab == 3)
-            }
-        }
         .environmentObject(store)
         .environmentObject(engine)
         .environmentObject(prefs)
@@ -272,30 +264,5 @@ extension RootView {
             center.removePendingNotificationRequests(withIdentifiers: stale)
             LogStore.shared.append("подписки: сняты напоминания удалённых — " + String(stale.count))
         }
-    }
-}
-
-/// Точка обновления над иконкой «Настройки», когда в TestFlight лежит сборка новее.
-/// Неактивная вкладка — спокойная точка под цвет акцента; активная — мигает белым.
-/// Позиция считается по слотам таб-бара (4 вкладки, «Настройки» — четвёртая).
-private struct UpdateDot: View {
-    let active: Bool
-    @State private var bright = false
-
-    var body: some View {
-        GeometryReader { geo in
-            let slot = geo.size.width / 4
-            Circle()
-                .fill(active ? Color.white : Theme.accent)
-                .frame(width: 7, height: 7)
-                .position(x: slot * 3.5 + 13, y: geo.size.height - 36)
-                .opacity(active ? (bright ? 1 : 0.15) : 1)
-                .onAppear {
-                    withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) {
-                        bright = true
-                    }
-                }
-        }
-        .allowsHitTesting(false)
     }
 }
