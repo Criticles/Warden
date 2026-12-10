@@ -477,13 +477,14 @@ struct ConnectionsView: View {
         let groups: [ConnectionGroup]
     }
 
-    /// Соединения, разложенные по сервисам. Сервисы — по алфавиту,
-    /// «Без папки» — всегда последней.
+    /// Соединения, разложенные по сервисам. Сервисы — по алфавиту.
+    /// Непонятые сервисом соединения в папки не попадают: висят в общем
+    /// списке без заголовка (см. `unfoldered`), как до папок.
     private var serviceBuckets: [ServiceBucket] {
         var order: [String] = []
         var buckets: [String: (leaks: Bool, groups: [ConnectionGroup])] = [:]
         for group in grouped {
-            let key = serviceName(group.head) ?? "Без папки"
+            guard let key = serviceName(group.head) else { continue }
             if buckets[key] == nil { order.append(key) }
             var entry = buckets[key] ?? (false, [])
             let leaked = group.head.outbound == "direct"
@@ -492,12 +493,15 @@ struct ConnectionsView: View {
             entry.groups.append(group)
             buckets[key] = entry
         }
-        var named = order.filter { $0 != "Без папки" }.sorted()
-        if order.contains("Без папки") { named.append("Без папки") }
-        return named.compactMap { key in
+        return order.sorted().compactMap { key in
             guard let entry = buckets[key] else { return nil }
             return ServiceBucket(id: key, name: key, leaks: entry.leaks, groups: entry.groups)
         }
+    }
+
+    /// Соединения, чей сервис не опознали: в общем списке, без папки.
+    private var unfoldered: [ConnectionGroup] {
+        grouped.filter { serviceName($0.head) == nil }
     }
 
     /// Заголовок папки: тап — развернуть/свернуть соединения сервиса;
@@ -580,6 +584,22 @@ struct ConnectionsView: View {
                             .font(.caption2)
                             .foregroundColor(age > 10 ? .red : .secondary)
                     }
+                }
+            }
+            ForEach(unfoldered) { group in
+                Button {
+                    activeSheet = .detailGroup(group)
+                } label: {
+                    connectionRow(group: group)
+                }
+                .buttonStyle(.plain)
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button {
+                        insertFromRow(group.head)
+                    } label: {
+                        Label("В правило", systemImage: "arrow.triangle.branch")
+                    }
+                    .tint(Theme.accent)
                 }
             }
             ForEach(serviceBuckets) { bucket in
