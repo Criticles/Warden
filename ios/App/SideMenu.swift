@@ -100,8 +100,9 @@ struct SideMenuRoot: View {
 
             Divider().background(Color.secondary.opacity(0.25)).padding(.vertical, 8)
 
-            item(3, "text.alignleft", "Журнал") {
-                // Журнал живёт внутри настроек отдельной строкой, но отсюда открывается сразу.
+            // Журнал живёт внутри настроек отдельной строкой, но отсюда открывается
+            // сразу. tab=nil: пункт-действие, не подсвечивается вместе с «Настройками».
+            item(nil, "text.alignleft", "Журнал") {
                 NotificationCenter.default.post(name: .throneOpenLog, object: nil)
             }
             item(3, "gearshape.fill", "Настройки")
@@ -143,12 +144,17 @@ struct SideMenuRoot: View {
     private func item(_ tab: Int?, _ symbol: String, _ title: String,
                       action: (() -> Void)? = nil) -> some View {
         Button {
-            if let tab {
-                router.sidePage = nil
-                router.tab = tab
-            }
-            action?()
             closePanel()
+            // Контент под панелью меняем после того, как она уехала: тяжёлая
+            // перерисовка нового экрана на главном потоке съедала кадры анимации
+            // закрытия, и панель выглядела закрывшейся мгновенно.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.27) {
+                if let tab {
+                    router.sidePage = nil
+                    router.tab = tab
+                }
+                action?()
+            }
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: symbol)
@@ -183,12 +189,12 @@ struct SideMenuRoot: View {
     }
 
     private func openPanel() {
-        withAnimation(.easeOut(duration: 0.2)) { isOpen = true; drag = 1 }
+        withAnimation(.easeInOut(duration: 0.25)) { isOpen = true; drag = 1 }
     }
 
     private func closePanel() {
         router.drawerOpen = false
-        withAnimation(.easeOut(duration: 0.18)) { isOpen = false; drag = 0 }
+        withAnimation(.easeInOut(duration: 0.25)) { isOpen = false; drag = 0 }
     }
 }
 
