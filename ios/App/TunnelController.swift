@@ -79,22 +79,24 @@ final class TunnelController: ObservableObject {
         // может быть устаревшим, и мы поднимали второй туннель поверх работающего —
         // iOS в ответ убивал старый с «заменён новым подключением».
         await reload()
-        // Сохранять preferences (в них onDemand), пока сессия в «connecting»,
-        // нельзя: iOS в ответ перезапускает сессию — второй startTunnel в живом
-        // процессе расширения. Поэтому живой статус проверяем до подготовки.
-        if let live = manager?.connection.status,
-           live == .connecting || live == .reasserting {
-            TunnelLog.write("toggle: туннель уже поднимается (\(live.rawValue)) — второй старт не нужен")
-            return
-        }
-        if isConnected || isConnecting {
-            // Как в Karing: ручное отключение снимает «по требованию», иначе iOS
-            // тут же поднимает туннель обратно и выключить VPN невозможно.
-            manager?.isOnDemandEnabled = false
-            try? await manager?.saveToPreferences()
+        // Любое живое состояние сессии — тап пользователя означает «выключить».
+        // Раньше при «connecting» мы просто выходили, и застрявший в бесконечном
+        // «Подключение…» туннель нельзя было выключить кнопкой вовсе.
+        let live = manager?.connection.status
+        if isConnected || isConnecting || live == .connecting || live == .reasserting || live == .disconnecting {
             userStopped = true
             Self.userDisabled = true
+            TunnelLog.write("toggle: выключаю VPN (статус \(live?.rawValue ?? -1))")
+            // Гасим немедленно, без ожиданий: кнопка должна работать всегда.
+            manager?.isOnDemandEnabled = false
             manager?.connection.stopVPNTunnel()
+            // Сохранять preferences (в них onDemand) поверх «connecting» нельзя:
+            // iOS считает это сменой конфига и перезапускает сессию. Снимаем
+            // «по требованию» после того, как сессия реально погасла.
+            Task { [weak self] in
+                _ = await self?.waitUntilDisconnected(timeout: 5)
+                try? await self?.manager?.saveToPreferences()
+            }
             return
         }
         // Явное включение (кнопка, тап по серверу) снимает запрет на автоподключение.

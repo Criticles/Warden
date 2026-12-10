@@ -922,16 +922,22 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
                 var dnsDropped = 0
                 if var dns = root["dns"] as? [String: Any],
                    let dnsRules = dns["rules"] as? [[String: Any]] {
+                    // changed — любое отличие от исходных правил: и полное выпадение,
+                    // и подрезка списка наборов. Раньше подрезка считалась «без изменений»
+                    // (число правил то же), правка не записывалась, и ядро падало
+                    // на dns rule с отсутствующим набором — бесконечный рестарт туннеля.
+                    var changed = false
                     let filtered = dnsRules.compactMap { rule -> [[String: Any]]? in
                         guard let refs = rule["rule_set"] as? [String] else { return [rule] }
                         let keep = refs.filter { keptTags.contains($0) }
-                        if keep.isEmpty { dnsDropped += 1; return nil }
+                        if keep.isEmpty { dnsDropped += 1; changed = true; return nil }
                         if keep.count == refs.count { return [rule] }
+                        changed = true
                         var copy = rule
                         copy["rule_set"] = keep
                         return [copy]
                     }
-                    if dnsDropped > 0 || filtered.count != dnsRules.count {
+                    if changed {
                         dns["rules"] = filtered.flatMap { $0 }
                         root["dns"] = dns
                     }
