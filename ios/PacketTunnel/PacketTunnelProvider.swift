@@ -537,16 +537,23 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
         return viaCore
     }
 
-    /// Сервер отвечает? Сначала полная проба через его вход, иначе задержка через Clash API.
-    /// Один провал не считаем: разовый таймаут не должен объявлять сервер мёртвым.
-    /// После паузы пробуем ещё раз и только по двум молчаниям признаём мёртвым.
-    /// Таймаут 10 с: на мобильном интернете и в зоне белых списков первый хендшейк
-    /// через CDN-сервер легко живёт дольше 5 с — «пингуется вручную, а сторож
-    /// не смог» именно из-за этого.
+    /// Сервер отвечает? N попыток из настроек («Неудачных проб подряд» →
+    /// «Попыток пробы»): живым считаем при ≥2 успехах — разовый таймаут
+    /// не объявляет сервер мёртвым, но и один успех на трёх мёртвых тоже.
+    /// Пауза между попытками 1 с: на мобильном хендшейк легко живёт дольше 5 с.
     private static func isAlive(tag: String, meta: TunnelMeta) async -> Bool {
-        if await Self.aliveOnce(tag: tag, meta: meta) { return true }
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        return await Self.aliveOnce(tag: tag, meta: meta)
+        let attempts = max(3, meta.failoverProbes)
+        var hits = 0
+        for index in 0..<attempts {
+            if await Self.aliveOnce(tag: tag, meta: meta) {
+                hits += 1
+                if hits >= 2 { return true }
+            }
+            if index < attempts - 1 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+        return false
     }
 
     private static func aliveOnce(tag: String, meta: TunnelMeta) async -> Bool {
