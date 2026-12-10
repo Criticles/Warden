@@ -229,8 +229,11 @@ final class ProfileStore: ObservableObject {
     /// Обновить одну подписку по её ссылке — в ту же папку.
     func refresh(_ subscription: Subscription) async {
         // Папку могли удалить, а запись подписки осталась: обновление иначе создаст папку
-        // заново и «вернёт» подписку, которую пользователь удалил.
+        // заново и «вернёт» подписку, которую пользователь удалили.
         guard let folderID = subscription.folderID, folder(folderID) != nil else {
+            // Напоминание об окончании тоже снимаем — иначе призрак удалённой
+            // подписки выстрелит в Центр уведомлений через несколько дней.
+            SubscriptionAlerts.cancel(subscription)
             subscriptions.removeAll { $0.id == subscription.id }
             save()
             status = "подписка без папки убрана"

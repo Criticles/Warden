@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct WardenApp: App {
@@ -235,8 +236,20 @@ extension RootView {
     private func scheduleExpiryAlerts() async {
         guard prefs.notifyExpiry else { return }
         _ = await SubscriptionAlerts.requestPermission()
+        let center = UNUserNotificationCenter.current()
         for subscription in store.subscriptions {
             await SubscriptionAlerts.schedule(subscription)
+        }
+        // Призраки удалённых подписок: запланированные напоминания, у которых
+        // запись уже стёрта, иначе они выстрелят в Центр уведомлений как «aristasia».
+        let pending = await center.pendingNotificationRequests()
+        let valid = Set(store.subscriptions.map { SubscriptionAlerts.identifierPrefix + $0.id.uuidString })
+        let stale = pending.map(\.identifier).filter {
+            $0.hasPrefix(SubscriptionAlerts.identifierPrefix) && !valid.contains($0)
+        }
+        if !stale.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: stale)
+            LogStore.shared.append("подписки: сняты напоминания удалённых — " + String(stale.count))
         }
     }
 }
