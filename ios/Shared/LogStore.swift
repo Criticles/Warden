@@ -79,7 +79,9 @@ final class LogStore: ObservableObject {
     }
 
     private func enqueue(_ line: String, stamp: Bool) {
-        let entry = stamp ? "[\(Self.formatter.string(from: Date()))] \(line)" : line
+        // Метка времени на каждой строке: без неё app-события не встают в хронологию
+        // с логами ядра, и разбор «кто и когда» превращается в гадание.
+        let entry = "[\(Self.formatter.string(from: Date()))] \(line)"
         switch Self.channel(for: line) {
         case .core: pendingCore += entry + "\n"
         case .app: pendingApp += entry + "\n"
