@@ -102,12 +102,9 @@ struct RootView: View {
             SettingsView()
                 .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
                 .tag(3)
-        }
-        // Мигающее подчёркивание под «Настройками», когда есть обновление.
-        .overlay(alignment: .bottom) {
-            if updater.newBuild != nil {
-                UpdateUnderline()
-            }
+                // Красная точка-бейдж, когда в TestFlight лежит сборка новее:
+                // пробел рисует пустую капсулу (голая точка, без цифры).
+                .badge(updater.newBuild != nil ? " " : 0)
         }
         .environmentObject(store)
         .environmentObject(engine)
@@ -273,33 +270,3 @@ extension RootView {
     }
 }
 
-/// Мигающее подчёркивание под вкладкой «Настройки», когда в TestFlight
-/// лежит сборка новее установленной. Рисуется поверх системной панели:
-/// штатный badge у TabView кастомизировать нельзя, а красная точка выглядит чужо.
-private struct UpdateUnderline: View {
-    /// 4 вкладки: «Настройки» — четвёртая, её центр на 3,5 слота.
-    private let tabIndex: CGFloat = 3
-    private let tabCount: CGFloat = 4
-    @State private var bright = false
-
-    var body: some View {
-        GeometryReader { geo in
-            let slot = geo.size.width / tabCount
-            // Надпись вкладки сидит у нижней кромки панели; полоска — сразу
-            // под словом. Без ignoresSafeArea: отсчёт от края панели,
-            // а не от края экрана (иначе полоска уезжала в домашний индикатор).
-            let y = geo.size.height - 10
-            Capsule()
-                .fill(Theme.accent)
-                .frame(width: 30, height: 3)
-                .position(x: slot * (tabIndex + 0.5), y: y)
-                .opacity(bright ? 1 : 0.1)
-                .onAppear {
-                    withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
-                        bright = true
-                    }
-                }
-        }
-        .allowsHitTesting(false)
-    }
-}
