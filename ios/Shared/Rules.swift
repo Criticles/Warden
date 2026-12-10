@@ -1806,6 +1806,10 @@ final class RuleStore: ObservableObject {
            let stored = try? JSONDecoder().decode([RoutePlan].self, from: data),
            !stored.isEmpty {
             plans = stored.map(Self.sanitize)
+            // Очищенные профили сохраняем: иначе санайзер при каждой загрузке
+            // заново находил те же папки без условий и писал одну и ту же строку
+            // в журнал — по строке на каждую пересборку хранилища.
+            savePlans()
         }
         if plans.isEmpty {
             if let data = defaults.data(forKey: legacyPlanKey),
