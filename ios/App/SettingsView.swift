@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var showProtocols = false
     /// Журнал, открытый из бокового меню: приходит уведомлением, а не переходом.
     @State private var showLog = false
+    @EnvironmentObject private var router: AppRouter
 
     var body: some View {
         NavigationView {
@@ -54,7 +55,12 @@ struct SettingsView: View {
                 }
                 .hidden()
             )
+            .onChange(of: showLog) { open in
+                // Открылся журнал (из меню или из настроек) — подсветка меню на «Журнале».
+                router.journalOpen = open
+            }
             .onReceive(NotificationCenter.default.publisher(for: .throneOpenLog)) { _ in
+                router.journalOpen = true
                 showLog = true
             }
             .onChange(of: prefs.autoFailover) { _ in

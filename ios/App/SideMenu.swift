@@ -101,8 +101,8 @@ struct SideMenuRoot: View {
             Divider().background(Color.secondary.opacity(0.25)).padding(.vertical, 8)
 
             // Журнал живёт внутри настроек отдельной строкой, но отсюда открывается
-            // сразу. tab=nil: пункт-действие, не подсвечивается вместе с «Настройками».
-            item(nil, "text.alignleft", "Журнал") {
+            // сразу. Пока журнал открыт — подсвечивается «Журнал», а не «Настройки».
+            item(nil, "text.alignleft", "Журнал", journal: true) {
                 NotificationCenter.default.post(name: .throneOpenLog, object: nil)
             }
             item(3, "gearshape.fill", "Настройки")
@@ -142,15 +142,17 @@ struct SideMenuRoot: View {
     }
 
     /// Активен ли пункт: открытая боковая страница светит своим пунктом («Группы»,
-    /// «О приложении»), иначе — текущая вкладка. Раньше «Группы» подсвечивала
-    /// «Серверы», потому что страница живёт поверх вкладки 0.
-    private func isItemActive(_ tab: Int?, page: AppRouter.SidePage?) -> Bool {
+    /// «О приложении»), открытый журнал — пунктом «Журнал», иначе — текущая вкладка.
+    /// Раньше «Группы» подсвечивала «Серверы», потому что страница живёт поверх вкладки 0.
+    private func isItemActive(_ tab: Int?, page: AppRouter.SidePage?, journal: Bool) -> Bool {
+        if journal { return router.journalOpen }
         if let page { return router.sidePage == page }
+        if tab == 3 { return router.sidePage == nil && router.tab == 3 && !router.journalOpen }
         return tab != nil && router.sidePage == nil && router.tab == tab
     }
 
     private func item(_ tab: Int?, _ symbol: String, _ title: String,
-                      page: AppRouter.SidePage? = nil,
+                      page: AppRouter.SidePage? = nil, journal: Bool = false,
                       action: (() -> Void)? = nil) -> some View {
         Button {
             closePanel()
@@ -172,12 +174,12 @@ struct SideMenuRoot: View {
                 Text(title).font(.system(size: 15.5, weight: .semibold))
                 Spacer()
             }
-            .foregroundColor(isItemActive(tab, page: page) ? Theme.accent : .primary)
+            .foregroundColor(isItemActive(tab, page: page, journal: journal) ? Theme.accent : .primary)
             .padding(.vertical, 11)
             .padding(.horizontal, 14)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(isItemActive(tab, page: page) ? Theme.accent.opacity(0.16) : .clear)
+                    .fill(isItemActive(tab, page: page, journal: journal) ? Theme.accent.opacity(0.16) : .clear)
             )
         }
         .buttonStyle(.plain)
