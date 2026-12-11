@@ -533,6 +533,7 @@ final class DevEngine: ObservableObject {
                 guard let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
                 if let result {
                     bulk[row].result = result
+                    ProbeCache.store(id, result: result)
                 } else {
                     bulk[row].result = ProbeResult(ok: false, error: "нет ответа")
                 }
@@ -604,6 +605,9 @@ final class DevEngine: ObservableObject {
                 guard let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
                 if let result {
                     bulk[row].result = result
+                    // Удачный замер — на диск: без этого результаты «Пинг всех»
+                    // жили только в памяти и пропадали при перезапуске приложения.
+                    ProbeCache.store(id, result: result)
                 } else {
                     // Пробный вход не ответил за таймаут — сервер мёртв или сеть вялая.
                     // Раньше здесь был дубль через Clash-задержку: мёртвый сервер
