@@ -1256,6 +1256,12 @@ final class RuleStore: ObservableObject {
 
     func activate(_ id: UUID) {
         guard let plan = plans.first(where: { $0.id == id }) else { return }
+        // «Быстрые правила» — служебный план: включается/выключается тумблером,
+        // активным профилем быть не может (он и так всегда первый).
+        if plan.isSystem || plan.name == "Быстрые правила" {
+            status = "служебный профиль не активируется — управляется тумблером"
+            return
+        }
         activePlanID = id
         defaults.set(id.uuidString, forKey: activePlanKey)
         status = "активный профиль: " + plan.name
@@ -1748,10 +1754,11 @@ final class RuleStore: ObservableObject {
         // Очищенные профили сохраняем: хранилище остаётся чистым.
         savePlans()
         if let raw = defaults.string(forKey: activePlanKey), let id = UUID(uuidString: raw),
-           plans.contains(where: { $0.id == id }) {
+           let plan = plans.first(where: { $0.id == id }), !plan.isSystem {
             activePlanID = id
         } else {
-            activePlanID = plans.first?.id
+            // Фоллбэк — первый обычный профиль: служебный активным не бывает.
+            activePlanID = plans.first(where: { !$0.isSystem })?.id
         }
         savePlans()
     }

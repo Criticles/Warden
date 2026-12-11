@@ -60,18 +60,22 @@ struct RouteProfilesView: View {
                                 Label("Удалить", systemImage: "trash")
                             }
                         }
-                        Button {
-                            rules.activate(plan.id)
-                        } label: {
-                            Label("Активный", systemImage: "checkmark")
+                        if !plan.isSystem {
+                            Button {
+                                rules.activate(plan.id)
+                            } label: {
+                                Label("Активный", systemImage: "checkmark")
+                            }
+                            .tint(.green)
                         }
-                        .tint(.green)
                     }
                     .contextMenu {
-                        Button {
-                            rules.activate(plan.id)
-                        } label: {
-                            Label("Сделать активным", systemImage: "checkmark.circle")
+                        if !plan.isSystem {
+                            Button {
+                                rules.activate(plan.id)
+                            } label: {
+                                Label("Сделать активным", systemImage: "checkmark.circle")
+                            }
                         }
                         Button {
                             rules.duplicatePlan(plan.id)
