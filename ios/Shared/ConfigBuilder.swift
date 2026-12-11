@@ -179,7 +179,6 @@ enum ConfigBuilder {
                 ? []
                 : (quickPlan.map { RouteCompiler.rules(plan: $0, context: context) } ?? [])
             let planRules = layer.skipPlan ? [] : RouteCompiler.rules(plan: plan, context: context)
-            let allRules = layer.pre + quickRules + planRules + layer.post
             if let final = layer.final ?? RouteCompiler.finalTag(plan: plan, context: context) {
                 route["final"] = final
             }
