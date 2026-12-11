@@ -6,7 +6,15 @@ struct WARPSheet: View {
     @EnvironmentObject private var store: ProfileStore
     @EnvironmentObject private var prefs: Prefs
     @EnvironmentObject private var engine: DevEngine
+    @EnvironmentObject private var tunnel: TunnelController
+    @EnvironmentObject private var rules: RuleStore
     @Environment(\.presentationMode) private var presentation
+
+    /// Подбор эндпоинта требует остановки системного туннеля: в расширении нельзя
+    /// держать два ядра разом (OOM). Запоминаем, на чём был пользователь, чтобы
+    /// вернуть его туннель сразу после подбора.
+    @State private var wasConnected = false
+    @State private var resumeProfile: Profile?
 
     @State private var busy = false
     @State private var status = "WARP регистрируется в Cloudflare и подключается через AmneziaWG"
@@ -219,6 +227,14 @@ struct WARPSheet: View {
         busy = true
         error = ""
         endpointSearchFailed = false
+        // Останавливаем системный туннель на время подбора и запоминаем, на чём
+        // был пользователь: после подбора вернём его на тот же сервер.
+        wasConnected = tunnel.isConnected
+        resumeProfile = store.selected
+        if wasConnected {
+            status = "гашу активный туннель на время подбора…"
+            await tunnel.stopForProbe()
+        }
         status = "регистрирую аккаунт…"
         do {
             let account = try await WARPCreator.register()
@@ -265,6 +281,17 @@ struct WARPSheet: View {
             self.error = error.localizedDescription
             status = "не получилось"
         }
+        await restoreTunnel()
         busy = false
+    }
+
+    /// Возвращает VPN на сервер, который был активен до подбора эндпоинта.
+    private func restoreTunnel() async {
+        guard wasConnected, let resumeProfile else { return }
+        wasConnected = false
+        guard let config = TunnelSetup.prepare(selected: resumeProfile, store: store,
+                                               rules: rules, prefs: prefs) else { return }
+        status = "возвращаю VPN на «" + resumeProfile.name + "»…"
+        await tunnel.toggle(config: config)
     }
 }

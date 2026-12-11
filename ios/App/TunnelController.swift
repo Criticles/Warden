@@ -171,6 +171,16 @@ final class TunnelController: ObservableObject {
         }
     }
 
+    /// Остановить туннель на время подбора WARP-эндпоинта: в расширении нельзя
+    /// держать два ядра sing-box одновременно — срабатывает oom-killer.
+    func stopForProbe() async {
+        userStopped = true
+        Self.userDisabled = true
+        manager?.isOnDemandEnabled = false
+        manager?.connection.stopVPNTunnel()
+        await waitUntilDisconnected(timeout: 5)
+    }
+
     /// Последняя ошибка старта из журнала расширения — показываем её в карточке,
     /// иначе причина видна только в журнале и непонятно, что делать.
     func lastTunnelError() -> String? {

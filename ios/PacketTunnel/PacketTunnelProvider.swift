@@ -615,7 +615,7 @@ private func startWatchdog() {
             var foreign = await Self.directAlive("8.8.8.8", 53)
             if !foreign { foreign = await Self.directAlive("1.1.1.1", 53) }
             var ru = await Self.directAlive("77.88.8.8", 53)
-            if !ru { ru = await Self.directAlive("77.88.8.8", 53) }
+            if !ru { ru = await Self.directAlive("77.88.8.8", 443) }
             let name = meta.names[current] ?? current
             // Реальный отклик через текущий сервер: жив ли и насколько быстр.
             var currentMs = await Self.measure(current)
