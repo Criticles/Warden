@@ -21,9 +21,6 @@ enum Format {
     }
 
     /// Бит в секунду — для пинга и замеров скорости, где считают в мегабитах.
-    static func rateFromMbps(_ megabits: Double) -> String {
-        amount(megabits, units: ["Мбит/с", "Гбит/с"], base: 1000)
-    }
 
     private static func amount(_ value: Double, units: [String], base: Double = 1024) -> String {
         guard value > 0, value.isFinite else { return "0 " + units[0] }

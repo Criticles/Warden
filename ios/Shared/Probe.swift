@@ -26,27 +26,8 @@ struct ProbeResult {
 
     /// Третья строка строки списка: флаг, страна по-русски и выходной IP.
     /// nil — значит провал, тогда показываем `ProbeResult.unavailable`.
-    var exitLine: String? {
-        guard ok else { return nil }
-        var parts: [String] = []
-        if let name = Probe.countryName(code: countryCode, fallback: country) {
-            parts.append(name)
-        }
-        if let ip, !ip.isEmpty {
-            parts.append(ip)
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
 
     /// «🇫🇮 FI · 186 мс» — для строки списка: страна кодом, чтобы всё влезало в одну строку.
-    var shortSummary: String {
-        guard ok else { return error ?? "нет связи" }
-        var parts: [String] = []
-        if let short = Probe.shortCountry(code: countryCode) { parts.append(short) }
-        if let millis { parts.append("\(millis) мс") }
-        if parts.isEmpty, let ip { parts.append(ip) }
-        return parts.joined(separator: " · ")
-    }
 
     /// «IP 1.2.3.4 · 🇩🇪 Германия · Berlin · 412 мс» либо «нет связи: …».
     var summary: String {

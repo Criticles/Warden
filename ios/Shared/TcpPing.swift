@@ -30,15 +30,6 @@ enum TcpPing {
         return true
     }()
 
-    static func currentInterfaceType() -> NWInterface.InterfaceType? {
-        _ = monitorStarted
-        // Ждём первого ответа монитора только раз: дальше тип уже в кэше.
-        if interfaceType == nil {
-            _ = interfaceReady.wait(timeout: .now() + 0.4)
-        }
-        return interfaceType
-    }
-
     /// Время до установки TCP-соединения, мс. `nil` — не подключились.
     static func measure(host: String, port: Int, timeout: TimeInterval = 6) async -> Int? {
         guard !host.isEmpty, port > 0, port <= 65_535,

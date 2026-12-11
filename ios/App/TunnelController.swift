@@ -261,34 +261,6 @@ final class TunnelController: ObservableObject {
 
     /// Системный туннель на ядре Xray (XHTTP). Расширение в этом режиме поднимает Xray
     /// и не поднимает sing-box: два ядра в памяти одновременно не живут.
-    func toggleXray(link: String) async {
-        guard !busy else { return }
-        busy = true
-        defer { busy = false }
-        if isConnected || isConnecting {
-            manager?.isOnDemandEnabled = false
-            try? await manager?.saveToPreferences()
-            userStopped = true
-            Self.userDisabled = true
-            manager?.connection.stopVPNTunnel()
-            return
-        }
-        Self.userDisabled = false
-        do {
-            let manager = try await prepareManager(core: "xray", xrayLink: link)
-            do {
-                try manager.connection.startVPNTunnel()
-            } catch {
-                // Неудачный старт не должен оставлять систему в половинчатом состоянии.
-                manager.connection.stopVPNTunnel()
-                throw error
-            }
-        } catch {
-            let described = Self.describe(error)
-            statusText = "Ошибка запуска: \(described)"
-            TunnelLog.write("xray start failed: \(described)")
-        }
-    }
 
     private func prepareManager(config: String? = nil, core: String = "singbox",
                                 xrayLink: String? = nil) async throws -> NETunnelProviderManager {
@@ -302,9 +274,9 @@ final class TunnelController: ObservableObject {
         let proto = NETunnelProviderProtocol()
         proto.providerBundleIdentifier = Shared.tunnelBundleID
         proto.serverAddress = "127.0.0.1"
-        // Журнал ядра: как в Throne — по умолчанию только предупреждения и ошибки.
-        // Подробный режим включается тумблером в настройках и живёт до перезапуска туннеля.
-        let level = UserDefaults.standard.bool(forKey: "prefs.coreDebug") ? "debug" : "warn"
+        // Журнал ядра: по умолчанию только предупреждения и ошибки — INFO/DEBUG
+        // при обычной работе превращают журнал в кашу (сотни строк в секунду).
+        let level = "warn"
         if core == "xray", let link = xrayLink {
             // sing-box конфиг тут не нужен: расширение соберёт конфиг Xray само.
             proto.providerConfiguration = [Shared.coreKey: "xray", Shared.xrayLinkKey: link,

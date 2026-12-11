@@ -206,7 +206,6 @@ struct RootView: View {
             // поэтому проверяем при запуске — и пока приложение открыто, по таймеру.
             await store.autoUpdateIfNeeded()
             await rules.autoUpdateIfNeeded()
-            await updater.check()
             await scheduleExpiryAlerts()
             await autoConnectIfNeeded()
         }

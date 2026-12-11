@@ -6,8 +6,6 @@ import CryptoKit
 /// Параметры подобраны сканером warpscout на этой сети: 42 из 42 эндпоинтов поднялись.
 enum WARPCreator {
     /// Публичный ключ WARP (одинаковый у всех клиентов Cloudflare).
-    static let peerKey = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
-
     /// Маска первого пакета под QUIC: DPI видит не WireGuard, а что-то похожее на QUIC.
     static let i1 = "<b 0xc60000000101f60000405a1d30a806854f33b009c25e2d33f616910cbbaae8>"
         + "<r 23>"

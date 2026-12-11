@@ -32,14 +32,6 @@ struct ChainSheet: View {
         name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Цепочка" : name
     }
 
-    private var folderChoiceTitle: String {
-        switch mode {
-        case .new: return "По умолчанию"
-        case .existing(let id): return store.folder(id)?.name ?? "Куда добавить"
-        case .custom: return "Новая папка"
-        }
-    }
-
     /// Имя новой папки показываем, пока выбрано «по умолчанию» или «новая папка».
     private var showsNameField: Bool {
         if case .existing = mode { return false }

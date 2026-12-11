@@ -494,10 +494,6 @@ enum RouteAttribute {
     }
 
     /// Быстрая подсказка «нужен ли выбор» — для кнопки в строке записи.
-    static func displayValue(_ value: String) -> String {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "не задано" : trimmed
-    }
 }
 
 /// Профиль маршрутизации: что делать по умолчанию и папки с атрибутами по порядку.
@@ -1072,9 +1068,6 @@ final class RuleStore: ObservableObject {
     }
 
     /// Служебный профиль независимо от того, включён он или нет, — нужен интерфейсу.
-    var systemPlan: RoutePlan? {
-        plans.first { $0.isSystem }
-    }
 
     /// Переключатель «Быстрых правил»: выключить можно, удалить нельзя.
     func setEnabled(_ id: UUID, _ enabled: Bool) {
@@ -1144,39 +1137,6 @@ final class RuleStore: ObservableObject {
 
     /// Проверка «какое правило поймает этот адрес» — с учётом порядка, как у ядра.
     /// Возвращает описание результата для экрана статистики.
-    func evaluate(_ input: String) -> String {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !text.isEmpty else { return "введите домен или адрес" }
-
-        for rule in rules where rule.enabled {
-            switch rule.kind {
-            case .suffix:
-                let value = rule.value.lowercased()
-                if text == value || text.hasSuffix("." + value) {
-                    return "→ \(rule.action.title) по правилу «\(rule.value)» (домен и поддомены)"
-                }
-            case .domain:
-                if text == rule.value.lowercased() {
-                    return "→ \(rule.action.title) по правилу «\(rule.value)» (точный домен)"
-                }
-            case .keyword:
-                if text.contains(rule.value.lowercased()) {
-                    return "→ \(rule.action.title) по правилу «\(rule.value)» (слово в адресе)"
-                }
-            case .ipCIDR:
-                if Self.matchesCIDR(text, rule.value) {
-                    return "→ \(rule.action.title) по правилу «\(rule.value)» (подсеть)"
-                }
-            case .geosite:
-                return "→ \(rule.action.title) по списку geosite:\(rule.value) — точный ответ даст ядро: списки читает оно"
-            case .geoip:
-                return "→ \(rule.action.title) по стране geoip:\(rule.value) — определяется только в ядре"
-            case .app:
-                return "→ \(rule.action.title) по приложению \(rule.value) — работает в сборке через Network Extension"
-            }
-        }
-        return "→ напрямую: ни одно правило не совпало"
-    }
 
     /// Простое совпадение IPv4/подсети — для подсказки в интерфейсе, не для маршрутизации.
     private static func matchesCIDR(_ text: String, _ cidr: String) -> Bool {
@@ -1208,27 +1168,6 @@ final class RuleStore: ObservableObject {
     static var geoipCodes: [String] { RouteCatalog.geoipCodes }
 
     /// Подсказки под поле ввода: теги, коды стран и уже добавленные значения.
-    func suggestions(for kind: RuleKind, query: String) -> [String] {
-        let base: [String]
-        switch kind {
-        case .geosite: base = Self.geositeTags
-        case .geoip: base = Self.geoipCodes + Self.geoipCodes.map { $0.uppercased() }
-        case .app:
-            base = ["com.apple.Safari", "com.apple.MobileSMS", "com.telegram.Telegram-iOS",
-                    "com.google.chrome.ios", "ru.yandex.mobile.browser", "com.spotify.client"]
-        case .suffix, .domain:
-            base = rules.map { $0.value }
-        case .keyword:
-            base = ["ads", "tracker", "banner", "doubleclick", "analytics", "metrics"]
-        case .ipCIDR:
-            base = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8"]
-        }
-
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let unique = Array(Set(base)).sorted()
-        guard !text.isEmpty else { return Array(unique.prefix(12)) }
-        return unique.filter { $0.lowercased().contains(text) }.prefix(12).map { $0 }
-    }
 
     // MARK: - Профили маршрутизации
 
@@ -1336,14 +1275,6 @@ final class RuleStore: ObservableObject {
         status = "профиль удалён"
     }
 
-    func renamePlan(_ id: UUID, to name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let index = plans.firstIndex(where: { $0.id == id }) else { return }
-        plans[index].name = trimmed
-        plans[index].updated = Date()
-        savePlans()
-    }
-
     /// Добавить значение в атрибут конкретной папки конкретного профиля — из «Соединений»
     /// или из редактора. Если такого атрибута в папке ещё нет, он создаётся.
     @discardableResult
@@ -1374,15 +1305,6 @@ final class RuleStore: ObservableObject {
 
     /// Новая папка с атрибутами в конце списка (значит, сработает последней).
     @discardableResult
-    func addRule(named name: String, to planID: UUID) -> RoutePlanRule? {
-        guard let index = plans.firstIndex(where: { $0.id == planID }) else { return nil }
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rule = RoutePlanRule(name: title.isEmpty ? "Правило" : title)
-        plans[index].rules.append(rule)
-        plans[index].updated = Date()
-        savePlans()
-        return rule
-    }
 
     // MARK: - Импорт и экспорт
 
@@ -1392,9 +1314,6 @@ final class RuleStore: ObservableObject {
     }
 
     /// Ссылка Throne: `throne://route?plan=<процент-кодированный JSON>`.
-    func planLink(_ plan: RoutePlan) -> String {
-        RouteCodec.link(plan)
-    }
 
     /// Импорт: сам понимает, JSON в буфере или ссылка Throne.
     @discardableResult
@@ -1440,19 +1359,6 @@ final class RuleStore: ObservableObject {
     }
 
     // MARK: - Свои гео-списки
-
-    func addAsset(name: String, url: String) {
-        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let asset = GeoAsset(id: "custom-" + String(UUID().uuidString.prefix(6)),
-                             name: title.isEmpty ? "мой-список" : title,
-                             url: trimmed)
-        assets.append(asset)
-        saveAssets()
-        status = "список добавлен: " + asset.name
-        Task { await download(asset) }
-    }
 
     // MARK: - Наборы правил по URL
 

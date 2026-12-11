@@ -329,13 +329,6 @@ struct AdvancedRouteView: View {
 
     // MARK: - Действия
 
-    private func moveRule(_ rule: RoutePlanRule, by offset: Int) {
-        guard let index = folders.firstIndex(where: { $0.id == rule.id }) else { return }
-        let target = index + offset
-        guard folders.indices.contains(target) else { return }
-        folders.swapAt(index, target)
-    }
-
     private func load() {
         guard !loaded else { return }
         loaded = true

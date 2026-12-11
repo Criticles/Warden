@@ -210,14 +210,6 @@ final class LogStore: ObservableObject {
         }
     }
 
-    func clearAll() {
-        pendingCore = ""
-        pendingApp = ""
-        flushScheduled = false
-        coreText = ""
-        appText = ""
-    }
-
     /// Хвост журнала для показа: `Text` на сотнях килобайт подвисает, а свежее — внизу.
     func tail(_ lines: Int = 600, channel: Channel = .core) -> String {
         var snapshot = text(for: channel)

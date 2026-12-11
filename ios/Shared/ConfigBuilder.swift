@@ -483,43 +483,6 @@ enum ConfigBuilder {
     /// Конфиг для системного VPN: тот же маршрут, но вход — `tun`, а не `mixed`.
     /// MTU, стек и IPv6 берём из «Настроек» — раньше они лежали в UserDefaults
     /// и на расширение не влияли: там запускался фиксированный P0-конфиг.
-    static func systemConfig(profile: Profile, plan: RoutePlan? = nil,
-                             quickPlan: RoutePlan? = nil,
-                             ruleSetPaths: [String: String] = [:]) throws -> String {
-        let json = try build(profile: profile, plan: plan, quickPlan: quickPlan,
-                             ruleSetPaths: ruleSetPaths)
-        guard let data = json.data(using: .utf8),
-              var config = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { throw BuildError.encodingFailed }
-
-        let defaults = UserDefaults.standard
-        let storedMTU = defaults.integer(forKey: "prefs.tunMTU")
-        let mtu = storedMTU == 0 ? 1420 : storedMTU
-        let stack = defaults.string(forKey: "prefs.tunStack") ?? "gvisor"
-        let ipv6 = defaults.object(forKey: "prefs.ipv6") as? Bool ?? false
-
-        var addresses = ["172.19.0.1/30"]
-        if ipv6 { addresses.append("fdfe:dcba:9876::1/126") }
-
-        config["inbounds"] = [[
-            "type": "tun",
-            "tag": "tun-in",
-            "address": addresses,
-            "mtu": mtu,
-            "auto_route": true,
-            "strict_route": false,
-            "stack": stack,
-        ]]
-        // Clash API в расширении не нужен: он открывал порт, к которому из приложения
-        // всё равно не достучаться (свой сетевой стек у процесса расширения).
-        config.removeValue(forKey: "experimental")
-
-        forceIPv4DNSIfNoV6(&config)
-        guard let out = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
-              let text = String(data: out, encoding: .utf8)
-        else { throw BuildError.encodingFailed }
-        return text
-    }
 
     /// Системный туннель для цепочки: `tun` + пробный вход, выход — последнее звено.
     ///
@@ -1047,92 +1010,6 @@ enum ConfigBuilder {
     ///
     /// WireGuard/AmneziaWG сюда не входят: в ядре это `endpoints`, а не outbounds, и Clash API
     /// их не видит. Xray — у него своё ядро.
-    static func pingConfig(profiles: [Profile]) throws -> (json: String, tags: [UUID: String]) {
-        var outbounds: [[String: Any]] = []
-        var tags: [UUID: String] = [:]
-
-        for profile in profiles {
-            let tag = "p\(tags.count)"
-            switch profile.kind {
-            case .vless:
-                guard let link = try? VLESSLink.parse(profile.payload) else { continue }
-                var outbound = vlessOutbound(link)
-                outbound["tag"] = tag
-                outbounds.append(outbound)
-                tags[profile.id] = tag
-            case .vmess:
-                guard let link = VMessLink.parse(profile.payload) else { continue }
-                var outbound = vmessOutbound(link)
-                outbound["tag"] = tag
-                outbounds.append(outbound)
-                tags[profile.id] = tag
-            case .trojan:
-                guard let link = TrojanLink.parse(profile.payload) else { continue }
-                var outbound = trojanOutbound(link)
-                outbound["tag"] = tag
-                outbounds.append(outbound)
-                tags[profile.id] = tag
-            case .shadowsocks:
-                guard let link = ShadowsocksLink.parse(profile.payload) else { continue }
-                var outbound = shadowsocksOutbound(link)
-                outbound["tag"] = tag
-                outbounds.append(outbound)
-                tags[profile.id] = tag
-            case .tuic:
-                guard let link = TUICLink.parse(profile.payload) else { continue }
-                var outbound = tuicOutbound(link)
-                outbound["tag"] = tag
-                outbounds.append(outbound)
-                tags[profile.id] = tag
-            case .masterdns:
-                guard let link = MasterDNSLink.parse(profile.payload) else { continue }
-                var outbound = masterdnsOutbound(link)
-                outbound["tag"] = tag
-                outbounds.append(outbound)
-                tags[profile.id] = tag
-            case .hysteria2:
-                guard let link = Hysteria2Link.parse(profile.payload) else { continue }
-                var outbound = hysteria2Outbound(link)
-                outbound["tag"] = tag
-                outbounds.append(outbound)
-                tags[profile.id] = tag
-            case .mieru:
-                guard let link = MieruLink.parse(profile.payload) else { continue }
-                var outbound = mieruOutbound(link)
-                outbound["tag"] = tag
-                outbounds.append(outbound)
-                tags[profile.id] = tag
-            default:
-                continue
-            }
-        }
-
-        guard !outbounds.isEmpty else {
-            throw BuildError.unsupported("нет серверов, которые sing-box может проверить одним конфигом")
-        }
-
-        let config: [String: Any] = [
-            "log": ["level": "warn", "timestamp": true],
-            "dns": dnsConfig().block,
-            // Инбаунд не нужен для замеров, но с ним ядро ведёт себя как обычно (и пишет порт в лог).
-            "inbounds": [inbound()],
-            "outbounds": outbounds + [["type": "direct", "tag": "direct"]],
-            "route": ["final": "direct", "auto_detect_interface": false],
-            "experimental": [
-                "clash_api": [
-                    "external_controller": "127.0.0.1:\(clashPort)",
-                    // Без секрета любой процесс на телефоне может читать соединения и
-                    // переключать outbound через loopback.
-                    "secret": ClashSecret.value,
-                ],
-            ],
-        ]
-
-        guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
-              let json = String(data: data, encoding: .utf8)
-        else { throw BuildError.encodingFailed }
-        return (json, tags)
-    }
 
     static func note(for profile: Profile) -> String? {
         profile.note
@@ -1431,13 +1308,6 @@ enum ConfigBuilder {
     }
 
     /// Есть ли в payload ключи WireGuard (`wg`).
-    static func hasWireGuard(_ payload: String) -> Bool {
-        guard let data = payload.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data),
-              let root = object as? [String: Any]
-        else { return false }
-        return root["wg"] is [String: Any]
-    }
 
     /// Профиль поднимает WireGuard-эндпоинт (WARP, `wg://` или панельный JSON с `endpoints`).
     /// У таких первая проба может упасть на DNS, пока идёт хендшейк, — им нужен запас по времени.

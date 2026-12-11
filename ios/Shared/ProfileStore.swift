@@ -66,9 +66,6 @@ final class ProfileStore: ObservableObject {
     ///
     /// Больше такой папки не создаём: при добавлении серверов пользователь сам выбирает —
     /// новая папка (по имени подписки) или существующая. Геттер оставлен для старых данных.
-    var manualFolderID: UUID? {
-        folders.first { $0.name == Self.manualFolder }?.id
-    }
 
     /// Куда класть при импорте, если пользователь ничего не выбрал: последняя использованная
     /// папка, иначе первая. Не «Вручную» — такой папки в списке быть не должно.
@@ -644,16 +641,6 @@ final class ProfileStore: ObservableObject {
     }
 
     /// Копия URL подписки с подменёнными параметрами запроса: панель выбирает формат по `?format=`.
-    private static func withQuery(_ url: URL, _ pairs: [(String, String)]) -> URL? {
-        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-        var items = components.queryItems ?? []
-        for (name, value) in pairs {
-            items.removeAll { $0.name == name }
-            items.append(URLQueryItem(name: name, value: value))
-        }
-        components.queryItems = items
-        return components.url
-    }
 
     ///
     /// Остальные — по «личности сервера» (протокол + хост + порт): панель присылает один и тот же

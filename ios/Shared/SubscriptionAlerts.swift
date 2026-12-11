@@ -42,8 +42,4 @@ enum SubscriptionAlerts {
     }
 
     /// Сколько дней осталось до конца подписки (nil — если срок не известен).
-    static func daysLeft(_ subscription: Subscription) -> Int? {
-        guard let expire = subscription.expire else { return nil }
-        return Calendar.current.dateComponents([.day], from: Date(), to: expire).day
-    }
 }

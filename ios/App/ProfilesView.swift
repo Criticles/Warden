@@ -1017,21 +1017,6 @@ struct ProfilesView: View {
     }
 
     /// Всё добавление идёт через лист с выбором папки: буфер и QR только заполняют его.
-    private func importClipboard() {
-        let text = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        addTitle = ""
-        targetFolderID = store.lastFolderID
-        createFolder = true
-        // iOS на первом обращении показывает «Разрешить вставку» и отдаёт пустую строку:
-        // тогда открываем лист и просим нажать «Взять из буфера обмена» внутри него.
-        if text.isEmpty {
-            addText = ""
-            probeLine = "буфер не отдался — нажмите «Взять из буфера обмена» в открывшемся окне"
-        } else {
-            addText = text
-        }
-        sheet = .add
-    }
 
     /// Имя новой папки по умолчанию — из ссылки на подписку.
     private var defaultFolderTitle: String {
@@ -1040,11 +1025,6 @@ struct ProfilesView: View {
     }
 
     /// Поле имени нужно только для новой папки и только когда ссылка уже вставлена.
-    private var showsFolderName: Bool {
-        guard createFolder else { return false }
-        if customFolder { return true }
-        return !addText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
 
     private func refreshCurrent() async {
         if let folderID, let subscription = store.subscription(in: folderID) {
