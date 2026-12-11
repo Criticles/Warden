@@ -611,7 +611,6 @@ private func startWatchdog() {
             let name = meta.names[current] ?? current
             // Реальный отклик через текущий сервер: жив ли и насколько быстр.
             var currentMs = await Self.measure(current)
-            let serverAlive = currentMs != nil
             // Подробный отчёт каждого цикла — в журнал, всегда.
             TunnelLog.write("сторож: цикл — зарубежное \(foreign ? "✓" : "✗") · "
                             + "российское \(ru ? "✓" : "✗") · "
