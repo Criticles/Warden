@@ -13,6 +13,9 @@ struct WARPSheet: View {
     @State private var error = ""
     @State private var endpointIndex = 0
     @State private var created: Profile?
+    /// Профиль создан, но рабочий эндпоинт подобрать не удалось: показываем
+    /// «Повторить создание» (старый профиль удалим, чтобы не плодить копии).
+    @State private var endpointSearchFailed = false
     /// Куда положить профиль: своя папка с именем или существующая.
     /// Имя новой папки — нужно только если пользователь выбрал «Новая папка».
     /// Пустое поле = «По умолчанию»: папка получит имя «WARP».
@@ -32,7 +35,8 @@ struct WARPSheet: View {
                         Image(systemName: "circle.grid.cross")
                             .foregroundColor(Theme.accent)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(created == nil ? "WARP не создан" : "WARP готов")
+                            Text(created == nil ? "WARP не создан"
+                                 : (endpointSearchFailed ? "WARP не готов" : "WARP готов"))
                                 .font(.subheadline.weight(.semibold))
                             Text(status)
                                 .font(.caption)
@@ -51,8 +55,28 @@ struct WARPSheet: View {
                     Text("Пока WARP включён, приложение проверяет связь каждые 45 секунд. Три неудачи подряд — переход на следующий адрес из списка.")
                 }
 
-                // Повторное создание убрано: второй WARP из этого окна не нужен,
-                // а случайное нажатие плодило лишние серверы.
+                // Повторное создание — только когда попытка не удалась: кнопка
+                // на удачном экране плодила лишние серверы.
+                if endpointSearchFailed {
+                    Section {
+                        Button {
+                            Task {
+                                if let old = created { store.delete(old) }
+                                created = nil
+                                await create(assignFolder: false)
+                            }
+                        } label: {
+                            HStack {
+                                Text("Повторить создание")
+                                Spacer()
+                                if busy { ProgressView() }
+                            }
+                        }
+                        .disabled(busy)
+                    } footer: {
+                        Text("Профиль с нерабочим эндпоинтом удалится: создадим новый аккаунт и заново поищем адрес.")
+                    }
+                }
                 if created == nil {
                     Section {
                         // Создаёт профиль сразу, но в «Все»: папку назначает «Сохранить».
@@ -180,6 +204,7 @@ struct WARPSheet: View {
     private func create(assignFolder: Bool) async {
         busy = true
         error = ""
+        endpointSearchFailed = false
         status = "регистрирую аккаунт…"
         do {
             let account = try await WARPCreator.register()
@@ -199,6 +224,7 @@ struct WARPSheet: View {
             await engine.probeActive(profile: profile)
             let ok = engine.bulk.first(where: { $0.id == profile.id })?.result?.ok ?? false
             if ok {
+                endpointSearchFailed = false
                 status = "профиль создан · эндпоинт работает"
             } else if let working = await WARPRotator.shared.findWorking(profile: profile,
                                                                         store: store,
@@ -207,8 +233,10 @@ struct WARPSheet: View {
                                                                         quickPlan: nil,
                                                                         ruleSetPaths: [:]) {
                 created = working
+                endpointSearchFailed = false
                 status = "профиль создан · подобрано " + (working.note ?? "")
             } else {
+                endpointSearchFailed = true
                 status = "профиль создан, рабочий эндпоинт не найден"
             }
         } catch {
