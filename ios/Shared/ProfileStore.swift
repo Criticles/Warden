@@ -597,7 +597,8 @@ final class ProfileStore: ObservableObject {
         request.timeoutInterval = 20
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        // Лимит: подписка — килобайты и мегабайты; сотни мегабайт — поломанный сервер.
+        let (data, response) = try await DownloadLimit.data(for: request, limit: 25_000_000)
         let http = response as? HTTPURLResponse
         let code = http?.statusCode ?? -1
         let type = http?.value(forHTTPHeaderField: "Content-Type") ?? "?"

@@ -10,6 +10,16 @@
 
 name: Warden
 
+schemes:
+  Warden:
+    build:
+      targets:
+        Warden: all
+        PacketTunnel: all
+        WardenTests: [test]
+    test:
+      targets: [WardenTests]
+
 options:
   deploymentTarget:
     iOS: "15.0"
@@ -113,6 +123,18 @@ targets:
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "Apple Distribution"
         PROVISIONING_PROFILE_SPECIFIER: $(PROFILE_APP)
+
+  WardenTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Warden
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.criticles.warden.tests
+        GENERATE_INFOPLIST_FILE: YES
 
   PacketTunnel:
     type: app-extension

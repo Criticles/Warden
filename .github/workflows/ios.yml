@@ -148,6 +148,28 @@ jobs:
           xcodegen generate
           ls
 
+      - name: Тесты логики (симулятор)
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          SIM_NAME=$(xcrun simctl list devices available | grep -m1 "iPhone" | sed -E 's/^[[:space:]]*//; s/ \([0-9A-F-]{8}-.*//')
+          echo "симулятор: $SIM_NAME"
+          STATUS=0
+          xcodebuild test \
+            -project Warden.xcodeproj \
+            -scheme Warden \
+            -destination "platform=iOS Simulator,name=$SIM_NAME" \
+            -derivedDataPath build/dd-test \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            > build/xcodebuild-test.log 2>&1 || STATUS=$?
+          grep -E "error:|failed|\*\* TEST" build/xcodebuild-test.log | head -60 || true
+          if [ "$STATUS" -ne 0 ]; then
+            echo "::error::xcodebuild test failed with exit code $STATUS"
+            exit "$STATUS"
+          fi
+          grep -qE "\*\* TEST (SUCCEEDED|EXECUTE SUCCEEDED)" build/xcodebuild-test.log
+
       - name: Сборка (неподписанная, устройство)
         id: build
         working-directory: ios

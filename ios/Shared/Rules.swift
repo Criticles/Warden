@@ -1382,7 +1382,8 @@ final class RuleStore: ObservableObject {
         guard let url = URL(string: set.url), let target = fileURL(for: set) else { return }
         status = "скачиваю " + set.name + "…"
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await DownloadLimit.data(
+            for: URLRequest(url: url), limit: 25000000)
             guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else {
                 status = set.name + ": сервер ответил " + String((response as? HTTPURLResponse)?.statusCode ?? -1)
                 return
@@ -1459,7 +1460,8 @@ final class RuleStore: ObservableObject {
         if FileManager.default.fileExists(atPath: target.path) { return true }
         guard let url = Self.catalogURL(for: name) else { return false }
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await DownloadLimit.data(
+            for: URLRequest(url: url), limit: 25000000)
             guard (response as? HTTPURLResponse)?.statusCode == 200, data.count > 32 else { return false }
             try data.write(to: target, options: .atomic)
             return true
@@ -1623,7 +1625,8 @@ final class RuleStore: ObservableObject {
             return
         }
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await DownloadLimit.data(
+            for: URLRequest(url: url), limit: 100000000)
             guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else {
                 status = "\(asset.name): сервер ответил \((response as? HTTPURLResponse)?.statusCode ?? -1)"
                 return
