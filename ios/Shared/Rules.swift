@@ -1340,11 +1340,15 @@ final class RuleStore: ObservableObject {
     /// оставляем: без условий она поймала бы весь трафик.
     private static func sanitize(_ plan: RoutePlan) -> RoutePlan {
         var plan = plan
-        let before = plan.rules.count
+        let before = plan.rules
         plan.rules = plan.rules.compactMap(RouteAttribute.sanitized)
-        let dropped = before - plan.rules.count
-        if dropped > 0 {
-            LogStore.shared.append("маршрут «\(plan.name)»: убрано папок без условий на iOS — \(dropped)", stamp: false)
+        let dropped = before.filter { kept in !plan.rules.contains(where: { $0.id == kept.id }) }
+        if !dropped.isEmpty {
+            // Имена в журнале обязательны: по счётчику не понять, какие папки
+            // вырезаны и не потеряли ли пользователь что-то нужное.
+            let names = dropped.map { "«" + $0.name + "»" }.joined(separator: ", ")
+            LogStore.shared.append("маршрут «\(plan.name)»: убраны папки без условий на iOS — "
+                                   + names, stamp: false)
         }
         return plan
     }
@@ -1714,16 +1718,12 @@ final class RuleStore: ObservableObject {
         if let data = defaults.data(forKey: plansKey),
            let stored = try? JSONDecoder().decode([RoutePlan].self, from: data),
            !stored.isEmpty {
-            plans = stored.map(Self.sanitize)
-            // Очищенные профили сохраняем: иначе санайзер при каждой загрузке
-            // заново находил те же папки без условий и писал одну и ту же строку
-            // в журнал — по строке на каждую пересборку хранилища.
-            savePlans()
+            plans = stored
         }
         if plans.isEmpty {
             if let data = defaults.data(forKey: legacyPlanKey),
                let legacy = try? JSONDecoder().decode(RoutePlan.self, from: data) {
-                plans = [Self.sanitize(legacy)]
+                plans = [legacy]
             } else {
                 plans = [RoutePlan(name: "Default")]
             }
@@ -1733,7 +1733,12 @@ final class RuleStore: ObservableObject {
         if plans.count == 1, plans[0].name == "По правилам" {
             plans[0].name = "Default"
         }
+        // Служебный план пересобирается ДО санайзера: иначе его пересозданные папки
+        // попадали в хранилище, и каждая загрузка заново их вырезала и писала в журнал.
         ensureQuickPlan()
+        plans = plans.map(Self.sanitize)
+        // Очищенные профили сохраняем: хранилище остаётся чистым.
+        savePlans()
         if let raw = defaults.string(forKey: activePlanKey), let id = UUID(uuidString: raw),
            plans.contains(where: { $0.id == id }) {
             activePlanID = id
