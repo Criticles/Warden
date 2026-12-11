@@ -128,6 +128,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         Self.deadSince.removeAll()
         Self.aliveStreak.removeAll()
         Self.deadLock.unlock()
+        Self.resetQuarantine()
         TunnelStats.clear()
         phase = .idle
         let lived = Int(Date().timeIntervalSince(startedAt))
@@ -158,6 +159,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         Self.deadSince.removeAll()
         Self.aliveStreak.removeAll()
         Self.deadLock.unlock()
+        Self.resetQuarantine()
         XrayTunnel.stop()
         commandServer?.close()
         commandServer = nil
@@ -277,38 +279,135 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         statsTimer = timer
     }
 
-    /// Уйти с текущего сервера на следующий по приоритету.
+    /// Уйти с текущего сервера на лучший из «Приоритета».
     ///
-    /// Один и тот же путь для двух сторожей: тот, что смотрит на односторонний
-    /// трафик, и тот, что проверяет связь по таймеру. Возвращает имена серверов.
-    private func failoverFromCurrent(meta: TunnelMeta) async -> (from: String, to: String)? {
+    /// Раньше брался первый по списку, у кого открывался TCP-порт. В зоне плохого
+    /// покрытия порт открыт у многих, а прокси через него не ходит или ходит очень
+    /// медленно — сторож переезжал на такой «живой» сервер. Теперь:
+    ///  1. все кандидаты мерятся настоящим запросом через ядро (то же, что «Пинг»);
+    ///  2. выбирается самый быстрый, а не первый;
+    ///  3. после переключения сервер проверяется ещё раз под нагрузкой реального
+    ///     выбора; не прошёл — откат и карантин с нарастающей паузой.
+    /// `degradedMs` — режим «текущий жив, но плох»: уходим только на заметно лучший.
+    private func failoverFromCurrent(meta: TunnelMeta, currentDead: Bool = true,
+                                     degradedMs: Int? = nil) async -> (from: String, to: String)? {
         guard let current = await ClashApi.selected(in: meta.selector) else { return nil }
-        // Перебираем только серверы, которые пользователь указал в «Приоритете»:
-        // остальные серверы пула сторож не трогает. Пустой список сюда не доходит —
-        // оба монитора проверяют его раньше.
-        // Перебираем только серверы, которые пользователь указал в «Приоритете»:
-        // остальные серверы пула сторож не трогает. Пустой список сюда не доходит —
-        // оба монитора проверяют его раньше.
-        // Кандидата проверяем прямым TCP-пингом адреса — как «Пинг все»: на белых
-        // списках и мобильном это стабильно работает, в отличие от полной пробы
-        // через туннель. Не пингуется — пропускаем, живого выбираем.
-        for candidate in meta.failoverPool where candidate != current {
-            let cname = meta.names[candidate] ?? candidate
-            guard await Self.tcpAlive(candidate, meta: meta) else {
-                // Провал кандидата — только в журнал: уведомление на каждый
-                // мёртвый кандидат превращает перебор в спам.
-                TunnelLog.write("сторож: кандидат «\(cname)» не прошёл (TCP, повтор через 2 с) — пропускаю")
-                continue
-            }
-            TunnelLog.write("сторож: кандидат «\(cname)» живой (TCP) — переключаюсь")
-            guard await ClashApi.select(tag: candidate, in: meta.selector) else { continue }
-            Self.markDead(current)
-            _ = await ClashApi.closeConnections(on: current)
-            return (meta.names[current] ?? current, meta.names[candidate] ?? candidate)
+        let ranked = await Self.rank(meta: meta, excluding: current)
+        if ranked.isEmpty {
+            TunnelLog.write("сторож: нет кандидатов с рабочим откликом (карантин или все молчат)")
+            return nil
         }
+        TunnelLog.write("сторож: кандидаты по скорости — "
+                        + ranked.map { "«\(meta.names[$0.tag] ?? $0.tag)» \($0.ms) мс" }.joined(separator: ", "))
+        for (candidate, ms) in ranked {
+            let cname = meta.names[candidate] ?? candidate
+            if let degradedMs, !Self.clearlyBetter(ms, than: degradedMs) {
+                TunnelLog.write("сторож: «\(cname)» \(ms) мс — не настолько лучше текущего (\(degradedMs) мс), остаюсь")
+                break
+            }
+            guard await ClashApi.select(tag: candidate, in: meta.selector) else { continue }
+            // Даём переключению устояться и проверяем уже выбранный сервер заново.
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if let again = await Self.measure(candidate), again <= Self.maxAcceptableMs {
+                Self.quarantineGood(candidate)
+                if currentDead { Self.markDead(current) }
+                _ = await ClashApi.closeConnections(on: current)
+                TunnelLog.write("сторож: «\(cname)» подтверждён после переключения — \(again) мс")
+                return (meta.names[current] ?? current, cname)
+            }
+            Self.quarantineBad(candidate)
+            TunnelLog.write("сторож: «\(cname)» не прошёл проверку после переключения — откат, карантин")
+        }
+        // Никто не подошёл — возвращаем выбор, как был.
+        _ = await ClashApi.select(tag: current, in: meta.selector)
         return nil
     }
 
+    // MARK: - Качество и карантин серверов
+
+    /// Потолок отклика, выше которого сервер считается негодным для переезда.
+    private static let maxAcceptableMs = 3500
+    /// Отклик, при котором текущий сервер уже «плох» (не мёртв, но жить неприятно).
+    private static let poorMs = 2500
+    private static let latencyURL = "https://1.1.1.1/cdn-cgi/trace"
+
+    private static var quarantine: [String: (until: Date, level: Int)] = [:]
+    private static let quarantineLock = NSLock()
+
+    private static func isQuarantined(_ tag: String) -> Bool {
+        quarantineLock.lock()
+        defer { quarantineLock.unlock() }
+        guard let entry = quarantine[tag] else { return false }
+        return entry.until > Date()
+    }
+
+    /// Не прошёл проверку: пауза 2 → 4 → 8 → … минут, не больше 15.
+    private static func quarantineBad(_ tag: String) {
+        quarantineLock.lock()
+        let level = (quarantine[tag]?.level ?? 0) + 1
+        let pause = min(900.0, 120.0 * pow(2.0, Double(level - 1)))
+        quarantine[tag] = (Date().addingTimeInterval(pause), level)
+        quarantineLock.unlock()
+    }
+
+    /// Прошёл проверку: уровень падает, карантин снимается.
+    private static func quarantineGood(_ tag: String) {
+        quarantineLock.lock()
+        quarantine.removeValue(forKey: tag)
+        quarantineLock.unlock()
+    }
+
+    private static func resetQuarantine() {
+        quarantineLock.lock()
+        quarantine.removeAll()
+        quarantineLock.unlock()
+    }
+
+    /// Настоящий отклик через сервер: ядро само делает запрос. До двух замеров,
+    /// берём лучший (первый запрос несёт установку соединения); nil — не ответил.
+    private static func measure(_ tag: String) async -> Int? {
+        var best: Int?
+        for attempt in 0..<2 {
+            if let ms = await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000) {
+                best = min(best ?? ms, ms)
+                if ms < 800 { break }
+            } else if attempt == 0 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+        return best
+    }
+
+    /// Новый сервер должен быть заметно лучше текущего, иначе переезд не стоит
+    /// обрыва соединений: быстрее минимум на 40 % и не меньше чем на 400 мс.
+    private static func clearlyBetter(_ candidate: Int, than current: Int) -> Bool {
+        candidate * 10 <= current * 6 && current - candidate >= 400
+    }
+
+    /// Кандидаты из «Приоритета» без карантина, измеренные по четыре одновременно
+    /// (расширению тесно по памяти), от быстрого к медленному, не медленнее потолка.
+    private static func rank(meta: TunnelMeta, excluding current: String) async -> [(tag: String, ms: Int)] {
+        let pool = meta.failoverPool.filter { $0 != current && !isQuarantined($0) }
+        var result: [(tag: String, ms: Int)] = []
+        var index = 0
+        while index < pool.count {
+            let chunk = Array(pool[index..<min(index + 4, pool.count)])
+            index += 4
+            await withTaskGroup(of: (String, Int?).self) { group in
+                for tag in chunk {
+                    group.addTask { (tag, await Self.measure(tag)) }
+                }
+                for await (tag, ms) in group {
+                    if let ms, ms <= Self.maxAcceptableMs {
+                        result.append((tag, ms))
+                    } else if ms == nil {
+                        Self.quarantineBad(tag)
+                    }
+                }
+            }
+        }
+        return result.sorted { $0.ms < $1.ms }
+    }
 
     /// «Отпечаток» сети: какие физические интерфейсы подняты и с какими адресами.
     /// По нему видно, что связь появилась, пропала или переехала на другую сеть.
@@ -422,7 +521,16 @@ private func startWatchdog() {
         var offline = false
         var offlineNotified = false
         var offlineChecked = Date.distantPast
-        /// Причина последнего цикла — для подробного журнала.
+        /// Когда интернет пропал: баннер о потере — только если пропажа затянулась
+        /// (в зоне БС «мигает» на секунды, и каждый моргок баннером — это спам).
+        var offlineSince = Date.distantPast
+        var lastOfflineBanner = Date.distantPast
+        var lastNoServersBanner = Date.distantPast
+        /// Серий подряд, когда текущий сервер жив, но плох (медленный).
+        var poorStreak = 0
+        /// «Напряжённый режим»: после тревоги или смены сети проверяем каждые 20 секунд
+        /// несколько циклов подряд, а не раз в N минут — в БС ситуация меняется быстро.
+        var tenseLeft = 0
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard let meta = TunnelMeta.read(), meta.failoverEnabled,
@@ -430,6 +538,10 @@ private func startWatchdog() {
             let signature = Self.networkSignature()
             if signature != lastSignature {
                 lastSignature = signature
+                // Смена сети (Wi-Fi ↔ сотовая, новая БС): скоро проверяем сами,
+                // не дожидаясь очередного интервала.
+                tenseLeft = 3
+                lastRun = Date.distantPast
                 // Сеть мигает и при отсутствии интернета; «снова в работе» только если
                 // он реально есть, иначе каждый флаппинг интерфейса будил бы сторожа.
                 if gaveUp, !offline, await Self.internetReachable() {
@@ -438,6 +550,18 @@ private func startWatchdog() {
                 }
             }
             if offline {
+                // Баннер о потере — только если пропажа затянулась (25 с) и не чаще
+                // раза в 5 минут: короткие провалы в зоне БС тихо проходят.
+                if !offlineNotified, Self.hasPhysicalNetwork(),
+                   Date().timeIntervalSince(offlineSince) >= 25,
+                   Date().timeIntervalSince(lastOfflineBanner) >= 300 {
+                    offlineNotified = true
+                    lastOfflineBanner = Date()
+                    TunnelLog.write("сторож: интернета нет уже 25+ с — уведомляю один раз")
+                    Self.notifyWatchdog(title: "Warden: нет интернета",
+                                        body: "Сеть пропала. Больше напоминать не буду — сообщу, когда интернет появится.",
+                                        force: true)
+                }
                 // Ждём молча: лёгкая проверка раз в 10 секунд.
                 guard Date().timeIntervalSince(offlineChecked) >= 10 else { continue }
                 offlineChecked = Date()
@@ -451,6 +575,7 @@ private func startWatchdog() {
                 lastRun = Date.distantPast
                 lastSwitchAt = Date.distantPast
                 TunnelLog.write("сторож: интернет появился — продолжаю наблюдение")
+                tenseLeft = 3
                 if offlineNotified {
                     Self.notifyWatchdog(title: "Warden: интернет появился",
                                         body: "Сеть снова доступна — сторож продолжает наблюдение.",
@@ -475,7 +600,7 @@ private func startWatchdog() {
             // закрутится по кругу (в БС прямой TCP у многих проходит, а прокси нет).
             guard Date().timeIntervalSince(lastSwitchAt) >= 90 else { continue }
             guard let current = selected ?? meta.tags[meta.selectedID] else { continue }
-            let gap = TimeInterval(max(1, meta.failoverNetCheck) * 60)
+            let gap: TimeInterval = tenseLeft > 0 ? 20 : TimeInterval(max(1, meta.failoverNetCheck) * 60)
             guard Date().timeIntervalSince(lastRun) >= gap else { continue }
             lastRun = Date()
 
@@ -484,11 +609,13 @@ private func startWatchdog() {
             var ru = await Self.directAlive("77.88.8.8", 53)
             if !ru { ru = await Self.directAlive("77.88.8.8", 53) }
             let name = meta.names[current] ?? current
-            let serverAlive = await Self.isAlive(tag: current, meta: meta)
+            // Реальный отклик через текущий сервер: жив ли и насколько быстр.
+            var currentMs = await Self.measure(current)
+            let serverAlive = currentMs != nil
             // Подробный отчёт каждого цикла — в журнал, всегда.
             TunnelLog.write("сторож: цикл — зарубежное \(foreign ? "✓" : "✗") · "
                             + "российское \(ru ? "✓" : "✗") · "
-                            + "сервер «\(name)» \(serverAlive ? "✓" : "✗")")
+                            + "сервер «\(name)» " + (currentMs.map { "\($0) мс" } ?? "✗"))
             if !foreign && !ru {
                 // Единичный провал — не «интернета нет»: перепроверяем другими
                 // адресами и портами, прежде чем объявлять потерю.
@@ -499,54 +626,80 @@ private func startWatchdog() {
                 } else {
                     offline = true
                     offlineChecked = Date()
-                    // Баннер о потере — один, и не в режиме полёта/без радио: об этом
-                    // человек и так знает.
-                    if Self.hasPhysicalNetwork() {
-                        offlineNotified = true
-                        TunnelLog.write("сторож: интернета нет — жду, сообщу, когда появится")
-                        Self.notifyWatchdog(title: "Warden: нет интернета",
-                                            body: "Сеть пропала. Больше напоминать не буду — сообщу, когда интернет появится.",
-                                            tag: current, force: true)
-                    } else {
-                        TunnelLog.write("сторож: нет физической сети — жду молча")
-                    }
+                    offlineSince = Date()
+                    offlineNotified = false
+                    TunnelLog.write("сторож: интернета нет — жду молча, баннер только если затянется")
                     continue
                 }
             }
-            if serverAlive { continue }
-            // Не тревожим по одному провалу: слабый сигнал и переключение радио
-            // дают «не ответил» на секунды. Серверу — вторая проверка через 15 секунд.
-            try? await Task.sleep(nanoseconds: 15_000_000_000)
-            if await Self.isAlive(tag: current, meta: meta) {
-                TunnelLog.write("сторож: сервер «\(name)» ответил при повторной проверке — ложная тревога")
+            // Сервер жив и быстр — всё хорошо.
+            if let ms = currentMs, ms <= Self.poorMs {
+                poorStreak = 0
+                tenseLeft = max(0, tenseLeft - 1)
+                Self.quarantineGood(current)
                 continue
             }
-
-            TunnelLog.write("сторож: сервер «\(name)» [тег \(current)] не отвечает"
-                            + (foreign ? "" : " (зарубежный доступ режется сетью)") + " — перебираю «Приоритет»")
-            Self.notifyWatchdog(title: "Warden: «\(name)» не отвечает",
-                                body: foreign
-                                    ? "Проба через туннель не проходит — проверяю серверы из «Приоритета»"
-                                    : "Зарубежный трафик сетью режется, сервер не отвечает — проверяю «Приоритет»",
-                                tag: current)
+            tenseLeft = 3
+            // Не тревожим по одному провалу: слабый сигнал и переключение радио
+            // дают «не ответил» или «медленно» на секунды. Вторая проверка через 15 с.
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            currentMs = await Self.measure(current)
+            if let ms = currentMs, ms <= Self.poorMs {
+                TunnelLog.write("сторож: сервер «\(name)» пришёл в норму (\(ms) мс) — ложная тревога")
+                poorStreak = 0
+                continue
+            }
             guard await failoverGate.tryEnter() else {
                 TunnelLog.write("сторож: перебор уже идёт — пропускаю ход")
                 continue
             }
-            let moved = await failoverFromCurrent(meta: meta)
+            var moved: (from: String, to: String)?
+            if let ms = currentMs {
+                // Жив, но плох. Переезжаем лишь если так второй цикл подряд и
+                // нашёлся заметно лучший: иначе в зоне БС сторож бегал бы по серверам.
+                poorStreak += 1
+                guard poorStreak >= 2 else {
+                    TunnelLog.write("сторож: «\(name)» медленный (\(ms) мс), 1/2 — проверю ещё раз")
+                    await failoverGate.exit()
+                    continue
+                }
+                poorStreak = 0
+                TunnelLog.write("сторож: «\(name)» медленный (\(ms) мс) два цикла подряд — ищу заметно лучший")
+                moved = await failoverFromCurrent(meta: meta, currentDead: false, degradedMs: ms)
+                await failoverGate.exit()
+                if let moved {
+                    lastSwitchAt = Date()
+                    TunnelLog.write("сторож: \(moved.from) медленный — переключился на \(moved.to)")
+                    Self.notifyWatchdog(title: "Warden: смена сервера",
+                                        body: "«\(moved.from)» работал медленно — переключился на «\(moved.to)»")
+                } else {
+                    TunnelLog.write("сторож: лучше текущего никого нет — остаюсь на «\(name)»")
+                }
+                continue
+            }
+
+            // Мёртв. Баннера «не отвечает — проверяю» нет: только итог перебора.
+            poorStreak = 0
+            TunnelLog.write("сторож: сервер «\(name)» [тег \(current)] не отвечает"
+                            + (foreign ? "" : " (зарубежный доступ режется сетью)") + " — перебираю «Приоритет»")
+            moved = await failoverFromCurrent(meta: meta, currentDead: true)
             await failoverGate.exit()
             if let moved {
                 lastSwitchAt = Date()
                 TunnelLog.write("сторож: " + moved.from + " не отвечает — переключился на " + moved.to)
                 Self.notifyWatchdog(title: "Warden: смена сервера",
-                                    body: "\(moved.from) не отвечает — переключился на \(moved.to)")
+                                    body: "«\(moved.from)» не отвечает — переключился на «\(moved.to)»")
             } else {
-                TunnelLog.write("сторож: весь приоритет молчит — работа окончена")
-                Self.notifyWatchdog(title: "Warden: живых серверов нет",
-                                    body: foreign
-                                        ? "Никто из «Приоритета» не ответил. Жду смены сети или твоего выбора."
-                                        : "Сеть блокирует зарубежный трафик, из «Приоритета» никто не ответил. Жду.",
-                                    tag: current)
+                TunnelLog.write("сторож: ни один сервер из «Приоритета» не прошёл — жду")
+                // Баннер не чаще раза в 10 минут: при флаппинге сети повторять его незачем.
+                if Date().timeIntervalSince(lastNoServersBanner) >= 600 {
+                    lastNoServersBanner = Date()
+                    Self.notifyWatchdog(title: "Warden: живых серверов нет",
+                                        body: foreign
+                                            ? "Никто из «Приоритета» не ответил. Жду смены сети или твоего выбора."
+                                            : "Сеть блокирует зарубежный трафик, из «Приоритета» никто не ответил. Жду.",
+                                        tag: current, force: true)
+                }
                 gaveUp = true
             }
         }
@@ -571,38 +724,6 @@ private static func internetReachable() async -> Bool {
 private static func directAlive(_ host: String, _ port: Int) async -> Bool {
     await TcpPing.measure(host: host, port: port, timeout: 5) != nil
 }
-
-    /// Прямой TCP-пинг адреса сервера — как «Пинг все» в приложении. Две попытки:
-    /// разовый таймаут (радио спит, потеря пакета) не объявляет сервер мёртвым.
-    /// Для UDP-протоколов (Hysteria2, WireGuard) TCP может не пройти — тогда
-    /// проверяем старым способом, полной пробой через ядро.
-    private static func tcpAlive(_ tag: String, meta: TunnelMeta) async -> Bool {
-        guard let endpoint = meta.endpoints[tag] else {
-            return await Self.isAlive(tag: tag, meta: meta)
-        }
-        let parts = endpoint.split(separator: "|")
-        guard parts.count == 2, let port = Int(parts[1]) else {
-            return await Self.isAlive(tag: tag, meta: meta)
-        }
-        let host = String(parts[0])
-        if let first = await TcpPing.measure(host: host, port: port, timeout: 10) {
-            TunnelLog.write("сторож: TCP-пинг \(host):\(port) — \(first) мс")
-            return true
-        }
-        TunnelLog.write("сторож: TCP-пинг \(host):\(port) — нет ответа, повтор через 2 с")
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        if let second = await TcpPing.measure(host: host, port: port, timeout: 10) {
-            TunnelLog.write("сторож: TCP-пинг \(host):\(port) — \(second) мс (со второй попытки)")
-            return true
-        }
-        // TCP молчит дважды — но для UDP-протоколов (Hysteria2, TUIC, WireGuard)
-        // это норма: порт TCP там не слушается. Последнее слово за настоящей пробой
-        // через ядро; мёртвым сервер объявляем, только если не прошла и она.
-        TunnelLog.write("сторож: TCP-пинг \(host):\(port) — нет ответа дважды, проверяю пробой через ядро")
-        let viaCore = await Self.aliveOnce(tag: tag, meta: meta)
-        TunnelLog.write("сторож: проба через ядро — " + (viaCore ? "сервер отвечает (UDP-протокол?)" : "нет ответа, сервер мёртв"))
-        return viaCore
-    }
 
     /// Сервер отвечает? N попыток из настроек («Неудачных проб подряд» →
     /// «Попыток пробы»): живым считаем при ≥2 успехах — разовый таймаут
@@ -713,7 +834,7 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
         content.title = title
         content.body = body
         content.sound = .default
-        let request = UNNotificationRequest(identifier: "warden.watchdog." + UUID().uuidString,
+        let request = UNNotificationRequest(identifier: "warden.watchdog.status", // новый баннер заменяет прежний, а не копится
                                             content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             if let error {
