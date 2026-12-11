@@ -12,7 +12,10 @@ struct WARPSheet: View {
     @State private var status = "WARP регистрируется в Cloudflare и подключается через AmneziaWG"
     @State private var error = ""
     @State private var endpointIndex = 0
-    @State private var created: Profile?
+    /// Черновик профиля: аккаунт создан, эндпоинт подобран, но в хранилище
+    /// попадает только по «Сохранить» — до этого живёт только в памяти шита.
+    @State private var draft: Profile?
+    @State private var draftEndpoint = ""
     /// Профиль создан, но рабочий эндпоинт подобрать не удалось: показываем
     /// «Повторить создание» (старый профиль удалим, чтобы не плодить копии).
     @State private var endpointSearchFailed = false
@@ -35,7 +38,7 @@ struct WARPSheet: View {
                         Image(systemName: "circle.grid.cross")
                             .foregroundColor(Theme.accent)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(created == nil ? "WARP не создан"
+                            Text(draft == nil ? "WARP не создан"
                                  : (endpointSearchFailed ? "WARP не готов" : "WARP готов"))
                                 .font(.subheadline.weight(.semibold))
                             Text(status)
@@ -61,8 +64,7 @@ struct WARPSheet: View {
                     Section {
                         Button {
                             Task {
-                                if let old = created { store.delete(old) }
-                                created = nil
+                                draft = nil
                                 await create(assignFolder: false)
                             }
                         } label: {
@@ -74,12 +76,13 @@ struct WARPSheet: View {
                         }
                         .disabled(busy)
                     } footer: {
-                        Text("Профиль с нерабочим эндпоинтом удалится: создадим новый аккаунт и заново поищем адрес.")
+                        Text("Создадим новый аккаунт Cloudflare и заново поищем рабочий адрес.")
                     }
                 }
                 if created == nil {
                     Section {
-                        // Создаёт профиль сразу, но в «Все»: папку назначает «Сохранить».
+                        // Создаёт черновик аккаунта и сразу ищет рабочий эндпоинт.
+                        // В хранилище профиль ляжет только по «Сохранить».
                         Button {
                             Task { await create(assignFolder: false) }
                         } label: {
@@ -132,7 +135,12 @@ struct WARPSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { presentation.wrappedValue.dismiss() }
+                    Button("Отмена") {
+                        // Черновик в хранилище не попадал — ядро с ним гасим,
+                        // чтобы не остался работать WARP-профиль вне списка.
+                        if draft != nil { engine.stop() }
+                        presentation.wrappedValue.dismiss()
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Сохранить") { Task { await save() } }
@@ -182,15 +190,21 @@ struct WARPSheet: View {
         )
     }
 
-    /// Назначает папку уже созданному профилю. Если профиля нет — создаёт с папкой.
+    /// Профиль появляется в списке только здесь: черновик с рабочим эндпоинтом
+    /// кладём в выбранную папку и делаем активным.
     private func save() async {
-        if let created {
+        if let draft {
             let folder = targetFolderForSave()
-            if let folder { store.move(created, to: folder) }
+            store.addWARP(payload: draft.payload,
+                          endpoint: draftEndpoint,
+                          folderID: folder)
+            engine.stop()
             presentation.wrappedValue.dismiss()
             return
         }
-        await create(assignFolder: true)
+        await create(assignFolder: false)
+        // После удачного создания сразу сохраняем: пользователь уже нажал «Сохранить».
+        if draft != nil { await save() }
     }
 
     /// Папка, которую выбрал пользователь: существующая или новая по имени.
@@ -208,39 +222,45 @@ struct WARPSheet: View {
         status = "регистрирую аккаунт…"
         do {
             let account = try await WARPCreator.register()
-            let payload = WARPCreator.payload(account: account, endpoint: endpoint)
-            let profile = store.addWARP(payload: payload,
-                                        endpoint: endpoint,
-                                        folderID: assignFolder ? targetFolderForSave() : nil)
-            created = profile
-            store.select(profile.id)
-            status = "профиль создан · эндпоинт " + endpoint
+            let startIndex = endpointIndex
+            var workingEndpoint: String?
+            var probeProfile: Profile?
 
-            // Автоподбор: поднимаем туннель и, если он не работает или узел
-            // не тот, что нужен, перебираем следующие адреса.
-            status = "проверяю эндпоинт…"
-            engine.start(profile: profile, pool: store.profiles,
-                         plan: nil, quickPlan: nil, ruleSetPaths: [:])
-            await engine.probeActive(profile: profile)
-            let ok = engine.bulk.first(where: { $0.id == profile.id })?.result?.ok ?? false
-            if ok {
-                endpointSearchFailed = false
-                status = "профиль создан · эндпоинт работает"
-            } else if let working = await WARPRotator.shared.findWorking(profile: profile,
-                                                                        store: store,
-                                                                        engine: engine,
-                                                                        plan: nil,
-                                                                        quickPlan: nil,
-                                                                        ruleSetPaths: [:]) {
-                created = working
+            // Перебираем весь список адресов: раньше брали только 4 из 8,
+            // и живой адрес в «хвосте» списка оставался непроверенным.
+            for step in 0..<WARPCreator.endpoints.count {
+                let candidate = WARPCreator.endpoints[(startIndex + step) % WARPCreator.endpoints.count]
+                status = "проверяю эндпоинт " + candidate + "…"
+                let payload = WARPCreator.payload(account: account, endpoint: candidate)
+                var candidateProfile = Profile(name: "WARP · Cloudflare",
+                                               kind: .amneziawg,
+                                               payload: payload,
+                                               note: "эндпоинт " + candidate,
+                                               badge: "WARP")
+                engine.start(profile: candidateProfile, pool: store.profiles,
+                             plan: nil, quickPlan: nil, ruleSetPaths: [:])
+                guard engine.running else { continue }
+                await engine.probeActive(profile: candidateProfile)
+                let ok = engine.bulk.first(where: { $0.id == candidateProfile.id })?.result?.ok ?? false
+                if ok {
+                    workingEndpoint = candidate
+                    probeProfile = candidateProfile
+                    break
+                }
+            }
+
+            if let workingEndpoint, let probeProfile {
+                draft = probeProfile
+                draftEndpoint = workingEndpoint
                 endpointSearchFailed = false
                 // Эндпоинт в статусе: при разборах журнала сразу видно, какой
                 // адрес проверять. Не секрет — адрес и так лежит в профиле.
-                status = "профиль создан · " + (working.note ?? "эндпоинт подобран")
+                status = "профиль создан · эндпоинт " + workingEndpoint
             } else {
                 endpointSearchFailed = true
-                status = "профиль создан, рабочий эндпоинт не найден"
+                status = "аккаунт создан, рабочий эндпоинт не найден"
             }
+            _ = assignFolder
         } catch {
             self.error = error.localizedDescription
             status = "не получилось"
