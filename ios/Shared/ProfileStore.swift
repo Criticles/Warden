@@ -590,7 +590,10 @@ final class ProfileStore: ObservableObject {
     }
 
     private func fetch(_ url: URL, userAgent: String) async throws -> (text: String, response: HTTPURLResponse?) {
-        log("GET \(url.absoluteString)")
+        // В адресе подписки лежит секретный токен, а журнал люди выгружают и
+        // пересылают. Пишем только хост и признак скрытого пути.
+        let hidden = (url.path.count > 1 || url.query != nil) ? "/…" : ""
+        log("GET \(url.scheme ?? "https")://\(url.host ?? "?")\(hidden)")
         log("    User-Agent: \(userAgent)")
 
         var request = URLRequest(url: url)

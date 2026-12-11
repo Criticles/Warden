@@ -38,3 +38,7 @@ dist/
 
 # Личные заметки
 NOTES.local.md
+
+# Python
+__pycache__/
+*.pyc
