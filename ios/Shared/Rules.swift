@@ -234,6 +234,9 @@ struct RoutePlanRule: Codable, Identifiable, Hashable {
             try container.encode(outbound, forKey: AnyAttributeKey("outbound"))
         }
         try container.encode(id.uuidString, forKey: AnyAttributeKey("id"))
+        // locked обязан сохраняться: без него служебные папки (Reject/Direct/Proxy)
+        // после перезапуска читаются как «папки без условий» и вырезаются санайзером.
+        try container.encode(locked, forKey: AnyAttributeKey("locked"))
         for item in attrs where !item.values.isEmpty && item.attr != "outbound" {
             // Типы — как ждёт ядро: числа числами, булевы true/false, остальное строкой
             // или массивом, как в документе Throne. Строки вида "443"/"true" ядро
