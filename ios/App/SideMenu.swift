@@ -141,8 +141,16 @@ struct SideMenuRoot: View {
         )
     }
 
+    /// Активен ли пункт: открытая боковая страница светит своим пунктом («Группы»,
+    /// «О приложении»), иначе — текущая вкладка. Раньше «Группы» подсвечивала
+    /// «Серверы», потому что страница живёт поверх вкладки 0.
+    private func isItemActive(_ tab: Int?, page: AppRouter.SidePage?) -> Bool {
+        if let page { return router.sidePage == page }
+        return tab != nil && router.sidePage == nil && router.tab == tab
+    }
+
     private func item(_ tab: Int?, _ symbol: String, _ title: String,
-                      page: SidePage? = nil,
+                      page: AppRouter.SidePage? = nil,
                       action: (() -> Void)? = nil) -> some View {
         Button {
             closePanel()
@@ -164,18 +172,12 @@ struct SideMenuRoot: View {
                 Text(title).font(.system(size: 15.5, weight: .semibold))
                 Spacer()
             }
-            // Подсветка: открытая боковая страница светит своим пунктом («Группы»,
-            // «О приложении»), иначе — текущая вкладка. Раньше «Группы» подсвечивала
-            // «Серверы», потому что страница живёт поверх вкладки 0.
-            let isActive = page != nil
-                ? router.sidePage == page
-                : (tab != nil && router.sidePage == nil && router.tab == tab)
-            .foregroundColor(isActive ? Theme.accent : .primary)
+            .foregroundColor(isItemActive(tab, page: page) ? Theme.accent : .primary)
             .padding(.vertical, 11)
             .padding(.horizontal, 14)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(isActive ? Theme.accent.opacity(0.16) : .clear)
+                    .fill(isItemActive(tab, page: page) ? Theme.accent.opacity(0.16) : .clear)
             )
         }
         .buttonStyle(.plain)
