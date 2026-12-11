@@ -203,27 +203,38 @@ struct PriorityView: View {
             }
 
             Section {
-                // Короткая подпись под каждым сте­ппером: что именно настройка меняет.
-                wdRow(title: "Проб сервера за цикл", value: String(prefs.failoverProbes),
-                      hint: "Сервер жив, если ответил хотя бы дважды") {
-                    Stepper("", value: $prefs.failoverProbes, in: 3...10).labelsHidden()
+                Stepper(value: $prefs.failoverProbes, in: 3...10) {
+                    HStack {
+                        Text("Проб сервера за цикл")
+                        Spacer()
+                        Text(String(prefs.failoverProbes)).foregroundColor(.secondary)
+                    }
                 }
-                wdRow(title: "Ритм полного цикла", value: String(prefs.failoverInterval) + " с",
-                      hint: "Как часто проверяем доступ и активный сервер") {
-                    Stepper("", value: $prefs.failoverInterval, in: 10...300, step: 10).labelsHidden()
+                Stepper(value: $prefs.failoverInterval, in: 10...300, step: 10) {
+                    HStack {
+                        Text("Ритм полного цикла")
+                        Spacer()
+                        Text(String(prefs.failoverInterval) + " с").foregroundColor(.secondary)
+                    }
                 }
-                wdRow(title: "Перепроверять упавшие", value: String(prefs.failoverRecheck) + " мин",
-                      hint: "Ожив — предложим вернуться, сами не переключаем") {
-                    Stepper("", value: $prefs.failoverRecheck, in: 1...60).labelsHidden()
+                Stepper(value: $prefs.failoverRecheck, in: 1...60) {
+                    HStack {
+                        Text("Перепроверять упавшие")
+                        Spacer()
+                        Text(String(prefs.failoverRecheck) + " мин").foregroundColor(.secondary)
+                    }
                 }
-                wdRow(title: "Проверять сеть", value: String(prefs.failoverNetCheck) + " мин",
-                      hint: "Есть ли интернет вообще: прямые пинги мимо VPN") {
-                    Stepper("", value: $prefs.failoverNetCheck, in: 1...60).labelsHidden()
+                Stepper(value: $prefs.failoverNetCheck, in: 1...60) {
+                    HStack {
+                        Text("Проверять сеть")
+                        Spacer()
+                        Text(String(prefs.failoverNetCheck) + " мин").foregroundColor(.secondary)
+                    }
                 }
             } header: {
                 Text("Условия")
             } footer: {
-                Text("Сервер не ответил — перебор «Приоритета»; интернета нет — уведомление и бездействие. «Упавшие» — серверы из приоритета, объявленные мёртвыми.")
+                Text("Раз в цикл: зарубежный доступ, российский, активный сервер. Сервер жив, если ответил хотя бы дважды из проб; мёртв — перебор «Приоритета». Упавшие перепроверяются отдельно: ожил — предложим вернуться. Не отвечает ничего — «нет интернета»: уведомление и молчание до появления сети.")
             }
         }
         .listStyle(.insetGrouped)
@@ -265,25 +276,6 @@ struct PriorityView: View {
                 }
             }
             .navigationViewStyle(.stack)
-        }
-    }
-
-    /// Строка условия: название и значение на первой строке, краткое пояснение под ней.
-    private func wdRow(title: String, value: String, hint: String,
-                       @ViewBuilder control: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                Spacer(minLength: 8)
-                control()
-                    .fixedSize()
-                    .frame(maxWidth: 120)
-            }
-            HStack {
-                Text(value).foregroundColor(.secondary)
-                Spacer()
-            }
-            Text(hint).font(.caption2).foregroundColor(.secondary)
         }
     }
 }
