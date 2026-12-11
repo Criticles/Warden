@@ -234,7 +234,9 @@ struct WARPSheet: View {
                                                                         ruleSetPaths: [:]) {
                 created = working
                 endpointSearchFailed = false
-                status = "профиль создан · подобрано " + (working.note ?? "")
+                // Эндпоинт в статусе: при разборах журнала сразу видно, какой
+                // адрес проверять. Не секрет — адрес и так лежит в профиле.
+                status = "профиль создан · " + (working.note ?? "эндпоинт подобран")
             } else {
                 endpointSearchFailed = true
                 status = "профиль создан, рабочий эндпоинт не найден"
