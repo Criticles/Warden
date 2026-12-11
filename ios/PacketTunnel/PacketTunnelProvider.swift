@@ -279,46 +279,60 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         statsTimer = timer
     }
 
-    /// Уйти с текущего сервера на лучший из «Приоритета».
+    /// Уйти с текущего сервера на следующий по «Приоритету».
     ///
-    /// Раньше брался первый по списку, у кого открывался TCP-порт. В зоне плохого
-    /// покрытия порт открыт у многих, а прокси через него не ходит или ходит очень
-    /// медленно — сторож переезжал на такой «живой» сервер. Теперь:
-    ///  1. все кандидаты мерятся настоящим запросом через ядро (то же, что «Пинг»);
-    ///  2. выбирается самый быстрый, а не первый;
-    ///  3. после переключения сервер проверяется ещё раз под нагрузкой реального
-    ///     выбора; не прошёл — откат и карантин с нарастающей паузой.
-    /// `degradedMs` — режим «текущий жив, но плох»: уходим только на заметно лучший.
+    /// Порядок списка — главный: берётся ПЕРВЫЙ сервер сверху, который прошёл
+    /// проверку, а не самый быстрый. Раньше «прошёл» значило «открылся TCP-порт»; в
+    /// зоне плохого покрытия порт открыт у многих, а прокси через него не ходит —
+    /// сторож переезжал на такой сервер. Теперь проверка настоящая:
+    ///  1. запрос через ядро (то же, что «Пинг»), отклик не выше потолка;
+    ///  2. после переключения сервер проверяется ещё раз; не прошёл — откат к
+    ///     прежнему выбору, карантин с нарастающей паузой и следующий по списку.
+    /// Кандидаты мерятся пачками по четыре одновременно, но выбираются по порядку.
+    /// `degradedMs` — режим «текущий жив, но плох»: берём первого по списку, кто
+    /// заметно лучше текущего.
     private func failoverFromCurrent(meta: TunnelMeta, currentDead: Bool = true,
                                      degradedMs: Int? = nil) async -> (from: String, to: String)? {
         guard let current = await ClashApi.selected(in: meta.selector) else { return nil }
-        let ranked = await Self.rank(meta: meta, excluding: current)
-        if ranked.isEmpty {
-            TunnelLog.write("сторож: нет кандидатов с рабочим откликом (карантин или все молчат)")
+        let pool = meta.failoverPool.filter { $0 != current && !Self.isQuarantined($0) }
+        if pool.isEmpty {
+            TunnelLog.write("сторож: нет кандидатов (все в карантине или список пуст)")
             return nil
         }
-        TunnelLog.write("сторож: кандидаты по скорости — "
-                        + ranked.map { "«\(meta.names[$0.tag] ?? $0.tag)» \($0.ms) мс" }.joined(separator: ", "))
-        for (candidate, ms) in ranked {
-            let cname = meta.names[candidate] ?? candidate
-            if let degradedMs, !Self.clearlyBetter(ms, than: degradedMs) {
-                TunnelLog.write("сторож: «\(cname)» \(ms) мс — не настолько лучше текущего (\(degradedMs) мс), остаюсь")
-                break
+        var index = 0
+        while index < pool.count {
+            let chunk = Array(pool[index..<min(index + 4, pool.count)])
+            index += 4
+            let measured = await Self.measureAll(chunk)
+            for candidate in chunk {
+                let cname = meta.names[candidate] ?? candidate
+                guard let ms = measured[candidate], ms <= Self.maxAcceptableMs else {
+                    // Провал кандидата — только в журнал: баннер на каждый мёртвый
+                    // сервер превращает перебор в спам.
+                    Self.quarantineBad(candidate)
+                    TunnelLog.write("сторож: кандидат «\(cname)» не отвечает через ядро — пропускаю")
+                    continue
+                }
+                if let degradedMs, !Self.clearlyBetter(ms, than: degradedMs) {
+                    TunnelLog.write("сторож: «\(cname)» \(ms) мс — не настолько лучше текущего (\(degradedMs) мс), пропускаю")
+                    continue
+                }
+                guard await ClashApi.select(tag: candidate, in: meta.selector) else { continue }
+                // Даём переключению устояться и проверяем уже выбранный сервер заново.
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if let again = await Self.measure(candidate), again <= Self.maxAcceptableMs {
+                    Self.quarantineGood(candidate)
+                    if currentDead { Self.markDead(current) }
+                    _ = await ClashApi.closeConnections(on: current)
+                    TunnelLog.write("сторож: «\(cname)» подтверждён после переключения — \(again) мс")
+                    return (meta.names[current] ?? current, cname)
+                }
+                Self.quarantineBad(candidate)
+                TunnelLog.write("сторож: «\(cname)» не прошёл проверку после переключения — откат, карантин")
+                _ = await ClashApi.select(tag: current, in: meta.selector)
             }
-            guard await ClashApi.select(tag: candidate, in: meta.selector) else { continue }
-            // Даём переключению устояться и проверяем уже выбранный сервер заново.
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if let again = await Self.measure(candidate), again <= Self.maxAcceptableMs {
-                Self.quarantineGood(candidate)
-                if currentDead { Self.markDead(current) }
-                _ = await ClashApi.closeConnections(on: current)
-                TunnelLog.write("сторож: «\(cname)» подтверждён после переключения — \(again) мс")
-                return (meta.names[current] ?? current, cname)
-            }
-            Self.quarantineBad(candidate)
-            TunnelLog.write("сторож: «\(cname)» не прошёл проверку после переключения — откат, карантин")
         }
-        // Никто не подошёл — возвращаем выбор, как был.
+        // Никто не подошёл — выбор остаётся прежним.
         _ = await ClashApi.select(tag: current, in: meta.selector)
         return nil
     }
@@ -384,29 +398,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         candidate * 10 <= current * 6 && current - candidate >= 400
     }
 
-    /// Кандидаты из «Приоритета» без карантина, измеренные по четыре одновременно
-    /// (расширению тесно по памяти), от быстрого к медленному, не медленнее потолка.
-    private static func rank(meta: TunnelMeta, excluding current: String) async -> [(tag: String, ms: Int)] {
-        let pool = meta.failoverPool.filter { $0 != current && !isQuarantined($0) }
-        var result: [(tag: String, ms: Int)] = []
-        var index = 0
-        while index < pool.count {
-            let chunk = Array(pool[index..<min(index + 4, pool.count)])
-            index += 4
-            await withTaskGroup(of: (String, Int?).self) { group in
-                for tag in chunk {
-                    group.addTask { (tag, await Self.measure(tag)) }
-                }
-                for await (tag, ms) in group {
-                    if let ms, ms <= Self.maxAcceptableMs {
-                        result.append((tag, ms))
-                    } else if ms == nil {
-                        Self.quarantineBad(tag)
-                    }
-                }
+    /// Замер нескольких серверов одновременно: тег → отклик (нет записи — не ответил).
+    private static func measureAll(_ tags: [String]) async -> [String: Int] {
+        var result: [String: Int] = [:]
+        await withTaskGroup(of: (String, Int?).self) { group in
+            for tag in tags {
+                group.addTask { (tag, await Self.measure(tag)) }
+            }
+            for await (tag, ms) in group {
+                if let ms { result[tag] = ms }
             }
         }
-        return result.sorted { $0.ms < $1.ms }
+        return result
     }
 
     /// «Отпечаток» сети: какие физические интерфейсы подняты и с какими адресами.
