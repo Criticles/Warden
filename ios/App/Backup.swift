@@ -203,38 +203,27 @@ struct PriorityView: View {
             }
 
             Section {
-                Stepper(value: $prefs.failoverProbes, in: 3...10) {
-                    HStack {
-                        Text("Попыток пробы сервера")
-                        Spacer()
-                        Text(String(prefs.failoverProbes)).foregroundColor(.secondary)
-                    }
+                // Короткая подпись под каждым сте­ппером: что именно настройка меняет.
+                wdRow(title: "Проб сервера за цикл", value: String(prefs.failoverProbes),
+                      hint: "Сервер жив, если ответил хотя бы дважды") {
+                    Stepper("", value: $prefs.failoverProbes, in: 3...10).labelsHidden()
                 }
-                Stepper(value: $prefs.failoverInterval, in: 10...300, step: 10) {
-                    HStack {
-                        Text("Проверять каждые")
-                        Spacer()
-                        Text(String(prefs.failoverInterval) + " с").foregroundColor(.secondary)
-                    }
+                wdRow(title: "Ритм полного цикла", value: String(prefs.failoverInterval) + " с",
+                      hint: "Как часто проверяем доступ и активный сервер") {
+                    Stepper("", value: $prefs.failoverInterval, in: 10...300, step: 10).labelsHidden()
                 }
-                Stepper(value: $prefs.failoverRecheck, in: 1...60) {
-                    HStack {
-                        Text("Перепроверять упавшие каждые")
-                        Spacer()
-                        Text(String(prefs.failoverRecheck) + " мин").foregroundColor(.secondary)
-                    }
+                wdRow(title: "Перепроверять упавшие", value: String(prefs.failoverRecheck) + " мин",
+                      hint: "Ожив — предложим вернуться, сами не переключаем") {
+                    Stepper("", value: $prefs.failoverRecheck, in: 1...60).labelsHidden()
                 }
-                Stepper(value: $prefs.failoverNetCheck, in: 1...60) {
-                    HStack {
-                        Text("Проверять сеть каждые")
-                        Spacer()
-                        Text(String(prefs.failoverNetCheck) + " мин").foregroundColor(.secondary)
-                    }
+                wdRow(title: "Проверять сеть", value: String(prefs.failoverNetCheck) + " мин",
+                      hint: "Есть ли интернет вообще: прямые пинги мимо VPN") {
+                    Stepper("", value: $prefs.failoverNetCheck, in: 1...60).labelsHidden()
                 }
             } header: {
                 Text("Условия")
             } footer: {
-                Text("Детектор раз в цикл проверяет зарубежный доступ (8.8.8.8, 1.1.1.1), российский (77.88.8.8) и активный сервер. Сервер пробуется несколько раз: живым считаем при двух ответах. Мёртв — перебор «Приоритета»; интернета нет — уведомление и бездействие. Упавшие серверы перепроверяются отдельно: ожил — предложим вернуться, сами не переключаем.")
+                Text("Сервер не ответил — перебор «Приоритета»; интернета нет — уведомление и бездействие. «Упавшие» — серверы из приоритета, объявленные мёртвыми.")
             }
         }
         .listStyle(.insetGrouped)
@@ -276,6 +265,25 @@ struct PriorityView: View {
                 }
             }
             .navigationViewStyle(.stack)
+        }
+    }
+
+    /// Строка условия: название и значение на первой строке, краткое пояснение под ней.
+    private func wdRow(title: String, value: String, hint: String,
+                       @ViewBuilder control: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                Spacer(minLength: 8)
+                control()
+                    .fixedSize()
+                    .frame(maxWidth: 120)
+            }
+            HStack {
+                Text(value).foregroundColor(.secondary)
+                Spacer()
+            }
+            Text(hint).font(.caption2).foregroundColor(.secondary)
         }
     }
 }
