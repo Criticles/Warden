@@ -503,9 +503,10 @@ final class DevEngine: ObservableObject {
         // Туннель мог уснуть или ядро ещё не поднялось: /version отвечает только живой.
         guard await ClashApi.version() != nil else { return profiles }
         append("туннель: замер пула через Clash API — \(targets.count) серверов")
-        // Пачки по 4: ядро не грузим десятком одновременных запросов, пачка не растягивает серию.
+        // Тот же предел одновременных замеров, что и у обычного «Пинг всех»:
+        // 0 — все сразу. Clash API держит параллельные запросы так же, как пробные входы.
         var queue = targets
-        let limit = 4
+        let limit = Self.pingConcurrency
         while !queue.isEmpty && !cancelRequested && !Task.isCancelled {
             let batch = Array(queue.prefix(limit))
             queue.removeFirst(min(limit, queue.count))
