@@ -234,6 +234,10 @@ final class Prefs: ObservableObject {
     @Published var failoverNetCheck: Int {
         didSet { defaults.set(failoverNetCheck, forKey: "prefs.failoverNetCheck") }
     }
+    /// Через сколько минут без интернета сторож пришлёт уведомление (0 — никогда).
+    @Published var offlineBannerMinutes: Int {
+        didSet { defaults.set(offlineBannerMinutes, forKey: "prefs.offlineBannerMinutes") }
+    }
     /// Уведомлять, если системный туннель упал сам.
     @Published var notifyTunnelDrop: Bool {
         didSet { defaults.set(notifyTunnelDrop, forKey: "prefs.notifyTunnelDrop") }
@@ -335,6 +339,7 @@ final class Prefs: ObservableObject {
         failoverInterval = defaults.object(forKey: "prefs.failoverInterval") as? Int ?? 10
         failoverRecheck = defaults.object(forKey: "prefs.failoverRecheck") as? Int ?? 10
         failoverNetCheck = defaults.object(forKey: "prefs.failoverNetCheck") as? Int ?? 1
+        offlineBannerMinutes = defaults.object(forKey: "prefs.offlineBannerMinutes") as? Int ?? 5
         notifyTunnelDrop = defaults.object(forKey: "prefs.notifyTunnelDrop") as? Bool ?? true
         menuStyle = MenuStyle(rawValue: defaults.string(forKey: "prefs.menuStyle") ?? "") ?? .tabs
         // В палитре осталось два цвета. Всё, что сохранено раньше (синий, зелёный,

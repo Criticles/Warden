@@ -231,10 +231,18 @@ struct PriorityView: View {
                         Text(String(prefs.failoverNetCheck) + " мин").foregroundColor(.secondary)
                     }
                 }
+                Stepper(value: $prefs.offlineBannerMinutes, in: 0...60) {
+                    HStack {
+                        Text("Сообщать «нет интернета» через")
+                        Spacer()
+                        Text(prefs.offlineBannerMinutes == 0 ? "никогда" : String(prefs.offlineBannerMinutes) + " мин")
+                            .foregroundColor(.secondary)
+                    }
+                }
             } header: {
                 Text("Условия")
             } footer: {
-                Text("Раз в цикл: зарубежный доступ, российский, активный сервер. Сервер жив, если ответил хотя бы дважды из проб; мёртв — перебор «Приоритета». Упавшие перепроверяются отдельно: ожил — предложим вернуться. Не отвечает ничего — «нет интернета»: уведомление и молчание до появления сети.")
+                Text("Раз в цикл: зарубежный доступ, российский, активный сервер. Сервер жив, если ответил хотя бы дважды из проб; мёртв — перебор «Приоритета». Упавшие перепроверяются отдельно: ожил — предложим вернуться, сами не переключаем. Не отвечает ничего — «нет интернета»: молчим, а если пропажа дольше порога (по умолчанию 5 мин; лифт и тоннель не в счёт) — один баннер, затем один при возвращении.")
             }
         }
         .listStyle(.insetGrouped)
@@ -242,6 +250,7 @@ struct PriorityView: View {
         .onChange(of: prefs.failoverInterval) { _ in TunnelSetup.syncFailover(prefs: prefs) }
         .onChange(of: prefs.failoverRecheck) { _ in TunnelSetup.syncFailover(prefs: prefs) }
         .onChange(of: prefs.failoverNetCheck) { _ in TunnelSetup.syncFailover(prefs: prefs) }
+        .onChange(of: prefs.offlineBannerMinutes) { _ in TunnelSetup.syncFailover(prefs: prefs) }
         .onChange(of: priority.order) { order in TunnelSetup.syncPriority(order: order) }
         .onAppear {
             // Призраки удалённых подписок: на появлении экрана вычищаем их

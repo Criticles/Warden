@@ -550,14 +550,16 @@ private func startWatchdog() {
                 }
             }
             if offline {
-                // Баннер о потере — только если пропажа затянулась (25 с) и не чаще
-                // раза в 5 минут: короткие провалы в зоне БС тихо проходят.
-                if !offlineNotified, Self.hasPhysicalNetwork(),
-                   Date().timeIntervalSince(offlineSince) >= 25,
+                // Баннер о потере — только если пропажа длится дольше порога из настроек
+                // (по умолчанию 5 минут; 0 — никогда): лифт, парковка и тоннель проходят
+                // тихо. И не чаще раза в 5 минут.
+                let threshold = TimeInterval(meta.offlineBannerMinutes * 60)
+                if meta.offlineBannerMinutes > 0, !offlineNotified, Self.hasPhysicalNetwork(),
+                   Date().timeIntervalSince(offlineSince) >= threshold,
                    Date().timeIntervalSince(lastOfflineBanner) >= 300 {
                     offlineNotified = true
                     lastOfflineBanner = Date()
-                    TunnelLog.write("сторож: интернета нет уже 25+ с — уведомляю один раз")
+                    TunnelLog.write("сторож: интернета нет уже \(meta.offlineBannerMinutes) мин — уведомляю один раз")
                     Self.notifyWatchdog(title: "Warden: нет интернета",
                                         body: "Сеть пропала. Больше напоминать не буду — сообщу, когда интернет появится.",
                                         force: true)
@@ -627,7 +629,7 @@ private func startWatchdog() {
                     offlineChecked = Date()
                     offlineSince = Date()
                     offlineNotified = false
-                    TunnelLog.write("сторож: интернета нет — жду молча, баннер только если затянется")
+                    TunnelLog.write("сторож: интернета нет — жду молча, баннер — если пропажа затянется дольше порога")
                     continue
                 }
             }
