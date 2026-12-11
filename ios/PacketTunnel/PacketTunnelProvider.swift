@@ -417,6 +417,11 @@ private func startWatchdog() {
         var lastRun = Date.distantPast
         /// Момент последнего переключения: новому серверу — 90 секунд тишины.
         var lastSwitchAt = Date.distantPast
+        /// Интернета нет: сторож молчит и ждёт. Одно уведомление при потере и одно
+        /// при возвращении — без повторов на каждом цикле и на каждой смене сети.
+        var offline = false
+        var offlineNotified = false
+        var offlineChecked = Date.distantPast
         /// Причина последнего цикла — для подробного журнала.
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -425,8 +430,34 @@ private func startWatchdog() {
             let signature = Self.networkSignature()
             if signature != lastSignature {
                 lastSignature = signature
-                if gaveUp { TunnelLog.write("сторож: сеть изменилась — снова в работе") }
+                // Сеть мигает и при отсутствии интернета; «снова в работе» только если
+                // он реально есть, иначе каждый флаппинг интерфейса будил бы сторожа.
+                if gaveUp, !offline, await Self.internetReachable() {
+                    TunnelLog.write("сторож: сеть изменилась — снова в работе")
+                    gaveUp = false
+                }
+            }
+            if offline {
+                // Ждём молча: лёгкая проверка раз в 10 секунд.
+                guard Date().timeIntervalSince(offlineChecked) >= 10 else { continue }
+                offlineChecked = Date()
+                guard await Self.internetReachable() else { continue }
+                // Интернет вернулся — подтверждаем второй проверкой, чтобы не принять
+                // за возвращение единичный ответ в момент переподключения радио.
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard await Self.internetReachable() else { continue }
+                offline = false
                 gaveUp = false
+                lastRun = Date.distantPast
+                lastSwitchAt = Date.distantPast
+                TunnelLog.write("сторож: интернет появился — продолжаю наблюдение")
+                if offlineNotified {
+                    Self.notifyWatchdog(title: "Warden: интернет появился",
+                                        body: "Сеть снова доступна — сторож продолжает наблюдение.",
+                                        force: true)
+                }
+                offlineNotified = false
+                continue
             }
             let selected = await ClashApi.selected(in: meta.selector)
             if let selected {
@@ -459,14 +490,37 @@ private func startWatchdog() {
                             + "российское \(ru ? "✓" : "✗") · "
                             + "сервер «\(name)» \(serverAlive ? "✓" : "✗")")
             if !foreign && !ru {
-                TunnelLog.write("сторож: ни зарубежного, ни российского доступа — интернета нет")
-                Self.notifyWatchdog(title: "Warden: нет интернета",
-                                    body: "Не отвечают и зарубежные, и российский адреса — сеть пропала. Сервер не трогаю.",
-                                    tag: current)
-                gaveUp = true
-                continue
+                // Единичный провал — не «интернета нет»: перепроверяем другими
+                // адресами и портами, прежде чем объявлять потерю.
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                if await Self.internetReachable() {
+                    TunnelLog.write("сторож: прямые пинги не прошли, но перепроверка успешна — ложная тревога")
+                    foreign = true
+                } else {
+                    offline = true
+                    offlineChecked = Date()
+                    // Баннер о потере — один, и не в режиме полёта/без радио: об этом
+                    // человек и так знает.
+                    if Self.hasPhysicalNetwork() {
+                        offlineNotified = true
+                        TunnelLog.write("сторож: интернета нет — жду, сообщу, когда появится")
+                        Self.notifyWatchdog(title: "Warden: нет интернета",
+                                            body: "Сеть пропала. Больше напоминать не буду — сообщу, когда интернет появится.",
+                                            tag: current, force: true)
+                    } else {
+                        TunnelLog.write("сторож: нет физической сети — жду молча")
+                    }
+                    continue
+                }
             }
             if serverAlive { continue }
+            // Не тревожим по одному провалу: слабый сигнал и переключение радио
+            // дают «не ответил» на секунды. Серверу — вторая проверка через 15 секунд.
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            if await Self.isAlive(tag: current, meta: meta) {
+                TunnelLog.write("сторож: сервер «\(name)» ответил при повторной проверке — ложная тревога")
+                continue
+            }
 
             TunnelLog.write("сторож: сервер «\(name)» [тег \(current)] не отвечает"
                             + (foreign ? "" : " (зарубежный доступ режется сетью)") + " — перебираю «Приоритет»")
@@ -497,6 +551,19 @@ private func startWatchdog() {
             }
         }
     }
+}
+
+/// Есть ли интернет вообще: хотя бы один из нескольких адресов отвечает напрямую.
+/// Разные адреса и порты (53 и 443), потому что сеть оператора нередко режет
+/// какой-то один, а в остальном интернет работает.
+private static func internetReachable() async -> Bool {
+    guard hasPhysicalNetwork() else { return false }
+    let targets: [(String, Int)] = [("1.1.1.1", 443), ("8.8.8.8", 53), ("77.88.8.8", 53),
+                                    ("1.1.1.1", 53), ("77.88.8.8", 443), ("8.8.8.8", 443)]
+    for (host, port) in targets {
+        if await TcpPing.measure(host: host, port: port, timeout: 3) != nil { return true }
+    }
+    return false
 }
 
 /// Прямой TCP-пинг мимо туннеля: сокеты расширения ходят через физический
@@ -630,10 +697,12 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
     private static var lastNotifyAt = Date.distantPast
     /// Статик читают и пишут сторож, монитор связи и перебор из разных задач.
     private static let notifyLock = NSLock()
-    private static func notifyWatchdog(title: String, body: String, tag: String = "") {
+    private static func notifyWatchdog(title: String, body: String, tag: String = "", force: Bool = false) {
         // Один баннер не чаще раза в минуту: при флаппинге иначе завалит экран.
         notifyLock.lock()
-        let allowed = Date().timeIntervalSince(lastNotifyAt) > 60
+        // `force` — для редких переходов «интернет пропал / появился»: они не должны
+        // теряться из-за минутного ограничителя и приходят строго по одному.
+        let allowed = force || Date().timeIntervalSince(lastNotifyAt) > 60
         if allowed { lastNotifyAt = Date() }
         notifyLock.unlock()
         guard allowed else {
