@@ -1338,14 +1338,19 @@ final class RuleStore: ObservableObject {
     /// Импорт из настольного клиента приносит атрибуты, которых на iOS нет (процессы,
     /// Android-пакеты, Wi-Fi), и папки, которые держатся только на них. Такую папку не
     /// оставляем: без условий она поймала бы весь трафик.
+    /// Уже отлогированные за этот запуск планы: санайзер может вызываться десятки
+    /// раз за секунду (пересборки хранилища при старте) — запись одна на план.
+    private static var loggedPlans: Set<UUID> = []
+
     private static func sanitize(_ plan: RoutePlan) -> RoutePlan {
         var plan = plan
         let before = plan.rules
         plan.rules = plan.rules.compactMap(RouteAttribute.sanitized)
         let dropped = before.filter { kept in !plan.rules.contains(where: { $0.id == kept.id }) }
-        if !dropped.isEmpty {
+        if !dropped.isEmpty, !loggedPlans.contains(plan.id) {
+            loggedPlans.insert(plan.id)
             // Имена в журнале обязательны: по счётчику не понять, какие папки
-            // вырезаны и не потеряли ли пользователь что-то нужное.
+            // вырезаны и не потерял ли пользователь что-то нужное.
             let names = dropped.map { "«" + $0.name + "»" }.joined(separator: ", ")
             LogStore.shared.append("маршрут «\(plan.name)»: убраны папки без условий на iOS — "
                                    + names, stamp: false)
