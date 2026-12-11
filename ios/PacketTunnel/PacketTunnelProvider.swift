@@ -605,6 +605,9 @@ private func startWatchdog() {
             // закрутится по кругу (в БС прямой TCP у многих проходит, а прокси нет).
             guard Date().timeIntervalSince(lastSwitchAt) >= 90 else { continue }
             guard let current = selected ?? meta.tags[meta.selectedID] else { continue }
+            // failoverNetCheck == 0 — сетевой детектор молчит по таймеру:
+            // циклы идут только после смены сети («напряжённый режим»).
+            if meta.failoverNetCheck == 0, tenseLeft == 0 { continue }
             let gap: TimeInterval = tenseLeft > 0 ? 20 : TimeInterval(max(1, meta.failoverNetCheck) * 60)
             guard Date().timeIntervalSince(lastRun) >= gap else { continue }
             lastRun = Date()
@@ -786,6 +789,9 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
                 if let preferred = meta.tags[meta.selectedID] { order.append(preferred) }
                 for tag in meta.failoverPool where !order.contains(tag) { order.append(tag) }
                 var returnedAny = false
+                // failoverRecheck == 0 — упавшие не перепроверяются вовсе:
+                // вернуться можно только выбором вручную.
+                guard meta.failoverRecheck > 0 else { continue }
                 for tag in order {
                     guard let since = pending[tag],
                           Date().timeIntervalSince(since) >= TimeInterval(meta.failoverRecheck) else { continue }

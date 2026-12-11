@@ -210,25 +210,20 @@ struct PriorityView: View {
                         Text(String(prefs.failoverProbes)).foregroundColor(.secondary)
                     }
                 }
-                Stepper(value: $prefs.failoverInterval, in: 10...300, step: 10) {
-                    HStack {
-                        Text("Ритм полного цикла")
-                        Spacer()
-                        Text(String(prefs.failoverInterval) + " с").foregroundColor(.secondary)
-                    }
-                }
-                Stepper(value: $prefs.failoverRecheck, in: 1...60) {
+                Stepper(value: $prefs.failoverRecheck, in: 0...60) {
                     HStack {
                         Text("Перепроверять упавшие")
                         Spacer()
-                        Text(String(prefs.failoverRecheck) + " мин").foregroundColor(.secondary)
+                        Text(prefs.failoverRecheck == 0 ? "никогда" : String(prefs.failoverRecheck) + " мин")
+                            .foregroundColor(.secondary)
                     }
                 }
-                Stepper(value: $prefs.failoverNetCheck, in: 1...60) {
+                Stepper(value: $prefs.failoverNetCheck, in: 0...60) {
                     HStack {
                         Text("Проверять сеть")
                         Spacer()
-                        Text(String(prefs.failoverNetCheck) + " мин").foregroundColor(.secondary)
+                        Text(prefs.failoverNetCheck == 0 ? "только при смене сети" : String(prefs.failoverNetCheck) + " мин")
+                            .foregroundColor(.secondary)
                     }
                 }
                 Stepper(value: $prefs.offlineBannerMinutes, in: 0...60) {
@@ -242,7 +237,7 @@ struct PriorityView: View {
             } header: {
                 Text("Условия")
             } footer: {
-                Text("Раз в цикл: зарубежный доступ, российский, активный сервер. Сервер жив, если ответил хотя бы дважды из проб; мёртв — перебор «Приоритета». Упавшие перепроверяются отдельно: ожил — предложим вернуться, сами не переключаем. Не отвечает ничего — «нет интернета»: молчим, а если пропажа дольше порога (по умолчанию 5 мин; лифт и тоннель не в счёт) — один баннер, затем один при возвращении.")
+                Text("Раз в цикл: зарубежный доступ, российский, активный сервер. Сервер жив, если ответил хотя бы дважды из проб; мёртв — перебор «Приоритета». Упавшие: 0 — не перепроверяются, ожил — предложим вернуться. Сеть: 0 — проверка только при смене сети. «Нет интернета»: молчим, пропажа дольше порога — один баннер, затем один при возвращении.")
             }
         }
         .listStyle(.insetGrouped)
