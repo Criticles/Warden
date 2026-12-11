@@ -117,9 +117,25 @@ struct AdvancedRouteView: View {
     }
 
     /// Сохранение без выхода с экрана.
+    ///
+    /// Пишем поверх СВЕЖЕЙ версии профиля из хранилища, а не вслепую всю локальную
+    /// копию: экран загружает план один раз при открытии, и если его устаревшую копию
+    /// сохранить целиком, правки, сделанные после (папка «Proxy port» с портом),
+    /// откатывались — папка исчезала после перезапуска приложения.
     private func persist() {
         guard loaded else { return }
-        rules.savePlan(plan)
+        var stored = rules.plan(with: planID) ?? plan
+        stored.name = name
+        stored.isSystem = isSystem
+        stored.isEnabled = isEnabled
+        stored.finalTarget = finalTarget
+        stored.rules = folders
+        stored.directList = directList
+        stored.proxyList = proxyList
+        stored.blockList = blockList
+        stored.warpList = warpList
+        stored.updated = Date()
+        rules.savePlan(stored)
     }
 
     // MARK: - Секции

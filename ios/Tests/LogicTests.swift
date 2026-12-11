@@ -101,4 +101,44 @@ final class LogicTests: XCTestCase {
         // Автодобавление outbound-атрибута: счётчик и редактор показывают одно и то же.
         XCTAssertTrue(kept?.attrs.contains(where: { $0.attr == "outbound" }) == true)
     }
+
+    // MARK: - Хранение папок маршрута
+
+    /// Папка с портом обязана переживать сохранение и перезапуск: порт кодируется
+    /// числами (как ждёт ядро), декодер обязан читать их обратно строками. Раньше
+    /// папка «Proxy port» исчезала после перезахода — теперь это регресс-тест.
+    func testFolderWithPortSurvivesStorageRoundtrip() throws {
+        var folder = RoutePlanRule(name: "Proxy port", outbound: "proxy")
+        folder.action = "route"
+        folder.attrs = [RoutePlanAttr(attr: "port", values: ["9339"])]
+        var plan = RoutePlan(name: "Проверка")
+        plan.rules = [folder]
+
+        let data = try JSONEncoder().encode([plan])
+        let restored = try JSONDecoder().decode([RoutePlan].self, from: data)
+
+        let back = try XCTUnwrap(restored.first?.rules.first)
+        XCTAssertEqual(back.name, "Proxy port")
+        let port = try XCTUnwrap(back.attrs.first { $0.attr == "port" })
+        XCTAssertEqual(port.values, ["9339"])
+        // Санайзер не имеет права вырезать папку с условием по порту.
+        let sanitized = RouteAttribute.sanitized(back)
+        XCTAssertNotNil(sanitized, "папка с портом вырезана санайзером после перезахода")
+    }
+
+    /// Служебные папки сохраняют locked: без него санайзер режет их на каждом запуске.
+    func testServiceFolderKeepsLockedFlag() throws {
+        var folder = RoutePlanRule(name: "Proxy", outbound: "proxy")
+        folder.locked = true
+        folder.action = "route"
+        var plan = RoutePlan(name: "Быстрые правила")
+        plan.isSystem = true
+        plan.rules = [folder]
+
+        let data = try JSONEncoder().encode([plan])
+        let restored = try JSONDecoder().decode([RoutePlan].self, from: data)
+
+        let back = try XCTUnwrap(restored.first?.rules.first)
+        XCTAssertTrue(back.locked, "locked потерялся при сохранении — служебная папка будет вырезана санайзером")
+    }
 }

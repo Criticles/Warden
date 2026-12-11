@@ -1368,8 +1368,15 @@ final class RuleStore: ObservableObject {
     }
 
     private func savePlans() {
-        if let data = try? JSONEncoder().encode(plans) {
+        do {
+            let data = try JSONEncoder().encode(plans)
             defaults.set(data, forKey: plansKey)
+            // Диагностика: раньше при ошибке кодирования хранилище молча не
+            // обновлялось, и папки «исчезали» после перезапуска приложения.
+            let folders = plans.reduce(0) { $0 + $1.rules.count }
+            LogStore.shared.append("маршруты: сохранено профилей \(plans.count), папок \(folders)", stamp: false)
+        } catch {
+            LogStore.shared.append("маршруты: НЕ СОХРАНЕНО — \(error.localizedDescription)", stamp: false)
         }
         if let activePlanID {
             defaults.set(activePlanID.uuidString, forKey: activePlanKey)
