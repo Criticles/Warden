@@ -8,8 +8,6 @@ struct ProfilesView: View {
     @EnvironmentObject private var rules: RuleStore
     @EnvironmentObject private var tunnel: TunnelController
     @Environment(\.scenePhase) private var scenePhase
-    /// Портрет = таб-бар снизу, альбом = сбоку. «Изм» показываем только снизу.
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     /// Скорости «на данный момент» — из общего сборщика, те же, что в «Соединениях».
     @ObservedObject private var sampler = TrafficSampler.shared
 
@@ -676,8 +674,8 @@ struct ProfilesView: View {
             DrawerButton()
         }
         ToolbarItem(placement: .navigationBarLeading) {
-            // «Изм» только когда таб-бар снизу: в боковом режиме он теснит навигацию.
-            if verticalSizeClass == .regular {
+            // «Изм» только при меню снизу (вкладки): в боковом режиме она не нужна.
+            if prefs.menuStyle == .tabs {
                 Button("Изм") { sheet = .subscriptions }
             }
         }
