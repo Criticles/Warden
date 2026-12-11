@@ -464,12 +464,18 @@ final class DevEngine: ObservableObject {
         defer { bulkRunning = false; probing = false }
         bulk = profiles.map { BulkRow(id: $0.id, name: $0.name, badge: $0.badge ?? $0.kind.title) }
 
+        // Активный VPN: пул туннеля (выбранный + «Приоритет») меряем через Clash API
+        // ядра расширения — поднимать собственное ядро приложения не нужно, активное
+        // соединение не трогается, память расширения не растёт. Серверы вне конфига
+        // туннеля меряются по-старому (свой пул или TCP).
+        let remaining = await measureViaTunnel(profiles)
+
         // Xray — отдельное ядро, оно не мешает sing-box: поднимаем оба сразу и меряем
         // XHTTP-серверы параллельно с остальными (в Throne PC Xray стартует в том же заходе).
-        let xrayPorts = startXrayPool(profiles)
+        let xrayPorts = startXrayPool(remaining)
         keepXray = !xrayPorts.isEmpty
-        async let xrayProbe = probeXray(profiles, ports: xrayPorts)
-        let rest = await measure(profiles)
+        async let xrayProbe = probeXray(remaining, ports: xrayPorts)
+        let rest = await measure(remaining)
         let xrayLeft = await xrayProbe
         keepXray = false
 
@@ -479,6 +485,55 @@ final class DevEngine: ObservableObject {
         await checkSequential(plain)
         await checkSequential(xray)
         append("проверка всех серверов завершена")
+    }
+
+    /// Замер пула живого туннеля через Clash API ядра расширения (порт туннеля).
+    ///
+    /// Ядро туннеля уже держит выбранный сервер и «Приоритет» — их задержка снимается
+    /// запросом `/proxies/<tag>/delay`: ядро само делает запрос через конкретный сервер
+    /// в обход маршрутизации, поэтому активный сервер не прерывается. Останутся «живые»
+    /// цифры для каждого сервера пула без подъёма собственного ядра приложения.
+    /// Возвращает профили, которых в конфиге туннеля нет, — их меряет обычный путь.
+    private func measureViaTunnel(_ profiles: [Profile]) async -> [Profile] {
+        guard let meta = TunnelMeta.read(), !meta.tags.isEmpty else { return profiles }
+        // Кого замерять: те, кто есть в конфиге туннеля. XHTTP в конфиге — обычный
+        // outbound (socks на helper), поэтому их путь тот же.
+        let targets = profiles.filter { meta.tags[$0.id.uuidString] != nil }
+        guard !targets.isEmpty else { return profiles }
+        // Туннель мог уснуть или ядро ещё не поднялось: /version отвечает только живой.
+        guard await ClashApi.version() != nil else { return profiles }
+        append("туннель: замер пула через Clash API — \(targets.count) серверов")
+        // Пачки по 4: ядро не грузим десятком одновременных запросов, пачка не растягивает серию.
+        var queue = targets
+        let limit = 4
+        while !queue.isEmpty && !cancelRequested && !Task.isCancelled {
+            let batch = Array(queue.prefix(limit))
+            queue.removeFirst(min(limit, queue.count))
+            await withTaskGroup(of: (UUID, ProbeResult?).self) { group in
+                for profile in batch {
+                    guard let tag = meta.tags[profile.id.uuidString] else { continue }
+                    group.addTask {
+                        let millis = await ClashApi.delay(
+                            tag: tag,
+                            url: "https://1.1.1.1/cdn-cgi/trace",
+                            timeout: 6000)
+                        return (profile.id, millis.map { ProbeResult(ok: true, millis: $0) })
+                    }
+                }
+                for await (id, result) in group {
+                    guard let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
+                    if let result {
+                        bulk[row].result = result
+                        ProbeCache.store(id, result: result)
+                    } else {
+                        bulk[row].result = ProbeResult(ok: false, error: "нет ответа")
+                    }
+                    bulk[row].done = true
+                }
+            }
+        }
+        let done = Set(targets.map { $0.id })
+        return profiles.filter { !done.contains($0.id) }
     }
 
     /// Общий конфиг Xray на все XHTTP-профили: один запуск ядра, у каждого сервера свой
