@@ -89,15 +89,37 @@ final class TunnelController: ObservableObject {
             userStopped = true
             Self.userDisabled = true
             TunnelLog.write("toggle: выключаю VPN (статус \(live?.rawValue ?? -1))")
-            // Гасим немедленно, без ожиданий: кнопка должна работать всегда.
+            // Сначала сохраняем «по требованию = выключено», и только потом гасим сессию.
+            // Флаг, выставленный лишь в памяти, системе не виден: на сохранённых
+            // правилах iOS видит остановленный туннель и тут же поднимает его снова —
+            // отсюда «не выключается, переподключается сам». Сохранение занимает
+            // доли секунды; даже если оно перезапустит «connecting», следом идёт stop.
             manager?.isOnDemandEnabled = false
+            do {
+                try await manager?.saveToPreferences()
+            } catch {
+                TunnelLog.write("toggle: не сохранил onDemand=выкл — \(Self.describe(error))")
+            }
             manager?.connection.stopVPNTunnel()
-            // Сохранять preferences (в них onDemand) поверх «connecting» нельзя:
-            // iOS считает это сменой конфига и перезапускает сессию. Снимаем
-            // «по требованию» после того, как сессия реально погасла.
+            // Страховка: если после остановки система всё же подняла туннель по правилам
+            // (сохранение не успело или не прошло), гасим ещё раз и повторяем сохранение.
             Task { [weak self] in
-                _ = await self?.waitUntilDisconnected(timeout: 5)
-                try? await self?.manager?.saveToPreferences()
+                guard let self else { return }
+                _ = await self.waitUntilDisconnected(timeout: 5)
+                if self.manager?.isOnDemandEnabled != false {
+                    self.manager?.isOnDemandEnabled = false
+                    try? await self.manager?.saveToPreferences()
+                }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                await self.reload()
+                if let status = self.manager?.connection.status,
+                   status == .connecting || status == .connected || status == .reasserting,
+                   Self.userDisabled {
+                    TunnelLog.write("toggle: туннель поднялся снова после выключения — гашу повторно")
+                    self.manager?.isOnDemandEnabled = false
+                    try? await self.manager?.saveToPreferences()
+                    self.manager?.connection.stopVPNTunnel()
+                }
             }
             return
         }
