@@ -236,6 +236,14 @@ enum ConfigBuilder {
             }
         }
 
+        // direct обязан быть в любом конфиге: правила маршрута и DNS ссылаются
+        // на него, а ядро без этого тега ответит «unknown outbound».
+        var outbounds = config["outbounds"] as? [[String: Any]] ?? []
+        if !outbounds.contains(where: { ($0["tag"] as? String) == "direct" }) {
+            outbounds.append(["type": "direct", "tag": "direct"])
+            config["outbounds"] = outbounds
+        }
+
         guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8)
         else { throw BuildError.encodingFailed }

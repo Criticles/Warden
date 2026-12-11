@@ -31,16 +31,29 @@ final class LogicTests: XCTestCase {
     }
 
     func testParseAmneziaWG() throws {
+        // AmneziaWG отличается от WireGuard наличием обфускационных параметров:
+        // без них amneziawg:// честно разбирается как обычный WireGuard.
+        let ini = "[Interface]\nPrivateKey = cAKNTAT2zbN4cXvXMg5R6bH7XqY9Z3A0x1o2P3Q4R5S=\n"
+            + "Address = 172.16.0.2/32\nDNS = 1.1.1.1\n"
+            + "Jc = 4\nJmin = 40\nJmax = 70\nI1 = 1234567890abcdef\n"
+            + "[Peer]\nPublicKey = abcdef0123456789abcdef0123456789abcdef01\n"
+            + "Endpoint = 8.8.8.8:51820\n"
+        let base64 = Data(ini.utf8).base64EncodedString()
+        let profile = try XCTUnwrap(ProfileParser.parse(link: "amneziawg://" + base64 + "#WG"))
+        XCTAssertEqual(profile.kind, .amneziawg)
+        XCTAssertEqual(profile.badge, "AmneziaWG", "бейдж различает AWG и обычный WireGuard")
+    }
+
+    func testParsePlainWireGuardStaysWireGuard() throws {
+        // amneziawg:// без параметров обфускации — это обычный WireGuard.
         let ini = "[Interface]\nPrivateKey = cAKNTAT2zbN4cXvXMg5R6bH7XqY9Z3A0x1o2P3Q4R5S=\n"
             + "Address = 172.16.0.2/32\nDNS = 1.1.1.1\n"
             + "[Peer]\nPublicKey = abcdef0123456789abcdef0123456789abcdef01\n"
             + "Endpoint = 8.8.8.8:51820\n"
         let base64 = Data(ini.utf8).base64EncodedString()
         let profile = try XCTUnwrap(ProfileParser.parse(link: "amneziawg://" + base64 + "#WG"))
-        XCTAssertEqual(profile.kind, .amneziawg)
-        XCTAssertTrue(profile.note?.contains("эндпоинт 8.8.8.8:51820") == true
-                      || profile.note?.contains("8.8.8.8") == true,
-                      "в note должен попасть эндпоинт")
+        XCTAssertEqual(profile.kind, .wireguard)
+        XCTAssertEqual(profile.badge, "WireGuard")
     }
 
     func testParseGarbageReturnsNil() {
