@@ -568,13 +568,22 @@ final class DevEngine: ObservableObject {
     /// цифры для каждого сервера пула без подъёма собственного ядра приложения.
     /// Возвращает профили, которых в конфиге туннеля нет, — их меряет обычный путь.
     private func measureViaTunnel(_ profiles: [Profile]) async -> [Profile] {
-        guard let meta = TunnelMeta.read(), !meta.tags.isEmpty else { return profiles }
+        guard let meta = TunnelMeta.read(), !meta.tags.isEmpty else {
+            append("туннель: метаданные не найдены — обычный путь замера")
+            return profiles
+        }
         // Кого замерять: те, кто есть в конфиге туннеля. XHTTP в конфиге — обычный
         // outbound (socks на helper), поэтому их путь тот же.
         let targets = profiles.filter { meta.tags[$0.id.uuidString] != nil }
-        guard !targets.isEmpty else { return profiles }
+        guard !targets.isEmpty else {
+            append("туннель: пул конфига не пересекается с серверами — обычный путь")
+            return profiles
+        }
         // Туннель мог уснуть или ядро ещё не поднялось: /version отвечает только живой.
-        guard await ClashApi.version() != nil else { return profiles }
+        guard await ClashApi.version() != nil else {
+            append("туннель: Clash API не отвечает — обычный путь замера")
+            return profiles
+        }
         append("туннель: замер пула через Clash API — \(targets.count) серверов")
         // Тот же предел одновременных замеров, что и у обычного «Пинг всех»:
         // 0 — все сразу. Clash API держит параллельные запросы так же, как пробные входы.
@@ -815,6 +824,9 @@ final class DevEngine: ObservableObject {
             }
             bulk[index].result = result
             bulk[index].done = true
+            // Успех — на диск: WireGuard-эндпоинты и WARP идут только этим путём,
+            // без записи в кэш их результаты пропадали при перезапуске приложения.
+            if result.ok { ProbeCache.store(profile.id, result: result) }
             append("итог: \(profile.name) → \(result.summary)")
             stop()
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -843,6 +855,7 @@ final class DevEngine: ObservableObject {
                                        addressOnly: ConfigBuilder.isEndpointProfile(profile))
                 ?? ProbeResult(ok: false, error: "нет ответа")
         }
+        if result.ok { ProbeCache.store(profile.id, result: result) }
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
             bulk[index].result = result
             bulk[index].done = true

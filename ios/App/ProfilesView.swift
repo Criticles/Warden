@@ -1527,21 +1527,10 @@ struct ProfilesView: View {
 
     private func startSeries(_ targets: [Profile]) {
         guard !targets.isEmpty else { return }
-        // При поднятом VPN мерим простым TCP-подключением к серверу: ни ядро, ни
-        // пробные входы не нужны, сокет идёт через Wi-Fi/LTE мимо туннеля.
-        // Схема с пробными входами на 25 серверах давала 504 и пустые серии,
-        // а ядро приложения не находило выходной интерфейс.
-        if tunnel.isConnected {
-            guard let active = store.selected else { return }
-            // Обнуляем только то, что меряем: чужие строки остаются как были.
-            engine.resetResults(for: [active])
-            // Меряем через пробный вход туннеля, а не прямым TCP: прямой dial на
-            // адрес сервера из РФ таймаутит (DPI), и живой сервер вылетает из живых.
-            Task { await tunnelPing(active) }
-            return
-        }
-        // Новая серия — старые результаты долой: в списке снова кнопки «Пинг».
-        // (Отмена серию не трогает: уже проверенные значения остаются как были.)
+        // При поднятом VPN серию ведёт checkAll: пул туннеля меряется через Clash API
+        // ядра расширения (без подъёма своего ядра и без трогания активного соединения),
+        // остальные серверы — старыми путями. Раньше здесь был ранний выход
+        // «пингуем только активный» — из-за него «Пинг всех» при VPN не пинговал всех.
         engine.resetResults(for: targets)
         engine.runCheckAll(profiles: targets) { [engine, store, prefs] in
             guard prefs.autoFastest else { return }

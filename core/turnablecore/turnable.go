@@ -9,6 +9,7 @@ package turnablecore
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -75,9 +76,51 @@ func IsRunning() bool {
 	return client != nil
 }
 
+// normalizeClientConfig приводит конфиг к формату v0.9.1: в 0.8.x и у панелей
+// `routes` был объектом (имя → {socket, port_hint}), в 0.9.1 — массивом
+// [{route_id, socket, transport}]. Без нормализации ParseClientConfig падает
+// «cannot unmarshal object into Go struct field ClientConfig.routes».
+func normalizeClientConfig(raw string) string {
+	var generic map[string]any
+	if err := json.Unmarshal([]byte(raw), &generic); err != nil {
+		return raw // не JSON — пусть парсер скажет свою ошибку
+	}
+	routes, ok := generic["routes"].(map[string]any)
+	if !ok {
+		return raw // уже массив или отсутствует — трогать нечего
+	}
+	list := make([]any, 0, len(routes))
+	for id, value := range routes {
+		route, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		item := map[string]any{"route_id": id}
+		if socket, ok := route["socket"].(string); ok {
+			item["socket"] = socket
+		}
+		if transport, ok := route["transport"].(string); ok && transport != "" {
+			item["transport"] = transport
+		}
+		list = append(list, item)
+	}
+	generic["routes"] = list
+	normalized, err := json.Marshal(generic)
+	if err != nil {
+		return raw
+	}
+	return string(normalized)
+}
+
 // Start поднимает клиента с JSON-конфигом Turnable (тот, что панель кладёт в wireturn).
 // listenAddr — локальный адрес, куда будет смотреть sing-box (обычно 127.0.0.1:9000).
-func Start(configJSON string, listenAddr string) error {
+func Start(configJSON string, listenAddr string) (err error) {
+	// Паника в Go роняла всё приложение: превращаем её в ошибку.
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("turnable panic: %v", r)
+		}
+	}()
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -88,7 +131,7 @@ func Start(configJSON string, listenAddr string) error {
 	if raw == "" {
 		return fmt.Errorf("пустой конфиг Turnable")
 	}
-	cfg, err := config.ParseClientConfig([]byte(raw))
+	cfg, err := config.ParseClientConfig([]byte(normalizeClientConfig(raw)))
 	if err != nil {
 		return fmt.Errorf("parse config: %w", err)
 	}
@@ -110,7 +153,12 @@ func Start(configJSON string, listenAddr string) error {
 }
 
 // Stop гасит клиента и освобождает локальный порт.
-func Stop() error {
+func Stop() (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("turnable panic: %v", r)
+		}
+	}()
 	mu.Lock()
 	defer mu.Unlock()
 	if client == nil {
