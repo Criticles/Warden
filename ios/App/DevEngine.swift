@@ -740,11 +740,23 @@ final class DevEngine: ObservableObject {
     func probeActive(profile: Profile) async {
         guard running else { return }
         let port = probePort
-        // Для endpoint-профилей — по IP-литералу, без DNS (см. Probe.addressOnly).
-        let result = await Probe.timed(port: port,
-                                       timeout: max(3.0, Double(Self.probeTimeoutMS) / 1_000),
+        let attempt = max(3.0, Double(Self.probeTimeoutMS) / 1_000)
+        // Ядро поднялось, но соединение с сервером ещё устанавливается: хендшейк
+        // mieru/WireGuard занимает секунды, и одиночная проба сразу после старта
+        // отвечала «нет ответа» — живой сервер подписывался «Недоступен».
+        // Проверяем с ретраями, как в поочерёдной проверке серии.
+        let deadline = Date().addingTimeInterval(attempt * 3)
+        var result = await Probe.timed(port: port, timeout: attempt,
                                        addressOnly: ConfigBuilder.isEndpointProfile(profile))
             ?? ProbeResult(ok: false, error: "нет ответа")
+        while !result.ok, Date() < deadline {
+            if cancelRequested || Task.isCancelled { break }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if cancelRequested || Task.isCancelled { break }
+            result = await Probe.timed(port: port, timeout: attempt,
+                                       addressOnly: ConfigBuilder.isEndpointProfile(profile))
+                ?? ProbeResult(ok: false, error: "нет ответа")
+        }
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
             bulk[index].result = result
             bulk[index].done = true
