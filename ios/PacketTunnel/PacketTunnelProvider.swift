@@ -134,6 +134,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let lived = Int(Date().timeIntervalSince(startedAt))
         TunnelLog.write("stopTunnel: \(Self.stopReasonText(reason)) (\(reason.rawValue)), "
             + "жил \(lived) с, память \(Self.footprintMB) МБ")
+        // Транспорт Turnable гасим вместе с туннелем, иначе UDP-сокет живёт вхолостую.
+        var turnableStopError: NSError?
+        if LibboxTurnableStop(&turnableStopError) {
+            TunnelLog.write("turnable: транспорт остановлен")
+        } else if let turnableStopError {
+            TunnelLog.write("turnable: ошибка остановки — \(turnableStopError.localizedDescription)")
+        }
         XrayTunnel.stop()
         commandServer?.close()
         commandServer = nil
@@ -1188,6 +1195,26 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
                 code: 3,
                 userInfo: [NSLocalizedDescriptionKey: "command server не создан"]
             )
+        }
+        // Turnable-транспорт до ядра: wireguard-эндпоинт конфига смотрит на
+        // 127.0.0.1:9000, и без него подключение WireTurn-профиля молча не живёт.
+        if let meta = TunnelMeta.read(), let turnableJSON = meta.turnableConfig,
+           !turnableJSON.isEmpty {
+            var setupError: NSError?
+            let basePath = Shared.containerURL?.path
+                ?? FileManager.default.temporaryDirectory.path
+            if LibboxTurnableSetup(basePath, false, &setupError) {
+                var startError: NSError?
+                if LibboxTurnableStart(turnableJSON, "127.0.0.1:9000", &startError) {
+                    TunnelLog.write("turnable: транспорт поднят в расширении (127.0.0.1:9000)")
+                } else {
+                    TunnelLog.write("turnable: старт не удался — "
+                        + (startError?.localizedDescription ?? "?"))
+                }
+            } else {
+                TunnelLog.write("turnable: setup не удался — "
+                    + (setupError?.localizedDescription ?? "?"))
+            }
         }
         try commandServer.startOrReloadService(config, options: LibboxOverrideOptions())
         TunnelLog.write("startService: конфиг принят (\(config.count) символов)")
