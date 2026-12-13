@@ -157,7 +157,7 @@ func TurnableStop() (err error) {
 	if turnableClient == nil {
 		return nil
 	}
-	err := turnableClient.Stop()
+	err = turnableClient.Stop()
 	turnableClient = nil
 	turnableListen = ""
 	return err

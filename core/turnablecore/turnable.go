@@ -164,7 +164,7 @@ func Stop() (err error) {
 	if client == nil {
 		return nil
 	}
-	err := client.Stop()
+	err = client.Stop()
 	client = nil
 	listenAt = ""
 	return err
