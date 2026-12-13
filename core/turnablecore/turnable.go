@@ -105,6 +105,36 @@ func normalizeClientConfig(raw string) string {
 		list = append(list, item)
 	}
 	generic["routes"] = list
+	// Платформа: в v0.9.1 зарегистрирована только «vk.com» (handler.ID()), а панельные
+	// конфиги пишут «vk»/«vk-turn» или не пишут вовсе — Validate отвечал
+	// «invalid platform id». Плавную поддержку других платформ вернут позже.
+	if servers, ok := generic["servers"].(map[string]any); ok {
+		for _, sv := range servers {
+			server, ok := sv.(map[string]any)
+			if !ok {
+				continue
+			}
+			if plats, ok := server["platforms"].(map[string]any); ok {
+				for _, pv := range plats {
+					entry, ok := pv.(map[string]any)
+					if !ok {
+						continue
+					}
+					if pid, ok := entry["platform"].(string); !ok || pid == "" || pid != "vk.com" {
+						entry["platform"] = "vk.com"
+					}
+				}
+			}
+		}
+	}
+	if pid, ok := generic["platform_id"].(string); ok {
+		if pid != "vk.com" {
+			generic["platform_id"] = "vk.com"
+		}
+	} else {
+		generic["platform_id"] = "vk.com"
+	}
+
 	normalized, err := json.Marshal(generic)
 	if err != nil {
 		return raw
