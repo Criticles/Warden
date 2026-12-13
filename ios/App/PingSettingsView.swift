@@ -31,7 +31,7 @@ struct PingSettingsView: View {
             } header: {
                 Text("Замер")
             } footer: {
-                Text("Таймаут одной пробы.")
+                Text("Таймаут одной пробы. Для WireTurn прибавляется 5 секунд — на авторизацию через VK.")
             }
 
             Section {

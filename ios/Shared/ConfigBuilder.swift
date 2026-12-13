@@ -33,6 +33,8 @@ enum ConfigBuilder {
         return [["username": login, "password": password]]
     }
 
+    /// Порт, который слушает Turnable-клиент в подписке wireturn (в wgConfig.endpoint).
+    static let wireturnPort = 9000
     /// Локальный Clash API: через него замеряем задержку каждого сервера параллельно.
     static let clashPort = 19090
     /// Порт Clash API у ядра в расширении: отдельный, чтобы туннель и ядро приложения
@@ -57,9 +59,12 @@ enum ConfigBuilder {
         }
     }
 
+    /// Переопределение MTU для WireTurn: поверх TURN/SRTP крупные пакеты теряются,
+    /// поэтому WireGuard-MTU приходится опускать ниже панельных 1280.
+    static var wireturnMTU: Int?
 
-    /// Типы, у которых payload — всегда share-ссылка, а не мини-конфиг.
-    private static let nativePayloadKinds: Set<ProfileKind> = [.chain, .custom]
+    /// Типы, у которых payload — всегда share-ссылка или wireturn-JSON, а не мини-конфиг.
+    private static let nativePayloadKinds: Set<ProfileKind> = [.chain, .wireturn, .turnable, .custom]
 
     /// Профиль пришёл из JSON-подписки: внутри мини-конфиг, а не ссылка.
     /// Тип такого профиля (mieru, wireguard, …) нужен только для фильтра — собирать его
@@ -143,9 +148,18 @@ enum ConfigBuilder {
                 peerPort: wg.port,
                 amnezia: wg.amnezia
             ))
+        case .wireturn:
+            config = try wireturnConfig(profile.payload, mtu: wireturnMTU)
         case .xray:
             // XHTTP собирает не sing-box, а Xray (см. XrayConfig и DevEngine.startXray).
             throw BuildError.unsupported("VLESS XHTTP обслуживается ядром Xray, а не sing-box")
+        case .turnable:
+            // Если к транспорту подмешаны ключи WireGuard (см. ProfileStore.pairTurnable) —
+            // это полноценный туннель, конфиг тот же, что у WireTurn.
+            guard hasWireGuard(profile.payload) else {
+                throw BuildError.unsupported("у Turnable нет ключей WireGuard: панель отдаёт их только в формате wireturn")
+            }
+            config = try wireturnConfig(profile.payload, mtu: wireturnMTU)
         case .custom:
             // «JSON подписки» панели содержит все её серверы. Для одного профиля берём только
             // его запись: иначе проверка поднимает десять чужих серверов, а `final` уходит в
@@ -311,7 +325,7 @@ enum ConfigBuilder {
         return (pre, post, final, skipPlan)
     }
 
-    /// Что sing-box может держать в одном конфиге. Остальное — свои ядра (Xray)
+    /// Что sing-box может держать в одном конфиге. Остальное — свои ядра (Xray, Turnable)
     /// или цепочка, которую собирает отдельный сборщик.
     static let poolableKinds: Set<ProfileKind> = [.vless, .vmess, .trojan, .shadowsocks, .tuic,
                                                   .hysteria2, .mieru, .masterdns,
@@ -1016,7 +1030,93 @@ enum ConfigBuilder {
     /// поднимаем одно с общим списком и меряем все задержки параллельно.
     ///
     /// WireGuard/AmneziaWG сюда не входят: в ядре это `endpoints`, а не outbounds, и Clash API
-    /// их не видит. Xray — у него своё ядро.
+    /// их не видит. Xray и WireTurn тоже — у них своё ядро и свой транспорт.
+    static func pingConfig(profiles: [Profile]) throws -> (json: String, tags: [UUID: String]) {
+        var outbounds: [[String: Any]] = []
+        var tags: [UUID: String] = [:]
+
+        for profile in profiles {
+            let tag = "p\(tags.count)"
+            switch profile.kind {
+            case .vless:
+                guard let link = try? VLESSLink.parse(profile.payload) else { continue }
+                var outbound = vlessOutbound(link)
+                outbound["tag"] = tag
+                outbounds.append(outbound)
+                tags[profile.id] = tag
+            case .vmess:
+                guard let link = VMessLink.parse(profile.payload) else { continue }
+                var outbound = vmessOutbound(link)
+                outbound["tag"] = tag
+                outbounds.append(outbound)
+                tags[profile.id] = tag
+            case .trojan:
+                guard let link = TrojanLink.parse(profile.payload) else { continue }
+                var outbound = trojanOutbound(link)
+                outbound["tag"] = tag
+                outbounds.append(outbound)
+                tags[profile.id] = tag
+            case .shadowsocks:
+                guard let link = ShadowsocksLink.parse(profile.payload) else { continue }
+                var outbound = shadowsocksOutbound(link)
+                outbound["tag"] = tag
+                outbounds.append(outbound)
+                tags[profile.id] = tag
+            case .tuic:
+                guard let link = TUICLink.parse(profile.payload) else { continue }
+                var outbound = tuicOutbound(link)
+                outbound["tag"] = tag
+                outbounds.append(outbound)
+                tags[profile.id] = tag
+            case .masterdns:
+                guard let link = MasterDNSLink.parse(profile.payload) else { continue }
+                var outbound = masterdnsOutbound(link)
+                outbound["tag"] = tag
+                outbounds.append(outbound)
+                tags[profile.id] = tag
+            case .hysteria2:
+                guard let link = Hysteria2Link.parse(profile.payload) else { continue }
+                var outbound = hysteria2Outbound(link)
+                outbound["tag"] = tag
+                outbounds.append(outbound)
+                tags[profile.id] = tag
+            case .mieru:
+                guard let link = MieruLink.parse(profile.payload) else { continue }
+                var outbound = mieruOutbound(link)
+                outbound["tag"] = tag
+                outbounds.append(outbound)
+                tags[profile.id] = tag
+            default:
+                continue
+            }
+        }
+
+        guard !outbounds.isEmpty else {
+            throw BuildError.unsupported("нет серверов, которые sing-box может проверить одним конфигом")
+        }
+
+        let config: [String: Any] = [
+            "log": ["level": "warn", "timestamp": true],
+            "dns": dnsConfig().block,
+            // Инбаунд не нужен для замеров, но с ним ядро ведёт себя как обычно (и пишет порт в лог).
+            "inbounds": [inbound()],
+            "outbounds": outbounds + [["type": "direct", "tag": "direct"]],
+            "route": ["final": "direct", "auto_detect_interface": false],
+            "experimental": [
+                "clash_api": [
+                    "external_controller": "127.0.0.1:\(clashPort)",
+                    // Без секрета любой процесс на телефоне может читать соединения и
+                    // переключать outbound через loopback.
+                    "secret": ClashSecret.value,
+                ],
+            ],
+        ]
+
+        guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8)
+        else { throw BuildError.encodingFailed }
+        return (json, tags)
+    }
 
     static func note(for profile: Profile) -> String? {
         profile.note
@@ -1035,7 +1135,7 @@ enum ConfigBuilder {
     private static func dnsConfig(detour: String? = nil, udpThroughTunnel: Bool = false) -> (block: [String: Any], tag: String) {
         if let detour {
             if udpThroughTunnel {
-    // UDP-DNS через туннель здесь проверен на практике, TLS поверх
+                // WireTurn: UDP-DNS через туннель здесь проверен на практике, TLS поверх
                 // медленного VK-релея только добавил бы задержку к каждой проверке.
                 return ([
                     "servers": [[
@@ -1314,13 +1414,26 @@ enum ConfigBuilder {
         return outbound
     }
 
-    /// Есть ли в payload ключи WireGuard (`wg`).
+    /// Есть ли в payload ключи WireGuard (`wg`): у «сырого» Turnable их нет.
+    static func hasWireGuard(_ payload: String) -> Bool {
+        guard let data = payload.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let root = object as? [String: Any]
+        else { return false }
+        return root["wg"] is [String: Any]
+    }
 
     /// Профиль поднимает WireGuard-эндпоинт (WARP, `wg://` или панельный JSON с `endpoints`).
     /// У таких первая проба может упасть на DNS, пока идёт хендшейк, — им нужен запас по времени.
     static func isEndpointProfile(_ profile: Profile) -> Bool {
         switch profile.kind {
         case .wireguard, .amneziawg:
+            return true
+        // WireTurn/Turnable — тоже WG-эндпоинт (наружу смотрит 127.0.0.1:9000), и пробный
+        // запрос по домену у них упирается в DNS внутри туннеля: первый запрос уходит раньше
+        // хендшейка и честно ждёт 10 с таймаута (видно в логе как exchange4/exchange6 deadline).
+        // IP-литерал убирает DNS из схемы целиком.
+        case .wireturn, .turnable:
             return true
         case .custom:
             guard let data = profile.payload.data(using: .utf8),
@@ -1393,11 +1506,20 @@ enum ConfigBuilder {
         return "узел: \(host) → \(resolveHost(host) ?? "не разрешился")"
     }
 
-    /// Хост хендшейка: адрес из `wg://`-ссылки или `peers[0].address` JSON-подписки.
+    /// Хост хендшейка: адрес из `wg://`-ссылки, `wgConfig.endpoint` подписки wireturn
+    /// или `peers[0].address` JSON-подписки.
     private static func endpointHost(_ profile: Profile) -> String? {
         switch profile.kind {
         case .wireguard, .amneziawg:
             return WireGuardConfig.parse(profile.payload)?.host
+        case .wireturn, .turnable:
+            guard let data = profile.payload.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data),
+                  let root = object as? [String: Any],
+                  let wg = root["wgConfig"] as? [String: Any],
+                  let endpoint = wg["endpoint"] as? String
+            else { return nil }
+            return endpoint.split(separator: ":").first.map(String.init)
         case .custom:
             guard let data = profile.payload.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data),
@@ -1535,6 +1657,37 @@ enum ConfigBuilder {
             endpoint["amnezia_wg"] = amnezia
         }
         return endpoint
+    }
+
+    /// wireturn: WG-эндпоинт смотрит в локальный порт Turnable (в подписке это `127.0.0.1:9000`).
+    private static func wireturnConfig(_ payload: String, mtu override: Int?) throws -> [String: Any] {
+        guard let data = payload.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let parsed = object as? [String: Any],
+              let wg = parsed["wg"] as? [String: Any]
+        else { throw BuildError.badPayload("wireturn JSON") }
+
+        let endpoint = (wg["endpoint"] as? String) ?? "127.0.0.1:\(wireturnPort)"
+        let parts = endpoint.split(separator: ":")
+        let host = parts.count > 0 ? String(parts[0]) : "127.0.0.1"
+        let port = parts.count > 1 ? (Int(parts[1]) ?? wireturnPort) : wireturnPort
+
+        let addresses = (wg["address"] as? String ?? "")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        let config = endpointConfig(endpoint: wireguardEndpoint(
+            tag: "wg-out",
+            privateKey: wg["privateKey"] as? String ?? "",
+            publicKey: wg["publicKey"] as? String ?? "",
+            addresses: addresses,
+            mtu: override ?? Int(wg["mtu"] as? String ?? "") ?? 1280,
+            keepAlive: Int(wg["persistentKeepalive"] as? String ?? "") ?? 25,
+            peerHost: host,
+            peerPort: port
+        ), udpThroughTunnel: true)
+        return config
     }
 
     /// Достаёт из панельного JSON один endpoint или outbound и перевешивает ему тег.
