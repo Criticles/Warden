@@ -1492,6 +1492,14 @@ struct ProfilesView: View {
         // VPN не трогаем: если он поднят, замеры делает расширение — каждому серверу
         // свой пробный вход, поэтому пинг идёт мимо активного выхода, а не через него.
         let targets = visible
+        // При активном туннеле транспорты (Turnable/Xray) из серии исключаем молча:
+        // их проба требует своё ядро приложения, а оно не стартует рядом с туннелем.
+        // Диалог «проверять транспорт?» раньше блокировал старт серии —
+        // и «Пинг всех» при активном VPN висел, не начавшись.
+        if tunnel.isConnected {
+            startSeries(targets.filter { !Self.isTransport($0) })
+            return
+        }
         let transports = targets.filter { Self.isTransport($0) }
         guard !transports.isEmpty else {
             startSeries(targets)
