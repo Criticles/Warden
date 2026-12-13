@@ -539,7 +539,7 @@ final class ProfileStore: ObservableObject {
         // Запрос делаем только если протокол включён в настройках: выключенный
         // тумблер = не искать вообще, а не «найти и выбросить фильтром».
         if allowedKinds.contains(.wireturn) || allowedKinds.contains(.turnable) {
-            for format in ["wireturn"] {
+        for format in ["wireturn"] {
             guard let turnableURL = Self.withQuery(url, [("format", format)]) else { continue }
             do {
                 // Формат Turnable панель отдаёт клиенту WireTurn — тем же UA, что шлёт
@@ -674,6 +674,18 @@ final class ProfileStore: ObservableObject {
     }
 
     /// Копия URL подписки с подменёнными параметрами запроса: панель выбирает формат по `?format=`.
+    /// Восстановлена при возврате Turnable: ревизия рудиментов посчитала её мёртвой,
+    /// когда движка Turnable в сборке не было.
+    private static func withQuery(_ url: URL, _ pairs: [(String, String)]) -> URL? {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        var items = components.queryItems ?? []
+        for (name, value) in pairs {
+            items.removeAll { $0.name == name }
+            items.append(URLQueryItem(name: name, value: value))
+        }
+        components.queryItems = items
+        return components.url
+    }
 
     /// `?format=turnable` и `?format=wireturn` отдают одни и те же серверы в двух обёртках —
     /// поэтому Turnable-профили сравниваем по имени, иначе список удваивается.
