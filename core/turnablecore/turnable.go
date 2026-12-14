@@ -21,7 +21,6 @@ import (
 	// а не через свой собственный — без этого «no Go package in github.com/sagernet/gomobile/bind».
 	_ "github.com/sagernet/gomobile"
 
-	"github.com/theairblow/turnable/pkg/common"
 	"github.com/theairblow/turnable/pkg/config"
 	"github.com/theairblow/turnable/pkg/engine"
 	"github.com/theairblow/turnable/pkg/flags"
