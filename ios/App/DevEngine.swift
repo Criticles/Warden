@@ -555,20 +555,12 @@ final class DevEngine: ObservableObject {
         // Активный VPN: ядро приложения поднимается рядом с туннелем на своих портах, а его
         // сокеты привязаны к физической сети — замер идёт тем же кодом, что и без VPN, поэтому
         // цифры те же и для серверов вне пула туннеля. Выход из серии возвращает порты как были.
+        // XHTTP тоже меряется своим пулом: порты Xray приложения (7892/8892+) не пересекаются
+        // с портами Xray-хелпера расширения (10808+) — второй Xray в другом процессе легален.
         let viaTunnel = LinkState.shared.tunnelConnected
-        var work = profiles
+        let work = profiles
         if viaTunnel {
-            // XHTTP: у Xray-помощника расширения свои порты, второй Xray рядом не поднять.
-            // Те, что в пуле туннеля, меряет расширение; остальные в серии при VPN пропускаем.
-            let meta = TunnelMeta.read()
-            let xrays = profiles.filter { $0.kind == .xray }
-            let inPool = xrays.filter { meta?.tags[$0.id.uuidString] != nil }
-            if !inPool.isEmpty { _ = await measureViaTunnel(inPool) }
-            for profile in xrays where meta?.tags[profile.id.uuidString] == nil {
-                markSkipped(profile, "XHTTP вне пула туннеля — пинг после отключения VPN")
-            }
-            work = profiles.filter { $0.kind != .xray }
-            append("пинг при VPN: своё ядро в обход туннеля, серверов \(work.count)")
+            append("пинг при VPN: своё ядро в обход туннеля, серверов \(profiles.count)")
         }
 
         // Xray — отдельное ядро, оно не мешает sing-box: поднимаем оба сразу и меряем
