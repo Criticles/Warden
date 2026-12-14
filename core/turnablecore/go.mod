@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/sagernet/gomobile v0.1.13
-	github.com/theairblow/turnable v0.9.1
+	github.com/theairblow/turnable v0.10.10
 )
 
 require (

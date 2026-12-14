@@ -103,9 +103,9 @@ jobs:
           # Xray живёт в том же пакете libbox: второй Go-рантайм в процессе iOS не уживается.
           cp "$GITHUB_WORKSPACE/core/xray_overlay/zz_xray.go" sing-box/experimental/libbox/zz_xray.go
           cd sing-box
-          # v0.9.1: закрыты issues «Низкая скорость» и «DNS при белых списках»,
+          # v0.10.10: пейсер, пробы, подписки; закрыты issues «Низкая скорость» и «DNS при белых списках»,
           # mpath-пейсер переписан, пробы SFU/whitelists. API биндинга совместим с 0.8.x.
-          go mod edit -require=github.com/theairblow/turnable@v0.9.1
+          go mod edit -require=github.com/theairblow/turnable@v0.10.10
           # Форк и версия — ровно как в Throne PC (core/go.mod): только он совместим с их sing-box.
           go mod edit -require=github.com/xtls/xray-core@v1.260327.1-0.20260908222543-52a412d9e2f5
           go mod edit -replace=github.com/xtls/xray-core=github.com/throneproj/xray-core@v1.251015.1-0.20261113120537-eea0cb078b79

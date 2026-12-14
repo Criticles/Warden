@@ -51,7 +51,6 @@ func Setup(basePath string) error {
 		}
 	}
 	// Браузера для капчи на iOS нет — только неинтерактивный режим.
-	config.Options.Interactive = false
 	// В 0.8.7 капча VK решается по отпечатку браузера; debug нужен, чтобы в журнале было видно,
 	// какой профиль отправлен и почему VK ответил ERROR_LIMIT.
 	level := slog.LevelDebug
@@ -76,56 +75,45 @@ func IsRunning() bool {
 	return client != nil
 }
 
-// normalizeClientConfig приводит конфиг к формату v0.9.1: в 0.8.x и у панелей
-// `routes` был объектом (имя → {socket, port_hint}), в 0.9.1 — массивом
-// [{route_id, socket, transport}]. Без нормализации ParseClientConfig падает
-// «cannot unmarshal object into Go struct field ClientConfig.routes».
+// normalizeClientConfig приводит панельные конфиги к текущему формату:
+// платформа обязана совпадать с зарегистрированным ID (vk.com / vkteams),
+// старые алиасы («vk», «vk-turn») переписываем. routes в 0.10.x — объект,
+// панели пишут так же, конвертация больше не нужна.
 func normalizeClientConfig(raw string) string {
 	var generic map[string]any
 	if err := json.Unmarshal([]byte(raw), &generic); err != nil {
 		return raw // не JSON — пусть парсер скажет свою ошибку
 	}
-	routes, ok := generic["routes"].(map[string]any)
-	if !ok {
-		return raw // уже массив или отсутствует — трогать нечего
-	}
-	list := make([]any, 0, len(routes))
-	for id, value := range routes {
-		route, ok := value.(map[string]any)
+	fixPlatforms := func(platforms any) {
+		plats, ok := platforms.(map[string]any)
 		if !ok {
-			continue
+			return
 		}
-		item := map[string]any{"route_id": id}
-		if socket, ok := route["socket"].(string); ok {
-			item["socket"] = socket
-		}
-		if transport, ok := route["transport"].(string); ok && transport != "" {
-			item["transport"] = transport
-		}
-		list = append(list, item)
-	}
-	generic["routes"] = list
-	// Платформа: в v0.9.1 зарегистрирована только «vk.com» (handler.ID()), а панельные
-	// конфиги пишут «vk»/«vk-turn» или не пишут вовсе — Validate отвечал
-	// «invalid platform id». Плавную поддержку других платформ вернут позже.
-	if servers, ok := generic["servers"].(map[string]any); ok {
-		for _, sv := range servers {
-			server, ok := sv.(map[string]any)
+		for _, pv := range plats {
+			entry, ok := pv.(map[string]any)
 			if !ok {
 				continue
 			}
-			if plats, ok := server["platforms"].(map[string]any); ok {
-				for _, pv := range plats {
-					entry, ok := pv.(map[string]any)
-					if !ok {
-						continue
-					}
-					if pid, ok := entry["platform"].(string); !ok || pid == "" || pid != "vk.com" {
-						entry["platform"] = "vk.com"
-					}
-				}
+			pid, _ := entry["platform"].(string)
+			switch pid {
+			case "vk", "vk-turn", "vk.com":
+				entry["platform"] = "vk.com"
+			case "vkteams", "vk-teams":
+				entry["platform"] = "vkteams"
+			case "":
+				entry["platform"] = "vk.com"
 			}
 		}
+	}
+	if servers, ok := generic["servers"].(map[string]any); ok {
+		for _, sv := range servers {
+			if server, ok := sv.(map[string]any); ok {
+				fixPlatforms(server["platforms"])
+			}
+		}
+	}
+	if plats, ok := generic["platforms"].(map[string]any); ok {
+		fixPlatforms(plats)
 	}
 	if pid, ok := generic["platform_id"].(string); ok {
 		if pid != "vk.com" {
@@ -134,7 +122,6 @@ func normalizeClientConfig(raw string) string {
 	} else {
 		generic["platform_id"] = "vk.com"
 	}
-
 	normalized, err := json.Marshal(generic)
 	if err != nil {
 		return raw
@@ -165,14 +152,17 @@ func Start(configJSON string, listenAddr string) (err error) {
 	if err != nil {
 		return fmt.Errorf("parse config: %w", err)
 	}
-	if err := cfg.Validate(); err != nil {
-		return fmt.Errorf("validate config: %w", err)
+	// v0.10.x: цель резолвится через Switcher — он валидирует платформу
+	// и умеет сам переключаться между серверами и платформами подписки.
+	switcher, first, err := cfg.Switcher("", "", false, nil)
+	if err != nil {
+		return fmt.Errorf("resolve target: %w", err)
 	}
 	if strings.TrimSpace(listenAddr) == "" {
 		listenAddr = "127.0.0.1:9000"
 	}
 
-	instance := engine.NewTurnableClient(cfg)
+	instance := engine.NewTurnableClient(first)
 	instance.SetLogger(slog.New(sinkHandler{}))
 	if err := instance.Start([]string{listenAddr}); err != nil {
 		return fmt.Errorf("start: %w", err)
