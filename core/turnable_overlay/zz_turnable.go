@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/theairblow/turnable/pkg/common"
 	"github.com/theairblow/turnable/pkg/config"
 	"github.com/theairblow/turnable/pkg/engine"
 	"github.com/theairblow/turnable/pkg/flags"
