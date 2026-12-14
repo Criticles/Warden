@@ -24,6 +24,7 @@ import (
 	"github.com/theairblow/turnable/pkg/common"
 	"github.com/theairblow/turnable/pkg/config"
 	"github.com/theairblow/turnable/pkg/engine"
+	"github.com/theairblow/turnable/pkg/flags"
 	// Регистрирует обработчики connecton/platform/protocol/transport: без этого
 	// config.ParseClientConfig падает на пустом ConnectionsHolder.
 	_ "github.com/theairblow/turnable/pkg/init"
@@ -51,10 +52,9 @@ func Setup(basePath string) error {
 		}
 	}
 	// Браузера для капчи на iOS нет — только неинтерактивный режим.
-	// В 0.8.7 капча VK решается по отпечатку браузера; debug нужен, чтобы в журнале было видно,
-	// какой профиль отправлен и почему VK ответил ERROR_LIMIT.
-	level := slog.LevelDebug
-	common.SetLogLevel(int(level))
+	// Уровень лога в 0.10.x — флаг: debug показывает, какой профиль отправлен
+	// и почему VK ответил ERROR_LIMIT.
+	_ = flags.Set("logging.min_level", "debug")
 	return nil
 }
 
@@ -162,7 +162,11 @@ func Start(configJSON string, listenAddr string) (err error) {
 		listenAddr = "127.0.0.1:9000"
 	}
 
-	instance := engine.NewTurnableClient(first)
+	// onSwitch — автоматическое переключение платформы/сервера, когда
+	// у текущей исчерпаны ретраи (fallback из конфига панели).
+	instance := engine.NewSwitchingClient(first, func(exhausted *config.ClientTarget) (*config.ClientTarget, error) {
+		return switcher.Next(exhausted)
+	})
 	instance.SetLogger(slog.New(sinkHandler{}))
 	if err := instance.Start([]string{listenAddr}); err != nil {
 		return fmt.Errorf("start: %w", err)

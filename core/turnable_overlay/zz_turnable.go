@@ -19,6 +19,7 @@ import (
 	"github.com/theairblow/turnable/pkg/common"
 	"github.com/theairblow/turnable/pkg/config"
 	"github.com/theairblow/turnable/pkg/engine"
+	"github.com/theairblow/turnable/pkg/flags"
 	_ "github.com/theairblow/turnable/pkg/init"
 )
 
@@ -41,10 +42,14 @@ var (
 // отпечаток браузера. По умолчанию выключен — в отладочном выводе видно лишнее,
 // в том числе параметры конфигурации сервера, а журнал доступен пользователю.
 func TurnableSetup(basePath string, debug bool) error {
-	level := slog.LevelInfo
-	if debug { level = slog.LevelDebug }
-	common.SetLogLevel(int(level))
+	// Уровень лога в 0.10.x — флаг: Set применяет его к slog-обработчику common.
+	// Debug показывает, какой профиль отправлен и почему VK ответил ERROR_LIMIT.
 	_ = basePath
+	if debug {
+		_ = flags.Set("logging.min_level", "debug")
+	} else {
+		_ = flags.Set("logging.min_level", "info")
+	}
 	return nil
 }
 
@@ -155,7 +160,11 @@ func TurnableStart(configJSON string, listenAddr string) (err error) {
 		listenAddr = "127.0.0.1:9000"
 	}
 
-	instance := engine.NewTurnableClient(first)
+	// onSwitch — автоматическое переключение платформы/сервера, когда
+	// у текущей исчерпаны ретраи (fallback из конфига панели).
+	instance := engine.NewSwitchingClient(first, func(exhausted *config.ClientTarget) (*config.ClientTarget, error) {
+		return switcher.Next(exhausted)
+	})
 	instance.SetLogger(slog.New(turnableSinkHandler{}))
 	if err := instance.Start([]string{listenAddr}); err != nil {
 		return fmt.Errorf("start: %w", err)
