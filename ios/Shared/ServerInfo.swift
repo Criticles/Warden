@@ -296,14 +296,45 @@ enum ServerInfo {
                 rows.append(("Keepalive", keepalive))
             }
         }
+        // kernel — клиентский конфиг Turnable 0.10: {type, servers{…}, uuid, routes{…}}.
+        // Поля 0.9 (turn_server/proto/platform_id/routes-массив) здесь больше нет.
         if let kernel = root["kernel"] as? [String: Any] {
-            if let gateway = kernel["turn_server"] as? String { rows.append(("TURN", gateway)) }
-            if let proto = kernel["proto"] as? String { rows.append(("Транспорт TURN", proto)) }
-            if let platform = kernel["platform_id"] as? String { rows.append(("Платформа", platform)) }
-            if let routes = kernel["routes"] as? [[String: Any]],
-               let first = routes.first,
-               let id = first["id"] as? String {
-                rows.append(("Маршрут", id))
+            rows.append(("Тип", (kernel["type"] as? String) ?? "relay"))
+            if let uuid = kernel["uuid"] as? String, !uuid.isEmpty {
+                rows.append(("WARP UUID", mask(uuid)))
+            }
+            let servers = kernel["servers"] as? [String: Any]
+            if let count = servers?.count, count > 0 {
+                rows.append(("Серверов", String(count)))
+            }
+            if let server = servers?.values.first as? [String: Any] {
+                if let gateway = server["gateway"] as? String {
+                    rows.append(("Gateway", gateway))
+                }
+                if let cloak = server["cloak"] as? String, !cloak.isEmpty {
+                    rows.append(("Cloak", cloak))
+                }
+                if let platforms = server["platforms"] as? [String: Any],
+                   let first = platforms.first {
+                    rows.append(("Платформа", first.key))
+                    if let entry = first.value as? [String: Any] {
+                        if let platform = entry["platform"] as? String {
+                            rows.append(("Протокол", platform))
+                        }
+                        if let name = entry["name"] as? String, !name.isEmpty {
+                            rows.append(("Имя платформы", name))
+                        }
+                    }
+                }
+            }
+            if let routes = kernel["routes"] as? [String: Any], !routes.isEmpty {
+                let ids = routes.keys.sorted()
+                let description = ids.map { id -> String in
+                    let route = routes[id] as? [String: Any]
+                    let socket = (route?["socket"] as? String) ?? ""
+                    return socket.isEmpty ? id : "\(id) · \(socket)"
+                }.joined(separator: ", ")
+                rows.append(("Маршруты", description))
             }
         }
         if let outbounds = root["outbounds"] as? [[String: Any]],

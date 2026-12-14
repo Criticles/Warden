@@ -1520,7 +1520,7 @@ enum ConfigBuilder {
             guard let data = profile.payload.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data),
                   let root = object as? [String: Any],
-                  let wg = root["wgConfig"] as? [String: Any],
+                  let wg = root["wg"] as? [String: Any],
                   let endpoint = wg["endpoint"] as? String
             else { return nil }
             return endpoint.split(separator: ":").first.map(String.init)

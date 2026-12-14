@@ -98,6 +98,42 @@ final class LogicTests: XCTestCase {
         XCTAssertNotNil(endpoints, "WireGuard/AmneziaWG собирается endpoint-ом формата 1.11+")
     }
 
+    // MARK: - WireTurn: контракт payload
+
+    /// parseWireturn кладёт клиентский конфиг в payload["kernel"] напрямую (без
+    /// вложенного "config"). TunnelSetup обязан писать в meta.turnableConfig ровно
+    /// payload["kernel"] — регресс: раньше искал kernel["config"] и транспорт в
+    /// расширении молча не стартовал (127.0.0.1:9000 никто не слушал).
+    func testWireturnKernelIsClientConfigNotWrapped() throws {
+        let client = """
+        {"type": "relay",
+         "uuid": "11111111-1111-4111-8111-111111111111",
+         "servers": {"s1": {"gateway": "turn.example.com:3478",
+                            "platforms": {"vkteams-turn": {"platform": "vkteams", "public": true}}}},
+         "routes": {"r1": {"socket": "udp", "port_hint": 8080}}}
+        """
+        let wireturn = """
+        [{"name": "s1",
+          "kernelConfig": {"config": \(client)},
+          "wgConfig": {"endpoint": "127.0.0.1:9000", "address": "172.16.0.2/32", "mtu": "1200"}}]
+        """
+        let profiles = ProfileParser.parse(text: wireturn)
+        XCTAssertEqual(profiles.count, 1, "wireturn-массив обязан импортироваться")
+        let profile = try XCTUnwrap(profiles.first)
+        XCTAssertEqual(profile.kind, .wireturn)
+
+        let data = try XCTUnwrap(profile.payload.data(using: .utf8))
+        let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let kernel = try XCTUnwrap(root["kernel"] as? [String: Any])
+        // kernel — это сам клиентский конфиг 0.10, а не обёртка {"config": …}.
+        XCTAssertNotNil(kernel["servers"], "kernel обязан быть клиентским конфигом напрямую")
+        XCTAssertNotNil(kernel["routes"])
+        XCTAssertNil(kernel["config"], "обёртка kernel[\"config\"] рвёт TunnelSetup")
+        // wg под своим ключом: ConfigBuilder читает именно его.
+        let wg = try XCTUnwrap(root["wg"] as? [String: Any])
+        XCTAssertEqual(wg["endpoint"] as? String, "127.0.0.1:9000")
+    }
+
     // MARK: - Санитайзер маршрутов
 
     func testSanitizeDropsFoldersWithoutConditions() {

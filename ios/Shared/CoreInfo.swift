@@ -12,8 +12,8 @@ struct CoreLine: Identifiable {
 enum CoreInfo {
     static let singboxRepo = "throneproj/sing-box"
     static let xrayRepo = "throneproj/xray-core"
-    static let wireturn = "Turnable v0.8.7 + WireGuard"
-    static let turnableVersion = "v0.8.7"
+    static let wireturn = "Turnable v0.10.10 + WireGuard"
+    static let turnableVersion = "v0.10.10"
 
     /// Версия sing-box берётся из самого фреймворка, остальное — пины из CI.
     static var lines: [CoreLine] {

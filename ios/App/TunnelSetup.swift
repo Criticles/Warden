@@ -58,14 +58,14 @@ enum TunnelSetup {
         else { return nil }
 
         var meta = TunnelMeta()
-        // Turnable-транспорт: профиль WireTurn/Turnable несёт клиентский конфиг
-        // (`kernel.config`) — расширение поднимет его до ядра, иначе wireguard-эндпоинт
-        // конфига будет смотреть в пустой 127.0.0.1:9000.
+        // Turnable-транспорт: профиль WireTurn несёт клиентский конфиг прямо в `kernel`
+        // (parseWireturn кладёт kernelConfig.config в payload["kernel"]) — расширение
+        // поднимет его до ядра, иначе wireguard-эндпоинт конфига будет смотреть
+        // в пустой 127.0.0.1:9000.
         if profile.kind == .wireturn || profile.kind == .turnable,
            let data = profile.payload.data(using: .utf8),
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let kernel = object["kernel"] as? [String: Any],
-           let config = kernel["config"] as? [String: Any],
+           let config = object["kernel"] as? [String: Any],
            let json = try? JSONSerialization.data(withJSONObject: config),
            let jsonText = String(data: json, encoding: .utf8) {
             meta.turnableConfig = jsonText

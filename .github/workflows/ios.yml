@@ -67,6 +67,13 @@ jobs:
           go-version: '1.26.x'
           cache: false
 
+      # Нормализатор клиентского конфига Turnable — единственный Go-код вне gomobile,
+      # который можно прогнать в CI: v0.10.10 парсит с DisallowUnknownFields, а
+      # подстановка platform_id (остаток эпохи 0.9) роняет старт клиента в рантайме.
+      - name: Go-тесты turnablecore
+        working-directory: core/turnablecore
+        run: go test ./...
+
       - name: Xcode + XcodeGen
         run: |
           ls -d /Applications/Xcode*.app || true

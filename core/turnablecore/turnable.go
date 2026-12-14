@@ -114,13 +114,8 @@ func normalizeClientConfig(raw string) string {
 	if plats, ok := generic["platforms"].(map[string]any); ok {
 		fixPlatforms(plats)
 	}
-	if pid, ok := generic["platform_id"].(string); ok {
-		if pid != "vk.com" {
-			generic["platform_id"] = "vk.com"
-		}
-	} else {
-		generic["platform_id"] = "vk.com"
-	}
+	// v0.10.x: поля platform_id в ClientConfig нет, а ParseClientConfig декодирует
+	// с DisallowUnknownFields — любая подстановка здесь роняет старт клиента.
 	normalized, err := json.Marshal(generic)
 	if err != nil {
 		return raw
