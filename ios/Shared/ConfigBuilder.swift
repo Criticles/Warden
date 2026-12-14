@@ -44,6 +44,10 @@ enum ConfigBuilder {
     /// правило маршрута гонит его трафик строго в этот сервер. Через них пинг считается
     /// по прогретому соединению — это RTT, а не «хендшейк + запрос».
     static let probePortBase = 21000
+    /// Сдвиг пробных портов для ядра приложения, поднятого РЯДОМ с туннелем:
+    /// loopback у приложения и расширения общий, и одинаковые порты дали бы
+    /// «address already in use». Серия при активном VPN ставит 1000, туннель — 0.
+    static var probeShift = 0
 
     enum BuildError: LocalizedError {
         case badPayload(String)
@@ -527,7 +531,7 @@ enum ConfigBuilder {
         }
 
         let probeTag = "probe-chain"
-        let probePort = probePortBase
+        let probePort = probePortBase + probeShift
         config["inbounds"] = [
             [
                 "type": "tun",
@@ -910,7 +914,7 @@ enum ConfigBuilder {
         var rules: [[String: Any]] = []
         var probePorts: [UUID: Int] = [:]
         for (index, entry) in probeable.enumerated() {
-            let port = probePortBase + index
+            let port = probePortBase + probeShift + index
             inbounds.append([
                 "type": "mixed",
                 "tag": "probe-\(entry.tag)",

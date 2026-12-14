@@ -246,12 +246,23 @@ final class DevEngine: ObservableObject {
                ruleSetPaths: [String: String] = [:],
                chainEntries: [UUID: UUID] = [:],
                probing: Bool = false) {
-        // Пока поднят системный туннель, своё ядро не запускаем: два ядра подерутся
-        // за порты, а трафик приложения уже идёт через расширение.
-        guard !LinkState.shared.tunnelConnected else {
+        // Серия замеров при активном туннеле: ядро поднимается РЯДОМ с туннелем —
+        // пробные порты сдвинуты (probeShift), исходящие привязаны к физической сети,
+        // поэтому замер идёт мимо VPN тем же кодом, что и без него.
+        // Одиночный старт вне серии по-прежнему отклоняется: трафик несёт туннель.
+        if LinkState.shared.tunnelConnected, !probing {
             lastError = "включён системный VPN — сначала отключите его"
             append("старт: отклонён — трафик несёт системный туннель")
             return
+        }
+        if LinkState.shared.tunnelConnected, probing {
+            guard InterfaceList.physicalName() != nil else {
+                lastError = "нет физической сети для замера мимо туннеля"
+                append("старт: отклонён — нет физического интерфейса для обхода туннеля")
+                return
+            }
+            ConfigBuilder.probeShift = 1000
+            append("пинг при VPN: своё ядро в обход туннеля, порты 22xxx")
         }
         if let plan { routePlan = plan }
         routeQuickPlan = quickPlan
@@ -528,6 +539,7 @@ final class DevEngine: ObservableObject {
     /// Проверка всех серверов: сначала параллельно в уже поднятом ядре, потом WireGuard и Xray
     /// по очереди, и в самом конце WireTurn — он долгий (VK-авторизация, капча, SRTP).
     func checkAll(profiles: [Profile]) async {
+        defer { ConfigBuilder.probeShift = 0 }
         guard !bulkRunning, !profiles.isEmpty else { return }
         bulkRunning = true
         probing = true
@@ -535,18 +547,29 @@ final class DevEngine: ObservableObject {
         defer { bulkRunning = false; probing = false }
         bulk = profiles.map { BulkRow(id: $0.id, name: $0.name, badge: $0.badge ?? $0.kind.title) }
 
-        // Активный VPN: пул туннеля (выбранный + «Приоритет») меряем через Clash API
-        // ядра расширения — поднимать собственное ядро приложения не нужно, активное
-        // соединение не трогается, память расширения не растёт. Серверы вне конфига
-        // туннеля меряются по-старому (свой пул или TCP).
-        let remaining = await measureViaTunnel(profiles)
+        let meta = TunnelMeta.read()
+        let tunnelActive = LinkState.shared.tunnelConnected
+        var queue = profiles
+
+        // VPN поднят: XHTTP меряет расширение — в пуле через Clash API, вне пула
+        // пометка «после отключения VPN» (второй Xray рядом с хелпером расширения
+        // не поднять). Остальные серверы меряет ядро приложения, поднятое РЯДОМ
+        // с туннелем: start() при серии разрешён, пробные порты сдвинуты (probeShift).
+        if tunnelActive {
+            let xray = queue.filter { $0.kind == .xray }
+            queue = queue.filter { $0.kind != .xray }
+            let uncovered = await measureViaTunnel(xray)
+            for profile in uncovered {
+                markSkipped(profile, note: "XHTTP вне пула туннеля — пинг после отключения VPN")
+            }
+        }
 
         // Xray — отдельное ядро, оно не мешает sing-box: поднимаем оба сразу и меряем
         // XHTTP-серверы параллельно с остальными (в Throne PC Xray стартует в том же заходе).
-        let xrayPorts = startXrayPool(remaining)
+        let xrayPorts = startXrayPool(queue)
         keepXray = !xrayPorts.isEmpty
-        async let xrayProbe = probeXray(remaining, ports: xrayPorts)
-        let rest = await measure(remaining)
+        async let xrayProbe = probeXray(queue, ports: xrayPorts)
+        let rest = await measure(queue)
         let xrayLeft = await xrayProbe
         keepXray = false
 
@@ -557,6 +580,26 @@ final class DevEngine: ObservableObject {
         await checkSequential(plain)
         await checkSequential(xray)
         await checkSequential(turnable, limitTransport: true)
+
+        // Запасной путь: у кого результата так и не появилось. Серверы пула туннеля
+        // добиваем через Clash API расширения (только пинг, без страны/IP), остальные
+        // честно помечаем «не измерено» — мерить их при VPN нечем.
+        if tunnelActive, let meta, !meta.tags.isEmpty {
+            for profile in profiles where !Task.isCancelled && !cancelRequested {
+                guard let row = bulk.first(where: { $0.id == profile.id }), !row.done,
+                      let tag = meta.tags[profile.id.uuidString] else { continue }
+                if let millis = await ClashApi.delay(tag: tag, url: Self.pingTarget, timeout: 6000) {
+                    var result = ProbeResult()
+                    result.ok = true
+                    result.millis = millis
+                    applyProbe(result, for: profile)
+                }
+            }
+            for profile in profiles {
+                let done = bulk.first(where: { $0.id == profile.id })?.done ?? false
+                if !done { markSkipped(profile, note: "не измерено при VPN — отключите VPN и повторите") }
+            }
+        }
         append("проверка всех серверов завершена")
     }
 
@@ -574,7 +617,9 @@ final class DevEngine: ObservableObject {
         }
         // Кого замерять: те, кто есть в конфиге туннеля. XHTTP в конфиге — обычный
         // outbound (socks на helper), поэтому их путь тот же.
-        let targets = profiles.filter { meta.tags[$0.id.uuidString] != nil }
+        // Замеряем только XHTTP: остальные при VPN меряет ядро приложения в обход
+        // туннеля (см. checkAll) — их цифры сопоставимы с пингом без VPN.
+        let targets = profiles.filter { $0.kind == .xray && meta.tags[$0.id.uuidString] != nil }
         guard !targets.isEmpty else {
             append("туннель: пул конфига не пересекается с серверами — обычный путь")
             return profiles
@@ -598,7 +643,7 @@ final class DevEngine: ObservableObject {
                     group.addTask {
                         let millis = await ClashApi.delay(
                             tag: tag,
-                            url: "https://1.1.1.1/cdn-cgi/trace",
+                            url: Self.pingTarget,
                             timeout: 6000)
                         return (profile.id, millis.map { ProbeResult(ok: true, millis: $0) })
                     }
@@ -921,6 +966,18 @@ final class DevEngine: ObservableObject {
     /// Проба, выполненная расширением: пишем в ту же строку, что и свои замеры.
     func applyProbe(_ result: ProbeResult, for profile: Profile) {
         setBulk(profile, result: result)
+    }
+
+    /// Пометить сервер «не измерено» с причиной: строка остаётся в списке с кнопкой «Пинг».
+    func markSkipped(_ profile: Profile, note: String) {
+        var result = ProbeResult()
+        result.ok = false
+        result.error = note
+        if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
+            bulk[index].result = result
+            bulk[index].note = note
+            bulk[index].done = true
+        }
     }
 
     /// Отметить начало пробы из расширения: в строке появится кружок, как у своих серий.

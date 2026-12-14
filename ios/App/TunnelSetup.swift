@@ -11,6 +11,10 @@ enum TunnelSetup {
     /// (Xray, Turnable или цепочка в пул не входят).
     static func prepare(selected profile: Profile, store: ProfileStore, rules: RuleStore,
                         prefs: Prefs) -> String? {
+        // Туннель всегда собирается на штатных портах (21000+): серия замеров
+        // при VPN поднимает ядро приложения на сдвинутых (22000+), и смена
+        // сервера посреди серии не должна оставить сдвиг в силе.
+        ConfigBuilder.probeShift = 0
         // Цепочка — не пул из одного профиля: у неё несколько связанных звеньев,
         // поэтому собираем её отдельно (tun + пробный вход, выход — последнее звено).
         if profile.kind == .chain {
