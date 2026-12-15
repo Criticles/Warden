@@ -383,12 +383,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         quarantineLock.unlock()
     }
 
-    /// Настоящий отклик через сервер: ядро само делает запрос. До двух замеров,
-    /// берём лучший (первый запрос несёт установку соединения); nil — не ответил.
+    /// Отклик через сервер — тем же путём, что кнопка «Пинг» в списке: пробный вход
+    /// этого сервера в ядре туннеля (probe-<tag>) → прогрев и лучший из четырёх
+    /// запросов. Раньше здесь был ClashApi.delay — полный URL-тест с установкой TCP/TLS,
+    /// его цифры вдвое-втрое больше RTT, и порог 500 мс по ним не работал (а Turnable
+    /// и CDN не проходили почти никогда). Нет пробного входа (старая мета) — прежний delay.
     private static func measure(_ tag: String) async -> Int? {
         var best: Int?
         for attempt in 0..<2 {
-            if let ms = await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000) {
+            var measured: Int?
+            if let port = TunnelMeta.read()?.ports[tag] {
+                if let result = await Probe.timed(port: port, timeout: 7), result.ok {
+                    measured = result.millis
+                }
+            } else if let delay = await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000) {
+                measured = delay
+            }
+            if let ms = measured {
                 best = min(best ?? ms, ms)
                 if ms < 800 { break }
             } else if attempt == 0 {
