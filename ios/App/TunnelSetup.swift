@@ -100,6 +100,10 @@ enum TunnelSetup {
         for item in pool {
             if let tag = built.tags[item.id] { meta.names[tag] = item.name }
         }
+        // Эндпоинт-серверы (WireGuard/AWG/Turnable): расширение меряет их
+        // IP-литералом, как и приложение, — иначе DNS внутри туннеля съедает таймаут.
+        meta.endpointTags = pool.filter { ConfigBuilder.isEndpointProfile($0) }
+            .compactMap { built.tags[$0.id] }
         // Пробные входы ищутся расширением по тегу сегмента, не по идентификатору профиля.
         meta.ports = built.probePorts.reduce(into: [String: Int]()) { result, pair in
             if let tag = built.tags[pair.key] { result[tag] = pair.value }

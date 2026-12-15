@@ -345,7 +345,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             // Даём переключению устояться и проверяем уже выбранный сервер заново.
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             let again = isTransport
-                ? await Self.measureTransport(candidate, deadlineSeconds: 15)
+                ? await Self.measureTransport(candidate, deadlineSeconds: 30)
                 : await Self.measure(candidate)
             if let again, again <= Self.maxAcceptableMs {
                 Self.quarantineGood(candidate)
@@ -408,13 +408,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    /// Замер ленивого транспорта: после старта VK-авторизация и SRTP занимают секунды,
-    /// поэтому пробуем до дедлайна, а не 2 попытки, как у обычного сервера.
-    private static func measureTransport(_ tag: String, deadlineSeconds: Double = 30) async -> Int? {
+    /// Замер ленивого транспорта: после старта VK-авторизация и SRTP занимают секунды
+    /// (в журналах встречалось до 35 с), поэтому по умолчанию ждём до минуты, а не
+    /// 2 попытки, как у обычного сервера. Проба — IP-литералом: без DNS.
+    private static func measureTransport(_ tag: String, deadlineSeconds: Double = 60) async -> Int? {
         let deadline = Date().addingTimeInterval(deadlineSeconds)
         while true {
-            if let port = TunnelMeta.read()?.ports[tag] {
-                if let result = await Probe.timed(port: port, timeout: 7), result.ok, let ms = result.millis {
+            let meta = TunnelMeta.read()
+            if let port = meta?.ports[tag] {
+                let literal = meta?.endpointTags.contains(tag) ?? false
+                if let result = await Probe.timed(port: port, timeout: 7, addressOnly: literal),
+                   result.ok, let ms = result.millis {
                     return ms
                 }
             } else if let ms = await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000) {
@@ -476,8 +480,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         var best: Int?
         for attempt in 0..<2 {
             var measured: Int?
-            if let port = TunnelMeta.read()?.ports[tag] {
-                if let result = await Probe.timed(port: port, timeout: 7), result.ok {
+            let meta = TunnelMeta.read()
+            if let port = meta?.ports[tag] {
+                // Эндпоинт-серверы (WG/AWG/Turnable) меряем IP-литералом: домен
+                // внутри туннеля упирается в DNS и проба гибнет по таймауту.
+                let literal = meta?.endpointTags.contains(tag) ?? false
+                if let result = await Probe.timed(port: port, timeout: 7, addressOnly: literal), result.ok {
                     measured = result.millis
                 }
             } else if let delay = await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000) {
@@ -842,7 +850,8 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
 
     private static func aliveOnce(tag: String, meta: TunnelMeta) async -> Bool {
         if let port = meta.ports[tag] {
-            let result = await Probe.timed(port: port, timeout: 10)
+            let literal = meta.endpointTags.contains(tag)
+            let result = await Probe.timed(port: port, timeout: 10, addressOnly: literal)
             return result?.ok == true
         }
         let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace", timeout: 10_000)
@@ -890,7 +899,7 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
                         // гасим — 9000 остаётся свободным. Кнопка «вернуться» поднимет
                         // его заново сама (команда switch).
                         if Self.startTurnableLazily() {
-                            alive = await Self.measureTransport(tag, deadlineSeconds: 25) != nil
+                            alive = await Self.measureTransport(tag, deadlineSeconds: 60) != nil
                         } else {
                             alive = false
                         }
