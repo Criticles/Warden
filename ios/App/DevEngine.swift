@@ -539,7 +539,11 @@ final class DevEngine: ObservableObject {
     /// вход, а route.rules ссылается и на outbound, и на endpoint — то есть WireGuard тоже.
     /// Раньше здесь были только VLESS/Hysteria2/Mieru/WG, а VMess, Trojan, Shadowsocks, TUIC
     /// и MasterDNS гонялись по очереди с перезапуском ядра на каждый — это и съедало время.
-    static let parallelKinds: Set<ProfileKind> = singboxKinds
+    /// Транспорт (WireTurn/Turnable) сюда не входит: его эндпоинт смотрит в общий
+    /// 127.0.0.1:9000, а в параллельном пуле своего транспорта нет — он либо мёртв, либо
+    /// (если 9000 держит расширение) уходит через чужой Turnable и приписывает чужой
+    /// пинг и страну. Такие профили меряются по очереди своим Turnable.
+    static let parallelKinds: Set<ProfileKind> = singboxKinds.subtracting([.wireturn, .turnable])
 
     /// Проверка всех серверов: сначала параллельно в уже поднятом ядре, потом WireGuard и Xray
     /// по очереди, и в самом конце WireTurn — он долгий (VK-авторизация, капча, SRTP).
@@ -578,7 +582,12 @@ final class DevEngine: ObservableObject {
 
         await checkSequential(plain)
         await checkSequential(xray)
-        await checkSequential(turnable, limitTransport: true)
+        if !viaTunnel {
+            await checkSequential(turnable, limitTransport: true)
+        }
+        // При VPN транспорт своим ядром не поднимаем: 9000 уже держит расширение,
+        // если транспорт есть в пуле туннеля. Кого можно — измерит запасной путь
+        // через Clash API по тегу ниже; остальным он же поставит пометку «не измерено».
 
         // Запасной путь при VPN: если ядро приложения не поднялось и сервер остался без
         // результата, пул туннеля меряем через Clash API расширения, остальным честно
@@ -740,7 +749,7 @@ final class DevEngine: ObservableObject {
         var startedCore = false
         defer { if startedCore { stop() } }
         if needPool {
-            let pool = profiles.filter { Self.singboxKinds.contains($0.kind) }
+            let pool = profiles.filter { Self.parallelKinds.contains($0.kind) }
             guard let anchor = pool.first(where: { $0.id == activeProfileID }) ?? pool.first else {
                 return profiles
             }

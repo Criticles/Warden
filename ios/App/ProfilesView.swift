@@ -1184,7 +1184,17 @@ struct ProfilesView: View {
         // как без него, а активное соединение туннеля не рвётся.
         if TunnelMeta.read()?.tags[profile.id.uuidString] == nil,
            DevEngine.needsTransport(profile) {
-            engine.runCheck(profile: profile)
+            // Порт 9000 у транспорта один. Если в пуле туннеля сейчас есть Turnable,
+            // расширение уже держит 9000 — своё ядро с Turnable упадёт с «bind: address
+            // already in use». Не сыпем ошибкой старта, а честно говорим, что при VPN
+            // этот транспорт не меряем. Если 9000 свободен — меряем своим ядром.
+            if tunnel.isConnected,
+               let json = TunnelMeta.read()?.turnableConfig, !json.isEmpty {
+                engine.applyProbe(ProbeResult(ok: false, error: "при VPN не измеряется — отключите VPN"),
+                                  for: profile)
+            } else {
+                engine.runCheck(profile: profile)
+            }
             return
         }
         // Сервера нет в пуле туннеля (там только выбранный и «Приоритет»): раньше
@@ -1677,7 +1687,9 @@ struct ServerRow: View {
                 }
 
                 // Третья строка появляется только по результатам пинга: флаг и страна.
-                if let result {
+                // Успешный замер без страны (Clash API отдаёт только миллисекунды) не
+                // должен подписываться «Недоступен» — тогда просто не показываем строку.
+                if let result, !result.ok || result.countryLine != nil {
                     Text(result.countryLine ?? ProbeResult.unavailable)
                         .font(.caption2.weight(.medium))
                         .foregroundColor(result.ok ? .secondary : .red)
