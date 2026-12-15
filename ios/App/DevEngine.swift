@@ -634,7 +634,9 @@ final class DevEngine: ObservableObject {
         // Тот же предел одновременных замеров, что и у обычного «Пинг всех»:
         // 0 — все сразу. Clash API держит параллельные запросы так же, как пробные входы.
         var queue = targets
-        let limit = Self.pingConcurrency
+        // 0 в настройке значит «все сразу»: prefix(0) давал пустую пачку и вечный цикл —
+        // «Пинг всех» при VPN зависал после параллельной фазы, пока не нажмёшь «стоп».
+        let limit = Self.pingConcurrency > 0 ? Self.pingConcurrency : max(1, targets.count)
         while !queue.isEmpty && !cancelRequested && !Task.isCancelled {
             let batch = Array(queue.prefix(limit))
             queue.removeFirst(min(limit, queue.count))
