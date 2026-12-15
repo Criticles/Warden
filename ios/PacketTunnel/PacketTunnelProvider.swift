@@ -343,10 +343,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // MARK: - Качество и карантин серверов
 
-    /// Потолок отклика, выше которого сервер считается негодным для переезда.
-    private static let maxAcceptableMs = 3500
+    /// Потолок отклика, выше которого кандидат считается непригодным для переезда.
+    /// Около половины секунды: в зоне БС даже живой сервер легко отдаёт 600–1500 мс,
+    /// и переключаться на такое — менять шило на мыло.
+    private static let maxAcceptableMs = 500
     /// Отклик, при котором текущий сервер уже «плох» (не мёртв, но жить неприятно).
-    private static let poorMs = 2500
+    private static let poorMs = 500
     private static let latencyURL = "https://1.1.1.1/cdn-cgi/trace"
 
     private static var quarantine: [String: (until: Date, level: Int)] = [:]
@@ -397,9 +399,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     /// Новый сервер должен быть заметно лучше текущего, иначе переезд не стоит
-    /// обрыва соединений: быстрее минимум на 40 % и не меньше чем на 400 мс.
+    /// обрыва соединений: быстрее минимум на 30 % и не меньше чем на 150 мс.
+    /// (Пороги штатные ~500 мс, поэтому разница в 400 мс из старой настройки
+    /// делала условие невыполнимым почти всегда.)
     private static func clearlyBetter(_ candidate: Int, than current: Int) -> Bool {
-        candidate * 10 <= current * 6 && current - candidate >= 400
+        candidate * 10 <= current * 7 && current - candidate >= 150
     }
 
     /// «Отпечаток» сети: какие физические интерфейсы подняты и с какими адресами.
