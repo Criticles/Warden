@@ -131,14 +131,15 @@ final class DevEngine: ObservableObject {
         guard !bulkRunning else { return }
         measurementTask?.cancel()
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
-            // Повторный пинг: снимаем прошлый результат, иначе строка показывает старое
-            // значение и не видно, что замер идёт.
-            bulk[index].result = nil
+            // Повторный пинг: прошлое значение не стираем — на время замера строка
+            // показывает кружок, а если проба не удастся, старый пинг останется.
             bulk[index].note = nil
+            bulk[index].failed = false
             bulk[index].done = false
         } else {
             bulk.append(BulkRow(id: profile.id, name: profile.name,
-                                badge: profile.badge ?? profile.kind.title))
+                                badge: profile.badge ?? profile.kind.title,
+                                result: ProbeCache.result(for: profile.id)))
         }
         measurementTask = Task { [weak self] in
             guard let self else { return }
@@ -159,12 +160,48 @@ final class DevEngine: ObservableObject {
     /// Кэш НЕ трогаем — он хранит «последний известный живой» и им живёт счётчик;
     /// иначе обнуление сразу минус один сервер из «живых».
     func resetResults(for profiles: [Profile]) {
-        // Обнуляем только переданные строки и их кэш: замер начинается с чистого
-        // листа, чужие результаты не трогаем. Без очистки кэша строки мгновенно
-        // «воскресали» со старыми значениями — восстановление из ProbeCache.
-        let ids = Set(profiles.map(\.id))
-        bulk.removeAll { ids.contains($0.id) }
-        ProbeCache.remove(ids: profiles.map(\.id))
+        // Прежние результаты не стираем: пока идёт замер, строка показывает кружок
+        // (как при первом пинге), а если тест не успел/сорвался — старое значение
+        // остаётся на месте, с подписью «Пинг не удался». Кэш тоже не трогаем:
+        // его перезапишет только новый удачный замер.
+        for profile in profiles {
+            if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
+                bulk[index].done = false
+                bulk[index].failed = false
+                bulk[index].note = nil
+            } else {
+                bulk.append(BulkRow(id: profile.id, name: profile.name,
+                                    badge: profile.badge ?? profile.kind.title,
+                                    result: ProbeCache.result(for: profile.id),
+                                    note: nil, done: false))
+            }
+        }
+    }
+
+    /// Записать итог пробы в строку.
+    ///
+    /// Успех — обновляем результат и кэш. Провал — прошлый удачный результат НЕ стираем
+    /// (раньше строка становилась «Недоступен», хотя сервер просто не успели проверить),
+    /// а помечаем строку `failed`: в списке будет «Пинг не удался».
+    private func applyOutcome(_ result: ProbeResult?, at index: Int, profileID: UUID) {
+        if let result, result.ok {
+            bulk[index].result = result
+            bulk[index].failed = false
+            bulk[index].note = nil
+            ProbeCache.store(profileID, result: result)
+        } else {
+            bulk[index].failed = true
+            if bulk[index].result?.ok != true,
+               let cached = ProbeCache.result(for: profileID), cached.ok {
+                bulk[index].result = cached
+            }
+            if let error = result?.error, !error.isEmpty {
+                bulk[index].note = error
+            } else if bulk[index].note == nil {
+                bulk[index].note = "нет ответа"
+            }
+        }
+        bulk[index].done = true
     }
 
     /// Отмена с кнопки: прерываем задачу замера, её запросы и ядро.
@@ -175,9 +212,16 @@ final class DevEngine: ObservableObject {
         // Обрыв самой загрузки: без этого файл на 10 МБ доезжает до конца.
         Self.abortSpeedSession()
         // Кружок «идёт замер» снимается только результатом строки. При отмене:
-        // протестированные значения остаются как есть, а строки, до которых замер
-        // не дошёл, убираем совсем — на их месте снова кнопка «Пинг».
-        bulk.removeAll { !$0.done }
+        // недомеренные строки получают пометку «Пинг не удался», а прежний результат
+        // (если он был) остаётся на месте — не стираем его из-за прерванного теста.
+        for index in bulk.indices where !bulk[index].done {
+            if bulk[index].result == nil {
+                bulk[index].result = ProbeCache.result(for: bulk[index].id)
+            }
+            bulk[index].failed = true
+            bulk[index].note = ProbeResult.failed
+            bulk[index].done = true
+        }
         if !bulk.isEmpty { append("проверка отменена (кнопка «стоп»)") }
         bulkRunning = false
         speedRunning = nil
@@ -530,6 +574,9 @@ final class DevEngine: ObservableObject {
         var result: ProbeResult?
         var note: String?
         var done = false
+        /// Последняя попытка не удалась: прежний result (если был) сохраняем,
+        /// а в строке вместо «Недоступен» пишем «Пинг не удался».
+        var failed = false
     }
 
     @Published private(set) var bulk: [BulkRow] = []
@@ -554,7 +601,17 @@ final class DevEngine: ObservableObject {
         probing = true
         cancelRequested = false
         defer { bulkRunning = false; probing = false }
-        bulk = profiles.map { BulkRow(id: $0.id, name: $0.name, badge: $0.badge ?? $0.kind.title) }
+        // Прошлые результаты сохраняем: на время серии строка показывает кружок,
+        // а если замер не удался/прервался — старое значение не теряется.
+        let old = bulk
+        var next = old.filter { row in !profiles.contains(where: { $0.id == row.id }) }
+        for profile in profiles {
+            let previous = old.first(where: { $0.id == profile.id })
+            next.append(BulkRow(id: profile.id, name: profile.name,
+                                badge: profile.badge ?? profile.kind.title,
+                                result: previous?.result ?? ProbeCache.result(for: profile.id)))
+        }
+        bulk = next
 
         // Активный VPN: ядро приложения поднимается рядом с туннелем на своих портах, а его
         // сокеты привязаны к физической сети — замер идёт тем же кодом, что и без VPN, поэтому
@@ -567,9 +624,10 @@ final class DevEngine: ObservableObject {
             append("пинг при VPN: своё ядро в обход туннеля, серверов \(profiles.count)")
         }
 
-        // Xray — отдельное ядро, оно не мешает sing-box: поднимаем оба сразу и меряем
-        // XHTTP-серверы параллельно с остальными (в Throne PC Xray стартует в том же заходе).
-        let xrayPorts = startXrayPool(work)
+        // Xray — отдельное ядро, оно не мешает sing-box: без VPN поднимаем оба сразу и меряем
+        // XHTTP-серверы параллельно. При VPN своё ядро Xray не поднимаем: XHTTP из пула
+        // туннеля меряется через расширение (запасной путь по тегу), как в одиночном пинге.
+        let xrayPorts = viaTunnel ? [:] : startXrayPool(work)
         keepXray = !xrayPorts.isEmpty
         async let xrayProbe = probeXray(work, ports: xrayPorts)
         let rest = await measure(work)
@@ -577,7 +635,7 @@ final class DevEngine: ObservableObject {
         keepXray = false
 
         let plain = rest.filter { !Self.needsTransport($0) && $0.kind != .xray }
-        let xray = xrayLeft.filter { $0.kind == .xray }
+        let xray = viaTunnel ? [] : xrayLeft.filter { $0.kind == .xray }
         let turnable = rest.filter { Self.needsTransport($0) }
 
         await checkSequential(plain)
@@ -653,13 +711,7 @@ final class DevEngine: ObservableObject {
                 }
                 for await (id, result) in group {
                     guard let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
-                    if let result {
-                        bulk[row].result = result
-                        ProbeCache.store(id, result: result)
-                    } else {
-                        bulk[row].result = ProbeResult(ok: false, error: "нет ответа")
-                    }
-                    bulk[row].done = true
+                    applyOutcome(result, at: row, profileID: id)
                 }
             }
         }
@@ -717,13 +769,7 @@ final class DevEngine: ObservableObject {
             for await (id, result) in group {
                 measured.insert(id)
                 guard let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
-                if let result {
-                    bulk[row].result = result
-                    ProbeCache.store(id, result: result)
-                } else {
-                    bulk[row].result = ProbeResult(ok: false, error: "нет ответа")
-                }
-                bulk[row].done = true
+                applyOutcome(result, at: row, profileID: id)
             }
         }
         if !measured.isEmpty { append("xray: замерено \(measured.count)") }
@@ -789,18 +835,10 @@ final class DevEngine: ObservableObject {
             for await (id, result) in group {
                 measured.insert(id)
                 guard let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
-                if let result {
-                    bulk[row].result = result
-                    // Удачный замер — на диск: без этого результаты «Пинг всех»
-                    // жили только в памяти и пропадали при перезапуске приложения.
-                    ProbeCache.store(id, result: result)
-                } else {
-                    // Пробный вход не ответил за таймаут — сервер мёртв или сеть вялая.
-                    // Раньше здесь был дубль через Clash-задержку: мёртвый сервер
-                    // держал строку 13–18 секунд, а не 5, как положено.
-                    bulk[row].result = ProbeResult(ok: false, error: "нет ответа")
-                }
-                bulk[row].done = true
+                // Пробный вход не ответил за таймаут — сервер мёртв или сеть вялая.
+                // Прежний удачный замер не стираем: applyOutcome пометит строку
+                // «Пинг не удался», а не «Недоступен».
+                applyOutcome(result, at: row, profileID: id)
             }
         }
         }
@@ -825,8 +863,8 @@ final class DevEngine: ObservableObject {
             append("проверка: \(profile.name) [\(profile.kind.title)]")
             if limitTransport, Self.needsTransport(profile) {
                 if wireturnChecked >= 8 {
-                    bulk[index].note = "в серии пропущен: не больше 8 VK-авторизаций подряд"
-                    bulk[index].done = true
+                    applyOutcome(ProbeResult(ok: false, error: "в серии пропущен: не больше 8 VK-авторизаций подряд"),
+                                 at: index, profileID: profile.id)
                     append("пропуск: \(profile.name) — лимит капчи VK на серию")
                     continue
                 }
@@ -840,9 +878,8 @@ final class DevEngine: ObservableObject {
             // Замер задержки: транспорт Turnable поднимаем с одним пиром.
             start(profile: profile, probing: true)
             guard await waitListening() else {
-                bulk[index].note = lastError ?? "ядро не слушает \(socksAddress)"
-                bulk[index].result = ProbeResult(ok: false, error: lastError)
-                bulk[index].done = true
+                applyOutcome(ProbeResult(ok: false, error: lastError ?? "ядро не слушает \(socksAddress)"),
+                             at: index, profileID: profile.id)
                 stop()
                 continue
             }
@@ -870,11 +907,7 @@ final class DevEngine: ObservableObject {
                 result = await Probe.timed(port: probePort, timeout: attempt,
                                            addressOnly: endpointKind) ?? result
             }
-            bulk[index].result = result
-            bulk[index].done = true
-            // Успех — на диск: WireGuard-эндпоинты и WARP идут только этим путём,
-            // без записи в кэш их результаты пропадали при перезапуске приложения.
-            if result.ok { ProbeCache.store(profile.id, result: result) }
+            applyOutcome(result, at: index, profileID: profile.id)
             append("итог: \(profile.name) → \(result.summary)")
             stop()
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -905,12 +938,11 @@ final class DevEngine: ObservableObject {
         }
         if result.ok { ProbeCache.store(profile.id, result: result) }
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
-            bulk[index].result = result
-            bulk[index].done = true
+            applyOutcome(result, at: index, profileID: profile.id)
         } else {
             bulk.append(BulkRow(id: profile.id, name: profile.name,
-                                badge: profile.badge ?? profile.kind.title,
-                                result: result, note: nil, done: true))
+                                badge: profile.badge ?? profile.kind.title))
+            applyOutcome(result, at: bulk.count - 1, profileID: profile.id)
         }
         append("выход: \(profile.name) → \(result.summary)")
     }
@@ -974,20 +1006,20 @@ final class DevEngine: ObservableObject {
     /// Строка серии без результата, но с причиной: чтобы в списке не висела пустота.
     func markSkipped(_ profile: Profile, _ reason: String) {
         guard let index = bulk.firstIndex(where: { $0.id == profile.id }) else { return }
-        bulk[index].result = ProbeResult(ok: false, error: reason)
-        bulk[index].note = reason
-        bulk[index].done = true
+        // «Не измерено» — не «сервер мёртв»: прошлый удачный результат не стираем.
+        applyOutcome(ProbeResult(ok: false, error: reason), at: index, profileID: profile.id)
     }
 
     /// Отметить начало пробы из расширения: в строке появится кружок, как у своих серий.
     func markProbing(_ profile: Profile) {
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
-            bulk[index].result = nil
             bulk[index].done = false
+            bulk[index].failed = false
+            bulk[index].note = nil
         } else {
             bulk.append(BulkRow(id: profile.id, name: profile.name,
                                 badge: profile.badge ?? profile.kind.title,
-                                result: nil, note: nil, done: false))
+                                result: ProbeCache.result(for: profile.id)))
         }
     }
 
@@ -1031,16 +1063,12 @@ final class DevEngine: ObservableObject {
 
     /// Записать результат пробы в строку списка, создав её при необходимости.
     private func setBulk(_ profile: Profile, result: ProbeResult) {
-        // Удачный замер запоминаем на диск: после перезапуска приложения карточка
-        // сервера должна показывать страну, IP и пинг, а не только «подключено».
-        ProbeCache.store(profile.id, result: result)
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
-            bulk[index].result = result
-            bulk[index].done = true
+            applyOutcome(result, at: index, profileID: profile.id)
         } else {
             bulk.append(BulkRow(id: profile.id, name: profile.name,
-                                badge: profile.badge ?? profile.kind.title,
-                                result: result, note: nil, done: true))
+                                badge: profile.badge ?? profile.kind.title))
+            applyOutcome(result, at: bulk.count - 1, profileID: profile.id)
         }
     }
 

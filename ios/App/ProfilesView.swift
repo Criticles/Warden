@@ -16,6 +16,10 @@ struct ProfilesView: View {
     @State private var probeLine = ""
     /// Причина, по которой подключиться не удалось: показываем в карточке соединения.
     @State private var tunnelProblem: String?
+    /// Пока идёт серия «Пинг всех», порядок строк в режиме сортировки по пингу заморожен:
+    /// результаты приходят по одному, иначе список дёргался бы на каждом.
+    @State private var orderFrozen = false
+    @State private var frozenOrder: [UUID: Int] = [:]
     /// Один лист на экран: iOS 15 держит только последний `.sheet` из цепочки, остальные
     /// молча не открываются.
     private enum Sheet: Identifiable {
@@ -83,7 +87,7 @@ struct ProfilesView: View {
         for row in engine.bulk { map[row.id] = row }
         // Прошлые удачные замеры с диска: без них после перезапуска приложения
         // все строки снова показывают «Пинг», хотя серверы уже измерялись.
-        for profile in store.profiles where map[profile.id]?.result == nil {
+        for profile in store.profiles where map[profile.id] == nil {
             guard let cached = ProbeCache.result(for: profile.id) else { continue }
             map[profile.id] = DevEngine.BulkRow(id: profile.id, name: profile.name,
                                                 badge: profile.badge ?? profile.kind.title,
@@ -124,7 +128,13 @@ struct ProfilesView: View {
                 ($0.badge ?? $0.kind.title).localizedCaseInsensitiveCompare($1.badge ?? $1.kind.title) == .orderedAscending
             }
         case .ping:
-            ordered.sort { ping($0, map) < ping($1, map) }
+            if orderFrozen {
+                // Порядок снят на старте серии — не переставляем строки, пока результаты
+                // не придут все (иначе список прыгает на каждом новом пинге).
+                ordered.sort { (frozenOrder[$0.id] ?? Int.max) < (frozenOrder[$1.id] ?? Int.max) }
+            } else {
+                ordered.sort { ping($0, map) < ping($1, map) }
+            }
         case .country:
             ordered.sort { country($0, map) < country($1, map) }
         }
@@ -246,6 +256,16 @@ struct ProfilesView: View {
                 // Пока приложение спало, VPN мог подняться или упасть: уведомлений
                 // об этом не приходило, и карточка показывала устаревшее состояние.
                 tunnel.refreshNow()
+            }
+            .onChange(of: engine.bulkRunning) { running in
+                if !running {
+                    orderFrozen = false
+                    frozenOrder = [:]
+                }
+            }
+            .onChange(of: prefs.sortOrder) { _ in
+                orderFrozen = false
+                frozenOrder = [:]
             }
             .searchable(text: $query, prompt: "Сервер или протокол")
             .toolbar { toolbarContent }
@@ -1567,6 +1587,15 @@ struct ProfilesView: View {
 
     private func startSeries(_ targets: [Profile]) {
         guard !targets.isEmpty else { return }
+        // Прошлая серия ещё идёт (например, застряла) — гасим её как «стоп», чтобы
+        // не оставить строки без результата, и только потом начинаем новую.
+        if engine.bulkRunning { engine.cancelMeasurements() }
+        // Сортировка по пингу не должна дёргать список, пока серия идёт: фиксируем
+        // порядок строк сейчас и отпускаем, когда тест завершится.
+        if prefs.sortOrder == .ping, !orderFrozen {
+            frozenOrder = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($1.id, $0) })
+            orderFrozen = true
+        }
         // При поднятом VPN серию ведёт checkAll: пул туннеля меряется через Clash API
         // ядра расширения (без подъёма своего ядра и без трогания активного соединения),
         // остальные серверы — старыми путями. Раньше здесь был ранний выход
@@ -1667,6 +1696,19 @@ struct ServerRow: View {
     private var checking: Bool { bulk != nil && bulk?.done == false }
     private var millis: Int? { result?.ok == true ? result?.millis : nil }
 
+    /// Что показать в третьей строке по итогу последней попытки: страна при успехе,
+    /// «Пинг не удался» при сорвавшейся/незавершённой пробе, иначе «Недоступен».
+    /// Успех без страны (Clash API отдаёт только миллисекунды) строку не рисует.
+    private var statusText: String? {
+        guard let bulk, bulk.done else { return nil }
+        if bulk.failed { return ProbeResult.failed }
+        guard let result = bulk.result else { return nil }
+        if result.ok { return result.countryLine }
+        return result.error == ProbeResult.failed ? ProbeResult.failed : ProbeResult.unavailable
+    }
+
+    private var statusOk: Bool { bulk?.failed != true && result?.ok == true }
+
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 5) {
@@ -1686,13 +1728,12 @@ struct ServerRow: View {
                     }
                 }
 
-                // Третья строка появляется только по результатам пинга: флаг и страна.
-                // Успешный замер без страны (Clash API отдаёт только миллисекунды) не
-                // должен подписываться «Недоступен» — тогда просто не показываем строку.
-                if let result, !result.ok || result.countryLine != nil {
-                    Text(result.countryLine ?? ProbeResult.unavailable)
+                // Третья строка — итог последней попытки: страна при успехе, «Пинг не удался»
+                // при сорвавшемся замере (прежний пинг остаётся в плашке) или «Недоступен».
+                if let line = statusText {
+                    Text(line)
                         .font(.caption2.weight(.medium))
-                        .foregroundColor(result.ok ? .secondary : .red)
+                        .foregroundColor(statusOk ? .secondary : .red)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
