@@ -331,12 +331,9 @@ enum ConfigBuilder {
 
     /// Что sing-box может держать в одном конфиге. Остальное — свои ядра (Xray, Turnable)
     /// или цепочка, которую собирает отдельный сборщик.
-    /// WireTurn/Turnable-с-ключами теперь тоже в пуле: это WG-эндпоинт поверх локального
-    /// транспорта Turnable, его можно класть в общий конфиг туннеля рядом с другими серверами.
     static let poolableKinds: Set<ProfileKind> = [.vless, .vmess, .trojan, .shadowsocks, .tuic,
                                                   .hysteria2, .mieru, .masterdns,
-                                                  .wireguard, .amneziawg, .custom,
-                                                  .wireturn, .turnable]
+                                                  .wireguard, .amneziawg, .custom]
 
     /// Конфиг системного VPN с пулом серверов и селектором `proxy`.
     ///
@@ -866,19 +863,6 @@ enum ConfigBuilder {
                 producedEndpoint = true
                 // Endpoint можно назвать в route.rules[].outbound — значит, у него тоже может
                 // быть свой пробный вход, и все WireGuard-серверы меряются разом с остальными.
-                probeable.append((profile.id, tag))
-            case .wireturn, .turnable:
-                // WireTurn/Turnable-с-ключами — это WG-эндпоинт поверх локального транспорта
-                // Turnable (127.0.0.1:9000). Раньше такой профиль выпадал из живого конфига
-                // (default: continue), и сборка туннеля падала с «профиль не попал в общий
-                // конфиг» — UI показывал «системный туннель для этого типа не собирается».
-                // Теперь кладём тот же endpoint, что и в одиночном конфиге, но с тегом пула:
-                // селектор, сторож и пинг видят его как обычный сервер.
-                guard ConfigBuilder.hasWireGuard(profile.payload),
-                      let endpoint = try? wireturnEndpoint(payload: profile.payload, tag: tag, mtu: wireturnMTU)
-                else { continue }
-                endpoints.append(endpoint)
-                producedEndpoint = true
                 probeable.append((profile.id, tag))
             case .custom:
                 // «JSON подписки» — это готовый кусок конфига панели: у WG там endpoint,
@@ -1677,37 +1661,6 @@ enum ConfigBuilder {
             endpoint["amnezia_wg"] = amnezia
         }
         return endpoint
-    }
-
-    /// WireTurn/Turnable: WG-эндпоинт из payload с указанным тегом (для buildLive).
-    /// Отличается от wireturnConfig тем, что возвращает только endpoint, а не весь конфиг.
-    private static func wireturnEndpoint(payload: String, tag: String, mtu override: Int?) throws -> [String: Any] {
-        guard let data = payload.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data),
-              let parsed = object as? [String: Any],
-              let wg = parsed["wg"] as? [String: Any]
-        else { throw BuildError.badPayload("wireturn JSON") }
-
-        let endpoint = (wg["endpoint"] as? String) ?? "127.0.0.1:\(wireturnPort)"
-        let parts = endpoint.split(separator: ":")
-        let host = parts.count > 0 ? String(parts[0]) : "127.0.0.1"
-        let port = parts.count > 1 ? (Int(parts[1]) ?? wireturnPort) : wireturnPort
-
-        let addresses = (wg["address"] as? String ?? "")
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-
-        return wireguardEndpoint(
-            tag: tag,
-            privateKey: wg["privateKey"] as? String ?? "",
-            publicKey: wg["publicKey"] as? String ?? "",
-            addresses: addresses,
-            mtu: override ?? Int(wg["mtu"] as? String ?? "") ?? 1280,
-            keepAlive: Int(wg["persistentKeepalive"] as? String ?? "") ?? 25,
-            peerHost: host,
-            peerPort: port
-        )
     }
 
     /// wireturn: WG-эндпоинт смотрит в локальный порт Turnable (в подписке это `127.0.0.1:9000`).
