@@ -21,15 +21,19 @@ struct ProbeResult {
     /// не признан мёртвым — прежний результат сохраняем, а в строке пишем эту подпись.
     static let failed = "Пинг не удался"
 
-    /// Третья строка строки списка: флаг и страна по-русски (без адреса — он в «Сведениях»).
-    /// nil — значит провал, тогда показываем `ProbeResult.unavailable`.
-    var countryLine: String? {
-        guard ok else { return nil }
-        return Probe.countryName(code: countryCode, fallback: country)
-    }
-
     /// Третья строка строки списка: флаг, страна по-русски и выходной IP.
-    /// nil — значит провал, тогда показываем `ProbeResult.unavailable`.
+    /// nil — значит провал или данных нет.
+    var exitLine: String? {
+        guard ok else { return nil }
+        var parts: [String] = []
+        if let name = Probe.countryName(code: countryCode, fallback: country) {
+            parts.append(name)
+        }
+        if let ip, !ip.isEmpty {
+            parts.append(ip)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 
     /// «🇫🇮 FI · 186 мс» — для строки списка: страна кодом, чтобы всё влезало в одну строку.
 

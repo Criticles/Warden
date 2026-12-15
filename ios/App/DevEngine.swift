@@ -131,16 +131,18 @@ final class DevEngine: ObservableObject {
         guard !bulkRunning else { return }
         measurementTask?.cancel()
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
-            // Повторный пинг: прошлое значение не стираем — на время замера строка
-            // показывает кружок, а если проба не удастся, старый пинг останется.
+            // Повторный пинг: старый результат стираем — на время замера в строке
+            // только кружок, а провал даст «Пинг не удался» без старого числа.
+            bulk[index].result = nil
             bulk[index].note = nil
             bulk[index].failed = false
             bulk[index].done = false
         } else {
             bulk.append(BulkRow(id: profile.id, name: profile.name,
                                 badge: profile.badge ?? profile.kind.title,
-                                result: ProbeCache.result(for: profile.id)))
+                                result: nil))
         }
+        ProbeCache.remove(ids: [profile.id])
         measurementTask = Task { [weak self] in
             guard let self else { return }
             let owned = !self.bulkRunning
@@ -156,33 +158,32 @@ final class DevEngine: ObservableObject {
         }
     }
 
-    /// Сброс результатов перед новой серией: строки снова с кнопкой «Пинг».
-    /// Кэш НЕ трогаем — он хранит «последний известный живой» и им живёт счётчик;
-    /// иначе обнуление сразу минус один сервер из «живых».
+    /// Сброс результатов перед новой серией: старые пинги стираем.
+    /// Раньше прошлый результат прятался за кружком, а при срыве возвращался —
+    /// и строка показывала разом «Пинг не удался» и старый пинг. Теперь на время
+    /// замера в строке только кружок; «Пинг не удался» — если пинга нет вовсе.
     func resetResults(for profiles: [Profile]) {
-        // Прежние результаты не стираем: пока идёт замер, строка показывает кружок
-        // (как при первом пинге), а если тест не успел/сорвался — старое значение
-        // остаётся на месте, с подписью «Пинг не удался». Кэш тоже не трогаем:
-        // его перезапишет только новый удачный замер.
         for profile in profiles {
             if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
+                bulk[index].result = nil
                 bulk[index].done = false
                 bulk[index].failed = false
                 bulk[index].note = nil
             } else {
                 bulk.append(BulkRow(id: profile.id, name: profile.name,
                                     badge: profile.badge ?? profile.kind.title,
-                                    result: ProbeCache.result(for: profile.id),
-                                    note: nil, done: false))
+                                    result: nil, note: nil, done: false))
             }
         }
+        // И кэш на диске: иначе старые цифры вернулись бы в список после перезапуска.
+        ProbeCache.remove(ids: profiles.map { $0.id })
     }
 
     /// Записать итог пробы в строку.
     ///
-    /// Успех — обновляем результат и кэш. Провал — прошлый удачный результат НЕ стираем
-    /// (раньше строка становилась «Недоступен», хотя сервер просто не успели проверить),
-    /// а помечаем строку `failed`: в списке будет «Пинг не удался».
+    /// Успех — обновляем результат и кэш. Провал — строка остаётся без пинга
+    /// (старый стёрт на старте теста) и получает «Пинг не удался»; в плашке тогда
+    /// кнопка «Пинг», а не старое число.
     private func applyOutcome(_ result: ProbeResult?, at index: Int, profileID: UUID) {
         if let result, result.ok {
             bulk[index].result = result
@@ -190,11 +191,8 @@ final class DevEngine: ObservableObject {
             bulk[index].note = nil
             ProbeCache.store(profileID, result: result)
         } else {
+            bulk[index].result = nil
             bulk[index].failed = true
-            if bulk[index].result?.ok != true,
-               let cached = ProbeCache.result(for: profileID), cached.ok {
-                bulk[index].result = cached
-            }
             if let error = result?.error, !error.isEmpty {
                 bulk[index].note = error
             } else if bulk[index].note == nil {
@@ -211,13 +209,10 @@ final class DevEngine: ObservableObject {
         measurementTask = nil
         // Обрыв самой загрузки: без этого файл на 10 МБ доезжает до конца.
         Self.abortSpeedSession()
-        // Кружок «идёт замер» снимается только результатом строки. При отмене:
-        // недомеренные строки получают пометку «Пинг не удался», а прежний результат
-        // (если он был) остаётся на месте — не стираем его из-за прерванного теста.
+        // Отмена с кнопки: недомеренные строки остаются без пинга и получают
+        // «Пинг не удался» — старые результаты стёрты на старте серии.
         for index in bulk.indices where !bulk[index].done {
-            if bulk[index].result == nil {
-                bulk[index].result = ProbeCache.result(for: bulk[index].id)
-            }
+            bulk[index].result = nil
             bulk[index].failed = true
             bulk[index].note = ProbeResult.failed
             bulk[index].done = true
@@ -1021,14 +1016,16 @@ final class DevEngine: ObservableObject {
     /// Отметить начало пробы из расширения: в строке появится кружок, как у своих серий.
     func markProbing(_ profile: Profile) {
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
+            bulk[index].result = nil
             bulk[index].done = false
             bulk[index].failed = false
             bulk[index].note = nil
         } else {
             bulk.append(BulkRow(id: profile.id, name: profile.name,
                                 badge: profile.badge ?? profile.kind.title,
-                                result: ProbeCache.result(for: profile.id)))
+                                result: nil))
         }
+        ProbeCache.remove(ids: [profile.id])
     }
 
     /// Замер скорости при поднятом туннеле: трафик приложения уже идёт через него,

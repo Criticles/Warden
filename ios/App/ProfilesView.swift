@@ -16,10 +16,10 @@ struct ProfilesView: View {
     @State private var probeLine = ""
     /// Причина, по которой подключиться не удалось: показываем в карточке соединения.
     @State private var tunnelProblem: String?
-    /// Пока идёт серия «Пинг всех», порядок строк в режиме сортировки по пингу заморожен:
-    /// результаты приходят по одному, иначе список дёргался бы на каждом.
-    @State private var orderFrozen = false
-    @State private var frozenOrder: [UUID: Int] = [:]
+    /// Якорь сортировки по пингу: место строки до старта её замера. Пока строка
+    /// в тесте, она держится по якорю (кружок вместо числа, не прыгает вниз);
+    /// результат пришёл — сортируется по новому пингу.
+    @State private var placeAnchor: [UUID: Int] = [:]
     /// Один лист на экран: iOS 15 держит только последний `.sheet` из цепочки, остальные
     /// молча не открываются.
     private enum Sheet: Identifiable {
@@ -128,13 +128,9 @@ struct ProfilesView: View {
                 ($0.badge ?? $0.kind.title).localizedCaseInsensitiveCompare($1.badge ?? $1.kind.title) == .orderedAscending
             }
         case .ping:
-            if orderFrozen {
-                // Порядок снят на старте серии — не переставляем строки, пока результаты
-                // не придут все (иначе список прыгает на каждом новом пинге).
-                ordered.sort { (frozenOrder[$0.id] ?? Int.max) < (frozenOrder[$1.id] ?? Int.max) }
-            } else {
-                ordered.sort { ping($0, map) < ping($1, map) }
-            }
+            // Автосортировка: строка в замере держит прежнее место (кружок вместо
+            // числа), результат пришёл — встаёт на своё место по новому пингу.
+            ordered.sort { ping($0, map) < ping($1, map) }
         case .country:
             ordered.sort { country($0, map) < country($1, map) }
         }
@@ -166,11 +162,11 @@ struct ProfilesView: View {
         let map = rowsByID
         var count = 0
         for profile in visible {
-            let row = map[profile.id]
-            if row?.result?.ok == true { count += 1; continue }
-            // Строка обнулена под замер — сервер ещё не «умер»: считаем по
-            // последнему успешному замеру из кэша, как до нажатия «Пинг».
-            if row?.result == nil, ProbeCache.result(for: profile.id)?.ok == true { count += 1 }
+            // Считаем по свежему замеру: строка есть — смотрим только её результат
+            // (старые пинги стёрты на старте теста, провал — не активен). Раньше
+            // при провале подставлялся прошлый удачный результат, и счётчик не менялся.
+            guard let row = map[profile.id] else { continue }
+            if row.failed != true, row.result?.ok == true { count += 1 }
         }
         return count
     }
@@ -257,15 +253,8 @@ struct ProfilesView: View {
                 // об этом не приходило, и карточка показывала устаревшее состояние.
                 tunnel.refreshNow()
             }
-            .onChange(of: engine.bulkRunning) { running in
-                if !running {
-                    orderFrozen = false
-                    frozenOrder = [:]
-                }
-            }
             .onChange(of: prefs.sortOrder) { _ in
-                orderFrozen = false
-                frozenOrder = [:]
+                placeAnchor = [:]
             }
             .searchable(text: $query, prompt: "Сервер или протокол")
             .toolbar { toolbarContent }
@@ -1029,7 +1018,21 @@ struct ProfilesView: View {
     // MARK: - Действия
 
     private func ping(_ profile: Profile, _ map: [UUID: DevEngine.BulkRow]) -> Int {
-        map[profile.id]?.result?.millis ?? Int.max
+        if let row = map[profile.id] {
+            if !row.done {
+                // Идёт замер: держим прежнее место, пока не появится результат.
+                return placeAnchor[profile.id] ?? Int.max
+            }
+            if row.failed { return Int.max }
+            return row.result?.millis ?? Int.max
+        }
+        return Int.max
+    }
+
+    /// Запомнить место строки перед замером: пока результат не пришёл, сортировка
+    /// по пингу держит её на этом месте (раньше строка прыгала вниз на старте теста).
+    private func rememberPlace(_ profile: Profile) {
+        placeAnchor[profile.id] = rowsByID[profile.id]?.result?.millis ?? Int.max
     }
 
     private func country(_ profile: Profile, _ map: [UUID: DevEngine.BulkRow]) -> String {
@@ -1188,6 +1191,8 @@ struct ProfilesView: View {
     /// Пинг через расширение: у каждого сервера свой пробный вход внутри туннеля,
     /// поэтому замер идёт именно через этот сервер, а не через активный.
     private func tunnelPing(_ profile: Profile) async {
+        // Пока идёт замер, строка держит прежнее место в сортировке по пингу.
+        rememberPlace(profile)
         // XHTTP-профиль не имеет тега sing-box: меряем через http-вход Xray в
         // расширении (8892) — он отдаёт выходной IP и страну, как обычная проба.
         if tunnel.isConnected, profile.kind == .xray,
@@ -1245,6 +1250,7 @@ struct ProfilesView: View {
             probeLine = "туннель поднимается — дождитесь «Подключено»"
             return
         }
+        rememberPlace(profile)
         if tunnel.isConnected {
             // Через пробный вход туннеля — замер идёт тем путём, которым ты
             // реально пользуешься. Прямой TCP на адрес сервера врёт: CDN-фронтинг
@@ -1601,12 +1607,10 @@ struct ProfilesView: View {
         // Прошлая серия ещё идёт (например, застряла) — гасим её как «стоп», чтобы
         // не оставить строки без результата, и только потом начинаем новую.
         if engine.bulkRunning { engine.cancelMeasurements() }
-        // Сортировка по пингу не должна дёргать список, пока серия идёт: фиксируем
-        // порядок строк сейчас и отпускаем, когда тест завершится.
-        if prefs.sortOrder == .ping, !orderFrozen {
-            frozenOrder = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($1.id, $0) })
-            orderFrozen = true
-        }
+        // Сортировка по пингу автоматическая (результат пришёл — строка переехала),
+        // но строки, которые ещё в тесте, держатся на прежних местах: запоминаем их
+        // прежние пинги и показываем кружок вместо числа.
+        for profile in targets { rememberPlace(profile) }
         // При поднятом VPN серию ведёт checkAll: пул туннеля меряется через Clash API
         // ядра расширения (без подъёма своего ядра и без трогания активного соединения),
         // остальные серверы — старыми путями. Раньше здесь был ранний выход
@@ -1714,7 +1718,7 @@ struct ServerRow: View {
         guard let bulk, bulk.done else { return nil }
         if bulk.failed { return ProbeResult.failed }
         guard let result = bulk.result else { return nil }
-        if result.ok { return result.countryLine }
+        if result.ok { return result.exitLine }
         return result.error == ProbeResult.failed ? ProbeResult.failed : ProbeResult.unavailable
     }
 
