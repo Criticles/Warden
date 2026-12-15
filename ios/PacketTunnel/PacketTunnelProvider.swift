@@ -309,36 +309,120 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             TunnelLog.write("сторож: нет кандидатов (все в карантине или список пуст)")
             return nil
         }
+        let transportTag = meta.transportTag
         for candidate in pool {
             let cname = meta.names[candidate] ?? candidate
-            guard let ms = await Self.measure(candidate), ms <= Self.maxAcceptableMs else {
+            let isTransport = candidate == transportTag
+            if isTransport {
+                // Turnable держим лениво: 9000 свободен, пока он не нужен. Поднимаем
+                // перед проверкой. Не встал (порт занят пингом приложения?) — не
+                // вина сервера, просто пропускаем в этом заходе, без карантина.
+                guard Self.startTurnableLazily() else {
+                    TunnelLog.write("сторож: Turnable «\(cname)» не поднялся — пропускаю в этот раз")
+                    continue
+                }
+            }
+            let ms = isTransport
+                ? await Self.measureTransport(candidate)
+                : await Self.measure(candidate)
+            guard let ms, ms <= Self.maxAcceptableMs else {
                 // Провал кандидата — только в журнал: баннер на каждый мёртвый
                 // сервер превращает перебор в спам.
+                if isTransport { Self.stopTurnableIfRunning() }
                 Self.quarantineBad(candidate)
                 TunnelLog.write("сторож: кандидат «\(cname)» не отвечает через ядро — пропускаю")
                 continue
             }
             if let degradedMs, !Self.clearlyBetter(ms, than: degradedMs) {
+                if isTransport { Self.stopTurnableIfRunning() }
                 TunnelLog.write("сторож: «\(cname)» \(ms) мс — не настолько лучше текущего (\(degradedMs) мс), пропускаю")
                 continue
             }
-            guard await ClashApi.select(tag: candidate, in: meta.selector) else { continue }
+            guard await ClashApi.select(tag: candidate, in: meta.selector) else {
+                if isTransport { Self.stopTurnableIfRunning() }
+                continue
+            }
             // Даём переключению устояться и проверяем уже выбранный сервер заново.
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if let again = await Self.measure(candidate), again <= Self.maxAcceptableMs {
+            let again = isTransport
+                ? await Self.measureTransport(candidate, deadlineSeconds: 15)
+                : await Self.measure(candidate)
+            if let again, again <= Self.maxAcceptableMs {
                 Self.quarantineGood(candidate)
                 if currentDead { Self.markDead(current) }
                 _ = await ClashApi.closeConnections(on: current)
+                // Ушли с Turnable на обычный сервер — гасим транспорт, 9000 снова
+                // свободен для пинга Turnable из приложения.
+                if !isTransport, current == transportTag { Self.stopTurnableIfRunning() }
                 TunnelLog.write("сторож: «\(cname)» подтверждён после переключения — \(again) мс")
                 return (meta.names[current] ?? current, cname)
             }
             Self.quarantineBad(candidate)
             TunnelLog.write("сторож: «\(cname)» не прошёл проверку после переключения — откат, карантин")
             _ = await ClashApi.select(tag: current, in: meta.selector)
+            if isTransport { Self.stopTurnableIfRunning() }
         }
         // Никто не подошёл — выбор остаётся прежним.
         _ = await ClashApi.select(tag: current, in: meta.selector)
         return nil
+    }
+
+    // MARK: - Turnable: ленивый транспорт на 9000
+
+    /// Поднять Turnable по требованию. Пока выбран обычный сервер, порт 9000 свободен
+    /// (его занимает приложение, когда пингует Turnable), а транспорт поднимается только
+    /// здесь — сторожем перед проверкой/переключением на этого кандидата. VK-авторизация
+    /// и SRTP занимают секунды, зато это происходит только когда основной сервер в БС.
+    @discardableResult
+    private static func startTurnableLazily() -> Bool {
+        guard let meta = TunnelMeta.read(), let json = meta.turnableConfig, !json.isEmpty else {
+            TunnelLog.write("turnable: нет конфига транспорта в мете")
+            return false
+        }
+        if LibboxTurnableIsRunning() { return true }
+        var setupError: NSError?
+        let basePath = Shared.containerURL?.path
+            ?? FileManager.default.temporaryDirectory.path
+        guard LibboxTurnableSetup(basePath, false, &setupError) else {
+            TunnelLog.write("turnable: setup не удался — " + (setupError?.localizedDescription ?? "?"))
+            return false
+        }
+        var startError: NSError?
+        guard LibboxTurnableStart(json, "127.0.0.1:9000", &startError) else {
+            TunnelLog.write("turnable: старт по требованию не удался — "
+                + (startError?.localizedDescription ?? "?"))
+            return false
+        }
+        TunnelLog.write("turnable: транспорт поднят по требованию (127.0.0.1:9000)")
+        return true
+    }
+
+    /// Погасить Turnable, если он поднят (освобождаем 9000 для пинга Turnable приложением).
+    private static func stopTurnableIfRunning() {
+        guard LibboxTurnableIsRunning() else { return }
+        var error: NSError?
+        if LibboxTurnableStop(&error) {
+            TunnelLog.write("turnable: транспорт остановлен — 9000 свободен")
+        } else {
+            TunnelLog.write("turnable: ошибка остановки — " + (error?.localizedDescription ?? "?"))
+        }
+    }
+
+    /// Замер ленивого транспорта: после старта VK-авторизация и SRTP занимают секунды,
+    /// поэтому пробуем до дедлайна, а не 2 попытки, как у обычного сервера.
+    private static func measureTransport(_ tag: String, deadlineSeconds: Double = 30) async -> Int? {
+        let deadline = Date().addingTimeInterval(deadlineSeconds)
+        while true {
+            if let port = TunnelMeta.read()?.ports[tag] {
+                if let result = await Probe.timed(port: port, timeout: 7), result.ok, let ms = result.millis {
+                    return ms
+                }
+            } else if let ms = await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000) {
+                return ms
+            }
+            if Date() >= deadline { return nil }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+        }
     }
 
     // MARK: - Качество и карантин серверов
@@ -800,7 +884,20 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
                 for tag in order {
                     guard let since = pending[tag],
                           Date().timeIntervalSince(since) >= TimeInterval(meta.failoverRecheck) else { continue }
-                    let alive = await Self.isAlive(tag: tag, meta: meta)
+                    let alive: Bool
+                    if tag == meta.transportTag {
+                        // Транспорт ленивый: поднимаем только чтобы проверить, и сразу
+                        // гасим — 9000 остаётся свободным. Кнопка «вернуться» поднимет
+                        // его заново сама (команда switch).
+                        if Self.startTurnableLazily() {
+                            alive = await Self.measureTransport(tag, deadlineSeconds: 25) != nil
+                        } else {
+                            alive = false
+                        }
+                        Self.stopTurnableIfRunning()
+                    } else {
+                        alive = await Self.isAlive(tag: tag, meta: meta)
+                    }
                     var returned = false
                     Self.deadLock.lock()
                     if alive {
@@ -924,6 +1021,13 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
             let selector = object["selector"] as? String
                 ?? TunnelMeta.read()?.selector ?? "proxy"
             let previous = await ClashApi.selected(in: selector)
+            // Переключаемся на Turnable (кнопка «вернуться» из уведомления и т.п.) —
+            // транспорт поднимаем по требованию: 9000 держим свободным, пока он не нужен.
+            if let meta = TunnelMeta.read(), tag == meta.transportTag {
+                if !Self.startTurnableLazily() {
+                    TunnelLog.write("переключение: Turnable не поднялся — 9000 занят?")
+                }
+            }
             var ok = await ClashApi.select(tag: tag, in: selector)
             // Проверяем результат, а не только код ответа: селектор может
             // ответить 200 и оставить прежний выбор, если тега в нём нет.
@@ -941,6 +1045,10 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
                 if closed > 0 {
                     TunnelLog.write("переключение: закрыто \(closed) соединений на \(previous)")
                 }
+            }
+            // Ушли с Turnable на обычный сервер — гасим транспорт, 9000 свободен.
+            if ok, let meta = TunnelMeta.read(), tag != meta.transportTag {
+                Self.stopTurnableIfRunning()
             }
             return ok ? Self.json(["ok": true])
                       : Self.json(["ok": false, "error": "селектор \(selector) не принял \(tag)"])
@@ -1196,18 +1304,27 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
         }
         // Turnable-транспорт до ядра: wireguard-эндпоинт конфига смотрит на
         // 127.0.0.1:9000, и без него подключение WireTurn-профиля молча не живёт.
+        // Но держим 9000 занятым только когда он реально нужен (выбран этот транспорт):
+        // при обычном сервере порт свободен для пинга Turnable из приложения, а
+        // транспорт поднимется по требованию — сторожем перед проверкой кандидата
+        // или при переключении на него.
         if let meta = TunnelMeta.read(), let turnableJSON = meta.turnableConfig,
            !turnableJSON.isEmpty {
             var setupError: NSError?
             let basePath = Shared.containerURL?.path
                 ?? FileManager.default.temporaryDirectory.path
             if LibboxTurnableSetup(basePath, false, &setupError) {
-                var startError: NSError?
-                if LibboxTurnableStart(turnableJSON, "127.0.0.1:9000", &startError) {
-                    TunnelLog.write("turnable: транспорт поднят в расширении (127.0.0.1:9000)")
+                if let transportTag = meta.transportTag,
+                   meta.tags[meta.selectedID] == transportTag {
+                    var startError: NSError?
+                    if LibboxTurnableStart(turnableJSON, "127.0.0.1:9000", &startError) {
+                        TunnelLog.write("turnable: транспорт поднят в расширении (127.0.0.1:9000)")
+                    } else {
+                        TunnelLog.write("turnable: старт не удался — "
+                            + (startError?.localizedDescription ?? "?"))
+                    }
                 } else {
-                    TunnelLog.write("turnable: старт не удался — "
-                        + (startError?.localizedDescription ?? "?"))
+                    TunnelLog.write("turnable: отложен — 9000 свободен (активен обычный сервер)")
                 }
             } else {
                 TunnelLog.write("turnable: setup не удался — "

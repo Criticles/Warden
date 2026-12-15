@@ -1124,7 +1124,10 @@ struct ProfilesView: View {
         // XHTTP-сервер больше не исключение: prepare включает его в пул как
         // socks-outbound на Xray-helper расширения (как в Throne), поэтому путь
         // тот же, что и для обычных серверов.
-        if tunnel.isConnected, let tag = TunnelMeta.read()?.tags[profile.id.uuidString] {
+        // Turnable в живом туннеле — не селектором: его транспорт поднимается только при
+        // выбранном Turnable, поэтому пересборка (ниже) поднимет его сама.
+        if tunnel.isConnected, !DevEngine.needsTransport(profile),
+           let tag = TunnelMeta.read()?.tags[profile.id.uuidString] {
             if await tunnel.switchServer(tag: tag) { return true }
         }
         guard let config = TunnelSetup.prepare(selected: profile, store: store, rules: rules,
@@ -1202,20 +1205,25 @@ struct ProfilesView: View {
         // туннелем: runCheck поднимает его на сдвинутых портах (probeShift=1000) и
         // привязывает сокеты к физическому интерфейсу, то есть замер идёт мимо VPN,
         // как без него, а активное соединение туннеля не рвётся.
-        if TunnelMeta.read()?.tags[profile.id.uuidString] == nil,
-           DevEngine.needsTransport(profile) {
-            // Порт 9000 у транспорта один. Если в пуле туннеля сейчас есть Turnable,
-            // расширение уже держит 9000 — своё ядро с Turnable упадёт с «bind: address
-            // already in use». Не сыпем ошибкой старта, а честно говорим, что при VPN
-            // этот транспорт не меряем. Если 9000 свободен — меряем своим ядром.
-            if tunnel.isConnected,
-               let json = TunnelMeta.read()?.turnableConfig, !json.isEmpty {
-                engine.applyProbe(ProbeResult(ok: false, error: "при VPN не измеряется — отключите VPN"),
-                                  for: profile)
+        if DevEngine.needsTransport(profile) {
+            let meta = TunnelMeta.read()
+            let tag = meta?.tags[profile.id.uuidString]
+            let selectedTag = meta?.tags[meta?.selectedID ?? ""]
+            // Транспорт теперь ленивый: 9000 занят расширением только когда выбран
+            // сам Turnable. Если активен обычный сервер — меряем своим ядром, как без
+            // VPN. Если туннель на Turnable и у профиля есть тег — меряем через его
+            // пробный вход (путь ниже). Если туннель на другом Turnable — 9000 занят.
+            if tunnel.isConnected, let meta, meta.transportTag != nil,
+               selectedTag == meta.transportTag {
+                if tag == nil {
+                    engine.applyProbe(ProbeResult(ok: false, error: "при VPN не измеряется — отключите VPN"),
+                                      for: profile)
+                    return
+                }
             } else {
                 engine.runCheck(profile: profile)
+                return
             }
-            return
         }
         // Сервера нет в пуле туннеля (там только выбранный и «Приоритет»): раньше
         // здесь была ошибка «пересоберите туннель», хотя пересборка пул не расширяет.
@@ -1316,7 +1324,10 @@ struct ProfilesView: View {
     /// Переключение выхода в живом туннеле через селектор — без перезапуска VPN.
     private func switchExit(to profile: Profile) async {
         let meta = TunnelMeta.read()
-        if let tag = meta?.tags[profile.id.uuidString],
+        // Turnable тапнули — не селектором: транспорт поднимается только при выбранном
+        // Turnable (ленивый, 9000 свободен при обычном сервере), поэтому идём путём
+        // пересборки туннеля, где startService его поднимет.
+        if !DevEngine.needsTransport(profile), let tag = meta?.tags[profile.id.uuidString],
            await tunnel.switchServer(tag: tag, selector: meta?.selector) {
             // Запоминаем выбор: сторож считает этот сервер «своим» и вернётся на него.
             if var updated = meta {

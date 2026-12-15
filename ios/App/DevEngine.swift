@@ -638,14 +638,22 @@ final class DevEngine: ObservableObject {
         let xray = viaTunnel ? [] : xrayLeft.filter { $0.kind == .xray }
         let turnable = rest.filter { Self.needsTransport($0) }
 
+        // Turnable при VPN: транспорт в расширении теперь ленивый — порт 9000 занят
+        // только когда выбран сам Turnable. Если активен обычный сервер, меряем Turnable
+        // своим ядром, как без VPN; если туннель стоит на Turnable (9000 его), своим
+        // ядром не встанем — пропускаем, запасной путь по тегу ниже измерит активный.
+        let metaNow = TunnelMeta.read()
+        let selectedTagNow = metaNow?.tags[metaNow?.selectedID ?? ""]
+        let transportRaised = viaTunnel && metaNow?.transportTag != nil
+            && selectedTagNow == metaNow?.transportTag
         await checkSequential(plain)
         await checkSequential(xray)
-        if !viaTunnel {
+        if !transportRaised {
             await checkSequential(turnable, limitTransport: true)
         }
-        // При VPN транспорт своим ядром не поднимаем: 9000 уже держит расширение,
-        // если транспорт есть в пуле туннеля. Кого можно — измерит запасной путь
-        // через Clash API по тегу ниже; остальным он же поставит пометку «не измерено».
+        // Если туннель стоит на Turnable и 9000 занят его транспортом, своего ядра
+        // не поднимаем: активный Turnable измерит запасной путь по тегу ниже, а
+        // остальным он же поставит пометку «не измерено».
 
         // Запасной путь при VPN: если ядро приложения не поднялось и сервер остался без
         // результата, пул туннеля меряем через Clash API расширения, остальным честно

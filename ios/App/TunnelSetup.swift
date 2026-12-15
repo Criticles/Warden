@@ -43,9 +43,11 @@ enum TunnelSetup {
         }
         // Turnable/WireTurn — один транспорт на устройство: локальный порт 127.0.0.1:9000
         // занимает только один kernel-конфиг. В пул берём ровно один транспорт — выбранный
-        // или первый из «Приоритета» — а расширение поднимает его всегда, даже когда выбран
-        // обычный сервер. Тогда сторож и селектор видят Turnable как обычный сервер пула;
-        // второй транспорт смотрел бы в тот же порт с чужими ключами и был бы вечно мёртв.
+        // или первый из «Приоритета» — и расширение поднимает его лениво: пока выбран
+        // обычный сервер, 9000 свободен (приложение пингует Turnable своим ядром), а
+        // транспорт поднимается, когда сторож идёт на этого кандидата или выбран Turnable.
+        // Тогда сторож и селектор видят Turnable как обычный сервер пула; второй транспорт
+        // смотрел бы в тот же порт с чужими ключами и был бы вечно мёртв.
         var transportProfile: Profile? = Self.isTransport(profile) ? profile : nil
         for id in PriorityStore.shared.order {
             guard let next = capable.first(where: { $0.id == id }), next.id != profile.id else { continue }
@@ -80,6 +82,7 @@ enum TunnelSetup {
            let json = try? JSONSerialization.data(withJSONObject: config),
            let jsonText = String(data: json, encoding: .utf8) {
             meta.turnableConfig = jsonText
+            meta.transportTag = built.tags[transportProfile.id]
         }
         // XHTTP-серверы: расширение по этим мапам поднимает Xray-helper (socks-входы),
         // sing-box ходит в них socks-outbound'ами (см. buildLive, case .xray).
