@@ -41,8 +41,18 @@ enum TunnelSetup {
         let capable = store.profiles.filter {
             ConfigBuilder.poolableKinds.contains($0.kind) || $0.kind == .xray
         }
+        // Turnable/WireTurn — один транспорт на устройство: локальный порт 127.0.0.1:9000
+        // занимает только один kernel-конфиг. В пул берём ровно один транспорт — выбранный
+        // или первый из «Приоритета» — а расширение поднимает его всегда, даже когда выбран
+        // обычный сервер. Тогда сторож и селектор видят Turnable как обычный сервер пула;
+        // второй транспорт смотрел бы в тот же порт с чужими ключами и был бы вечно мёртв.
+        var transportProfile: Profile? = Self.isTransport(profile) ? profile : nil
         for id in PriorityStore.shared.order {
             guard let next = capable.first(where: { $0.id == id }), next.id != profile.id else { continue }
+            if Self.isTransport(next) {
+                guard transportProfile == nil else { continue }
+                transportProfile = next
+            }
             pool.append(next)
         }
         // Пул туннеля = выбранный + приоритет. Остальные серверы подписки в конфиг
@@ -61,9 +71,10 @@ enum TunnelSetup {
         // Turnable-транспорт: профиль WireTurn несёт клиентский конфиг прямо в `kernel`
         // (parseWireturn кладёт kernelConfig.config в payload["kernel"]) — расширение
         // поднимет его до ядра, иначе wireguard-эндпоинт конфига будет смотреть
-        // в пустой 127.0.0.1:9000.
-        if profile.kind == .wireturn || profile.kind == .turnable,
-           let data = profile.payload.data(using: .utf8),
+        // в пустой 127.0.0.1:9000. Берём транспорт пула, даже если выбран другой сервер:
+        // иначе Turnable из «Приоритета» был бы мёртвым кандидатом сторожа.
+        if let transportProfile = transportProfile,
+           let data = transportProfile.payload.data(using: .utf8),
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let config = object["kernel"] as? [String: Any],
            let json = try? JSONSerialization.data(withJSONObject: config),
@@ -125,6 +136,13 @@ enum TunnelSetup {
         let priorityNames = listed.map { meta.names[$0] ?? $0 }
         TunnelLog.write("туннель: приоритет (\(listed.count)): " + priorityNames.joined(separator: ", "))
         return built.json
+    }
+
+    /// Профиль требует локального Turnable-транспорта на 127.0.0.1:9000
+    /// (WireTurn или Turnable с ключами WireGuard).
+    private static func isTransport(_ profile: Profile) -> Bool {
+        guard profile.kind == .wireturn || profile.kind == .turnable else { return false }
+        return ConfigBuilder.hasWireGuard(profile.payload)
     }
 
     /// Настройки сторожа меняются на ходу: туннель уже поднят, а правило новое.
