@@ -1340,18 +1340,9 @@ struct ProfilesView: View {
                 updated.selectedID = profile.id.uuidString
                 TunnelMeta.write(updated)
             }
-            probeLine = "меряю выход: " + profile.name
             // Переключили выход — сразу меряем: страна и выходной IP в строке
             // и карточке иначе останутся от прежнего сервера.
-            await tunnelPing(profile)
-            // «выход: …» убираем, чтобы карточка снова показала «страна · IP · пинг» —
-            // теперь уже свежие. Если проба не прошла, оставим причину.
-            if let row = rowsByID[profile.id], let result = row.result, !result.ok,
-               let error = result.error, !error.isEmpty {
-                probeLine = "выход: " + profile.name + " — " + error
-            } else {
-                probeLine = ""
-            }
+            await probeAfterSwitch(profile)
             return
         }
         // Селектор не принял тег (профиля нет в пуле, это Xray или иной транспорт) —
@@ -1373,8 +1364,22 @@ struct ProfilesView: View {
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
         // Туннель пересобран — сразу меряем выход, иначе карточка остаётся
-        // со страной и IP прежнего сервера.
+        // со страной и IP прежнего сервера, а «переключаю туннель…» так и висит.
+        await probeAfterSwitch(profile)
+    }
+
+    /// После переключения выхода (селектором или пересборкой): меряем выход и
+    /// убираем строку статуса («переключаю туннель…» / «меряю выход…»), чтобы
+    /// карточка показала «страна · IP · пинг». При провале — причина вместо IP.
+    private func probeAfterSwitch(_ profile: Profile) async {
+        probeLine = "меряю выход: " + profile.name
         await tunnelPing(profile)
+        if let row = rowsByID[profile.id], let result = row.result, !result.ok,
+           let error = result.error, !error.isEmpty {
+            probeLine = "выход: " + profile.name + " — " + error
+        } else {
+            probeLine = ""
+        }
     }
 
     private func connect(_ profile: Profile) async {
