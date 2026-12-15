@@ -1187,11 +1187,11 @@ struct ProfilesView: View {
             engine.runCheck(profile: profile)
             return
         }
+        // Сервера нет в пуле туннеля (там только выбранный и «Приоритет»): раньше
+        // здесь была ошибка «пересоберите туннель», хотя пересборка пул не расширяет.
+        // Меряем своим ядром рядом с туннелем — тем же путём, что и транспорт.
         guard TunnelMeta.read()?.tags[profile.id.uuidString] != nil else {
-            // Тег не найден и транспортом профиль не является: так быть не должно,
-            // но строка обязана получить ответ, а не остаться пустой.
-            engine.applyProbe(ProbeResult(ok: false, error: "сервера нет в конфиге туннеля — пересоберите туннель"),
-                              for: profile)
+            engine.runCheck(profile: profile)
             return
         }
         engine.markProbing(profile)
@@ -1318,6 +1318,13 @@ struct ProfilesView: View {
         probeLine = "переключаю туннель на " + profile.name
         TunnelLog.write("переключение: селектор не принял тег — пересобираю туннель на " + profile.name)
         await tunnel.restart(with: config)
+        // iOS поднимает новую сессию не мгновенно: пинг в ту же секунду уходил
+        // в ещё не поднятый туннель и падал с ошибкой (в логе — CFNetwork 310).
+        // Ждём «Подключено», как это делает startTunnel, и только потом меряем.
+        for _ in 0..<40 {
+            if tunnel.isConnected { break }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
         // Туннель пересобран — сразу меряем выход, иначе карточка остаётся
         // со страной и IP прежнего сервера.
         await tunnelPing(profile)
