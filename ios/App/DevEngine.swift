@@ -195,11 +195,14 @@ final class DevEngine: ObservableObject {
             bulk[index].failed = false
             bulk[index].note = nil
             ProbeCache.store(profileID, result: result)
+            // Строка серии: видно в журнале и успешные замеры, а не только ошибки.
+            if bulkRunning { append("итог: \(bulk[index].name) → \(result.summary)") }
         } else if cancelRequested || Task.isCancelled {
             // Замер прервали кнопкой «стоп» — сервер не виноват: «Пинг отменён».
             bulk[index].result = nil
             bulk[index].failed = true
             bulk[index].note = ProbeResult.cancelled
+            append("итог: \(bulk[index].name) → \(ProbeResult.cancelled)")
         } else {
             // Проба дошла до сервера и не получила ответа (или не уложилась в таймаут) —
             // это «Недоступен»: в отличие от «Пинг не удался» (отмена/пропуск), который
@@ -882,8 +885,11 @@ final class DevEngine: ObservableObject {
                 // проба идёт мимо туннеля, но DNS в мобильной сети (БС) подменяет
                 // www.cloudflare.com, и все пробы разом падали с «A TLS error … -1200».
                 let addressOnly = ConfigBuilder.isEndpointProfile(profile) || LinkState.shared.tunnelConnected
+                // Эндпоинтам (WG/AWG/WARP) хендшейк в пачке из 22 проб даёт больше времени:
+                // с 8 с живой DE wg получал «нет ответа», хотя одиночно отвечал за 3 с.
+                let timeout: Double = ConfigBuilder.isEndpointProfile(profile) ? 15 : 8
                 group.addTask {
-                    (profile.id, await Probe.timed(port: port, timeout: 8, addressOnly: addressOnly))
+                    (profile.id, await Probe.timed(port: port, timeout: timeout, addressOnly: addressOnly))
                 }
             }
             for await (id, result) in group {
@@ -962,7 +968,6 @@ final class DevEngine: ObservableObject {
                                            addressOnly: endpointKind) ?? result
             }
             applyOutcome(result, at: index, profileID: profile.id)
-            append("итог: \(profile.name) → \(result.summary)")
             stop()
             try? await Task.sleep(nanoseconds: 300_000_000)
         }
