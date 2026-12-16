@@ -197,8 +197,11 @@ final class DevEngine: ObservableObject {
             ProbeCache.store(profileID, result: result)
             // Строка серии: видно в журнале и успешные замеры, а не только ошибки.
             if bulkRunning { append("итог: \(bulk[index].name) → \(result.summary)") }
-        } else if cancelRequested || Task.isCancelled {
+        } else if Task.isCancelled {
             // Замер прервали кнопкой «стоп» — сервер не виноват: «Пинг отменён».
+            // Именно Task.isCancelled, а не cancelRequested: флаг отмены остаётся
+            // поднятым после «стоп» серии, и одиночный пинг после неё ошибочно
+            // получал «Пинг отменён» (в логе — «нет ответа», а в строке отменён).
             bulk[index].result = nil
             bulk[index].failed = true
             bulk[index].note = ProbeResult.cancelled
@@ -1113,6 +1116,8 @@ final class DevEngine: ObservableObject {
 
     /// Отметить начало пробы из расширения: в строке появится кружок, как у своих серий.
     func markProbing(_ profile: Profile) {
+        // Одиночный пинг после «стоп» серии — это новый замер, старая отмена не действует.
+        if !bulkRunning { cancelRequested = false }
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
             bulk[index].result = nil
             bulk[index].done = false
