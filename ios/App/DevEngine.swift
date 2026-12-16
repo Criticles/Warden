@@ -195,6 +195,11 @@ final class DevEngine: ObservableObject {
             bulk[index].failed = false
             bulk[index].note = nil
             ProbeCache.store(profileID, result: result)
+        } else if cancelRequested || Task.isCancelled {
+            // Замер прервали кнопкой «стоп» — сервер не виноват: «Пинг отменён».
+            bulk[index].result = nil
+            bulk[index].failed = true
+            bulk[index].note = ProbeResult.cancelled
         } else {
             // Проба дошла до сервера и не получила ответа (или не уложилась в таймаут) —
             // это «Недоступен»: в отличие от «Пинг не удался» (отмена/пропуск), который
@@ -223,7 +228,7 @@ final class DevEngine: ObservableObject {
         for index in bulk.indices where !bulk[index].done {
             bulk[index].result = nil
             bulk[index].failed = true
-            bulk[index].note = ProbeResult.failed
+            bulk[index].note = ProbeResult.cancelled
             bulk[index].done = true
         }
         if !bulk.isEmpty { append("проверка отменена (кнопка «стоп»)") }

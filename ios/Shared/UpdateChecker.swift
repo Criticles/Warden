@@ -42,6 +42,8 @@ final class UpdateChecker: ObservableObject {
         content.title = "Warden"
         content.body = "Доступно обновление · сборка \(build). Открыть TestFlight и обновить."
         content.sound = .default
+        // Тап по баннеру открывает TestFlight — как кнопка в «Настройках».
+        content.userInfo = ["open": "testflight"]
         let request = UNNotificationRequest(
             identifier: "updates.build.\(build)",
             content: content,

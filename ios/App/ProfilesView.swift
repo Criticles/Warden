@@ -1742,7 +1742,7 @@ struct ServerRow: View {
     /// Успех без страны (Clash API отдаёт только миллисекунды) строку не рисует.
     private var statusText: String? {
         guard let bulk, bulk.done else { return nil }
-        if bulk.failed { return ProbeResult.failed }
+        if bulk.failed { return bulk.note == ProbeResult.cancelled ? ProbeResult.cancelled : ProbeResult.failed }
         guard let result = bulk.result else { return nil }
         if result.ok { return result.exitLine }
         return result.error == ProbeResult.failed ? ProbeResult.failed : ProbeResult.unavailable

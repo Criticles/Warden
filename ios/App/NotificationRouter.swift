@@ -40,6 +40,14 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate, Obse
            let tag = info["tag"] as? String, !tag.isEmpty {
             Task { @MainActor in self.pendingTag = tag }
         }
+        // Тап по уведомлению «Доступно обновление» открывает TestFlight, как кнопка
+        // «Открыть TestFlight и обновить» в «Настройках».
+        if (info["open"] as? String) == "testflight",
+           response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            Task { @MainActor in
+                if let url = URL(string: "itms-beta://") { UIApplication.shared.open(url) }
+            }
+        }
         completionHandler()
     }
 
