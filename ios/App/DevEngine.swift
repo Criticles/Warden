@@ -179,11 +179,16 @@ final class DevEngine: ObservableObject {
         ProbeCache.remove(ids: profiles.map { $0.id })
     }
 
+    /// Проба через расширение (команда probe) — для «Пинг всех» при VPN: XHTTP своим
+    /// ядром там не поднять, а Clash API `delay` делает полный URL-тест и даёт цифры
+    /// в разы больше одиночного пинга. Ставит ProfilesView перед запуском серии.
+    var tunnelProbe: ((Profile) async -> ProbeResult)?
+
     /// Записать итог пробы в строку.
     ///
-    /// Успех — обновляем результат и кэш. Провал — строка остаётся без пинга
-    /// (старый стёрт на старте теста) и получает «Пинг не удался»; в плашке тогда
-    /// кнопка «Пинг», а не старое число.
+    /// Успех — обновляем результат и кэш. Провал пробы — «Недоступен» с причиной
+    /// в журнале (сервер реально не ответил); «Пинг не удался» ставят только
+    /// отмена и пропуск (cancelMeasurements, markSkipped).
     private func applyOutcome(_ result: ProbeResult?, at index: Int, profileID: UUID) {
         if let result, result.ok {
             bulk[index].result = result
@@ -191,13 +196,17 @@ final class DevEngine: ObservableObject {
             bulk[index].note = nil
             ProbeCache.store(profileID, result: result)
         } else {
-            bulk[index].result = nil
-            bulk[index].failed = true
-            if let error = result?.error, !error.isEmpty {
-                bulk[index].note = error
-            } else if bulk[index].note == nil {
-                bulk[index].note = "нет ответа"
-            }
+            // Проба дошла до сервера и не получила ответа (или не уложилась в таймаут) —
+            // это «Недоступен»: в отличие от «Пинг не удался» (отмена/пропуск), который
+            // ставит cancelMeasurements и markSkipped. Причину пишем в журнал.
+            let reason = (result?.error?.isEmpty == false ? result?.error : nil) ?? "нет ответа"
+            var failed = ProbeResult()
+            failed.ok = false
+            failed.error = reason
+            bulk[index].result = failed
+            bulk[index].failed = false
+            bulk[index].note = reason
+            append("пинг: \(bulk[index].name) → \(ProbeResult.unavailable): \(reason)")
         }
         bulk[index].done = true
     }
@@ -590,7 +599,10 @@ final class DevEngine: ObservableObject {
     /// Проверка всех серверов: сначала параллельно в уже поднятом ядре, потом WireGuard и Xray
     /// по очереди, и в самом конце WireTurn — он долгий (VK-авторизация, капча, SRTP).
     func checkAll(profiles: [Profile]) async {
-        defer { ConfigBuilder.probeShift = 0 }
+        defer {
+            ConfigBuilder.probeShift = 0
+            tunnelProbe = nil
+        }
         guard !bulkRunning, !profiles.isEmpty else { return }
         bulkRunning = true
         probing = true
@@ -629,6 +641,13 @@ final class DevEngine: ObservableObject {
         let xrayLeft = await xrayProbe
         keepXray = false
 
+        // При VPN XHTTP меряем пробой через расширение (команда probe по тегу) — тем же
+        // путём, что и одиночный пинг: RTT и страна/IP. Раньше они шли запасным Clash API
+        // `delay` — полный URL-тест, и цифры выходили в разы больше одиночного пинга.
+        if viaTunnel, let probe = tunnelProbe {
+            await measureViaTunnelProbe(work.filter { $0.kind == .xray }, probe: probe)
+        }
+
         let plain = rest.filter { !Self.needsTransport($0) && $0.kind != .xray }
         let xray = viaTunnel ? [] : xrayLeft.filter { $0.kind == .xray }
         let turnable = rest.filter { Self.needsTransport($0) }
@@ -665,6 +684,29 @@ final class DevEngine: ObservableObject {
             }
         }
         append("проверка всех серверов завершена")
+    }
+
+    /// «Пинг всех» при VPN для XHTTP: проба через расширение по тегу — тот же путь,
+    /// что у одиночного пинга (RTT, страна и выходной IP), а не Clash API delay.
+    private func measureViaTunnelProbe(_ profiles: [Profile],
+                                       probe: @escaping (Profile) async -> ProbeResult) async {
+        guard !profiles.isEmpty else { return }
+        append("xhttp при VPN: проба через расширение, серверов \(profiles.count)")
+        let limit = Self.pingConcurrency > 0 ? Self.pingConcurrency : profiles.count
+        var queue = profiles
+        while !queue.isEmpty && !cancelRequested && !Task.isCancelled {
+            let batch = Array(queue.prefix(limit))
+            queue.removeFirst(batch.count)
+            await withTaskGroup(of: (UUID, ProbeResult).self) { group in
+                for profile in batch {
+                    group.addTask { (profile.id, await probe(profile)) }
+                }
+                for await (id, result) in group {
+                    guard let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
+                    applyOutcome(result, at: row, profileID: id)
+                }
+            }
+        }
     }
 
     /// Замер пула живого туннеля через Clash API ядра расширения (порт туннеля).
@@ -827,12 +869,13 @@ final class DevEngine: ObservableObject {
         await withTaskGroup(of: (UUID, ProbeResult?).self) { group in
             for profile in batch where !cancelRequested && !Task.isCancelled {
                 guard let port = probePorts[profile.id] else { continue }
-                // 8 с: один мёртвый сервер не должен задерживать всю пачку — иначе
-                // «параллельный» замер ждёт его одного и выглядит как зависание.
+                // 8 с: один мёртвый сервер не должен задерживать всю пачку, но 5 с
+                // не хватало — под нагрузкой параллельного замера пробы массово
+                // падали по таймауту (все строки разом «Недоступен»).
                 // Endpoint-профилям — только IP-литерал, иначе DNS съедает 10 с таймаута.
                 let addressOnly = ConfigBuilder.isEndpointProfile(profile)
                 group.addTask {
-                    (profile.id, await Probe.timed(port: port, timeout: 5, addressOnly: addressOnly))
+                    (profile.id, await Probe.timed(port: port, timeout: 8, addressOnly: addressOnly))
                 }
             }
             for await (id, result) in group {
@@ -866,9 +909,7 @@ final class DevEngine: ObservableObject {
             append("проверка: \(profile.name) [\(profile.kind.title)]")
             if limitTransport, Self.needsTransport(profile) {
                 if wireturnChecked >= 8 {
-                    applyOutcome(ProbeResult(ok: false, error: "в серии пропущен: не больше 8 VK-авторизаций подряд"),
-                                 at: index, profileID: profile.id)
-                    append("пропуск: \(profile.name) — лимит капчи VK на серию")
+                    markSkipped(profile, "в серии пропущен: не больше 8 VK-авторизаций подряд")
                     continue
                 }
                 wireturnChecked += 1
@@ -1009,8 +1050,13 @@ final class DevEngine: ObservableObject {
     /// Строка серии без результата, но с причиной: чтобы в списке не висела пустота.
     func markSkipped(_ profile: Profile, _ reason: String) {
         guard let index = bulk.firstIndex(where: { $0.id == profile.id }) else { return }
-        // «Не измерено» — не «сервер мёртв»: прошлый удачный результат не стираем.
-        applyOutcome(ProbeResult(ok: false, error: reason), at: index, profileID: profile.id)
+        // Пропуск — не «Недоступен»: сервер не проверяли. Это «Пинг не удался»
+        // с причиной в журнале.
+        bulk[index].result = nil
+        bulk[index].failed = true
+        bulk[index].note = reason
+        bulk[index].done = true
+        append("пинг: \(profile.name) → пропущен: \(reason)")
     }
 
     /// Отметить начало пробы из расширения: в строке появится кружок, как у своих серий.

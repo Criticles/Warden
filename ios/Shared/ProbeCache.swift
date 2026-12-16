@@ -17,6 +17,10 @@ enum ProbeCache {
 
     private static let key = "probe.cache.last"
     private static var defaults: UserDefaults { .standard }
+    /// Разобранный кэш в памяти: иначе каждый rowsByID/aliveCount заново декодировал
+    /// JSON на каждый сервер — на 25 серверах это сотни декодирований за отрисовку
+    /// и список заметно подвисал во время «Пинг всех».
+    private static var memo: [String: Entry]?
 
     static func store(_ id: UUID, result: ProbeResult) {
         guard result.ok else { return }
@@ -28,6 +32,11 @@ enum ProbeCache {
         entry.millis = result.millis
         entry.at = Date()
         all[id.uuidString] = entry
+        save(all)
+    }
+
+    private static func save(_ all: [String: Entry]) {
+        memo = all
         if let data = try? JSONEncoder().encode(all) { defaults.set(data, forKey: key) }
     }
 
@@ -41,7 +50,7 @@ enum ProbeCache {
         guard !ids.isEmpty else { return }
         var all = load()
         for id in ids { all.removeValue(forKey: id.uuidString) }
-        if let data = try? JSONEncoder().encode(all) { defaults.set(data, forKey: key) }
+        save(all)
     }
 
     /// Тот же результат в том виде, в каком его ждёт интерфейс.
@@ -63,9 +72,14 @@ enum ProbeCache {
     }
 
     private static func load() -> [String: Entry] {
+        if let memo { return memo }
         guard let data = defaults.data(forKey: key),
               let all = try? JSONDecoder().decode([String: Entry].self, from: data)
-        else { return [:] }
+        else {
+            memo = [:]
+            return [:]
+        }
+        memo = all
         return all
     }
 }

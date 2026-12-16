@@ -158,8 +158,11 @@ struct ProfilesView: View {
         return stripped
     }
 
-    private var aliveCount: Int {
-        let map = rowsByID
+    private var aliveCount: Int { aliveCount(rowsByID) }
+
+    /// Сколько видимых серверов ответило в последнем замере. Карту строк передаём
+    /// готовой: иначе на каждый заголовок и каждую строку список заново собирался бы.
+    private func aliveCount(_ map: [UUID: DevEngine.BulkRow]) -> Int {
         var count = 0
         for profile in visible {
             // Считаем по свежему замеру: строка есть — смотрим только её результат
@@ -554,14 +557,20 @@ struct ProfilesView: View {
     }
 
     private var serverSection: some View {
-        Section {
-            if visible.isEmpty {
+        // Карта строк и размер шрифта считаются один раз на отрисовку: до этого каждая
+        // строка пересчитывала их заново (25 строк × 25 серверов), и при «Пинг всех»,
+        // когда список пересобирается на каждом результате, интерфейс заметно подвисал.
+        let map = rowsByID
+        let list = visible
+        let size = nameFontSize
+        return Section {
+            if list.isEmpty {
                 Text(emptyText)
                     .font(.footnote)
                     .foregroundColor(.secondary)
             }
-            ForEach(visible) { profile in
-                row(profile)
+            ForEach(list) { profile in
+                row(profile, map: map, size: size)
             }
         } header: {
             VStack(alignment: .leading, spacing: 3) {
@@ -570,7 +579,7 @@ struct ProfilesView: View {
                     Text(folderID == nil ? "Все серверы" : store.folderName(folderID))
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(String(visible.count) + "/" + String(aliveCount))
+                    Text(String(list.count) + "/" + String(aliveCount(map)))
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Spacer(minLength: 4)
@@ -619,13 +628,13 @@ struct ProfilesView: View {
         }
     }
 
-    private func row(_ profile: Profile) -> some View {
+    private func row(_ profile: Profile, map: [UUID: DevEngine.BulkRow], size: CGFloat) -> some View {
         ServerRow(profile: profile,
                   selected: store.selectedID == profile.id,
-                  bulk: rowsByID[profile.id],
+                  bulk: map[profile.id],
                   speed: engine.speed[profile.id],
                   busy: engine.bulkRunning || engine.speedRunning != nil,
-                  nameSize: nameFontSize,
+                  nameSize: size,
                   onPing: { ping(profile) })
             // Строка во всю ширину телефона: без отступов карточки, как в настройках iOS.
             .listRowInsets(EdgeInsets())
@@ -1614,8 +1623,20 @@ struct ProfilesView: View {
         if engine.bulkRunning { engine.cancelMeasurements() }
         // Сортировка по пингу автоматическая (результат пришёл — строка переехала),
         // но строки, которые ещё в тесте, держатся на прежних местах: запоминаем их
-        // прежние пинги и показываем кружок вместо числа.
-        for profile in targets { rememberPlace(profile) }
+        // прежние пинги и показываем кружок вместо числа. Карту строк считаем один
+        // раз, а не по разу на сервер.
+        let placeMap = rowsByID
+        var anchors = placeAnchor
+        for profile in targets {
+            anchors[profile.id] = placeMap[profile.id]?.result?.millis ?? Int.max
+        }
+        placeAnchor = anchors
+        // При VPN XHTTP в «Пинг всех» меряем так же, как одиночный пинг, — командой
+        // probe через расширение (RTT), а не полным URL-тестом Clash API.
+        let probeSeconds = prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5
+        engine.tunnelProbe = { [tunnel] profile in
+            await TunnelPinger.probe(profile: profile, tunnel: tunnel, timeoutSec: probeSeconds)
+        }
         // При поднятом VPN серию ведёт checkAll: пул туннеля меряется через Clash API
         // ядра расширения (без подъёма своего ядра и без трогания активного соединения),
         // остальные серверы — старыми путями. Раньше здесь был ранний выход
