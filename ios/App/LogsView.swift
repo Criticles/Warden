@@ -151,9 +151,10 @@ struct LogsView: View {
         let stamp = Self.fileStamp.string(from: Date())
         let name = "warden-log-\(suffix)-" + stamp + ".txt"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        // Если журнал распух — отправляем хвост: причина обрыва всегда в конце,
-        // а начало из тысяч строк пакетов только мешает. 400 КБ за день хватает.
-        let body = text.count > 400_000 ? String(text.suffix(400_000)) : text
+        // Экспорт отдаём целиком в разумных пределах: раньше хвост резался на 400 000
+        // знаках, и при активном трафике это ~2–3 минуты ядра — «Пинг всех» не влезал.
+        // Теперь до 4 млн знаков, что покрывает 5+ минут и ядра, и приложения.
+        let body = text.count > 4_000_000 ? String(text.suffix(4_000_000)) : text
         do {
             try body.write(to: url, atomically: true, encoding: .utf8)
             exportItem = ExportFile(url: url)

@@ -31,7 +31,9 @@ final class LogStore: ObservableObject {
     @Published private(set) var appText = ""
 
     /// Ограничение на каждый журнал, чтобы длинный лог не съел память приложения.
-    private let limit = 400_000
+    /// Раньше было 400 000 знаков — на активном трафике это ~2–3 минуты ядра,
+    /// и хвост «Пинг всех» не помещался. Теперь ~4 млн знаков: 5+ минут гарантированно.
+    private let limit = 4_000_000
     /// Буферы непринятых строк и признак уже запланированной выкладки.
     private var pendingCore = ""
     private var pendingApp = ""
@@ -51,8 +53,16 @@ final class LogStore: ObservableObject {
     /// Последняя записанная строка и когда: одинаковые подряд не пишем —
     /// ядро умеет выдавать одну и ту же ошибку сотнями строк в секунду.
     private var lastLine = ""
+    private var lastChannel: Channel = .app
     private var lastLineAt = Date.distantPast
     private var suppressed = 0
+
+    /// Строки замеров и сторожа не сворачиваем: даже повторяющиеся нужны по одной.
+    private static func alwaysKeep(_ line: String) -> Bool {
+        line.hasPrefix("пинг: ") || line.hasPrefix("итог: ") || line.hasPrefix("проверка: ")
+            || line.hasPrefix("проверка отменена") || line.hasPrefix("сторож: ")
+            || line.contains("→ Недоступен") || line.hasPrefix("параллельный пинг")
+    }
 
     func append(_ line: String, stamp: Bool = true) {
         // Флаги стран — пары regional indicator: в моноширинном шрифте они рисуются
@@ -61,28 +71,30 @@ final class LogStore: ObservableObject {
         let clean = Self.withoutFlags(SecretMask.apply(line))
         guard Self.isWorthKeeping(clean) else { return }
         let now = Date()
-        if clean == lastLine, now.timeIntervalSince(lastLineAt) < 2 {
+        if !Self.alwaysKeep(clean), clean == lastLine, now.timeIntervalSince(lastLineAt) < 2 {
             suppressed += 1
             lastLineAt = now
             return
         }
         if suppressed > 0 {
-            lastLine = clean
-            lastLineAt = now
             let repeatCount = suppressed
             suppressed = 0
-            enqueue("… предыдущая строка повторилась ещё " + String(repeatCount) + " раз", stamp: stamp)
+            // Пометка о повторе идёт в тот же канал, что и сама строка: раньше она
+            // всегда падала в «Debug», и там оставались сироты без текста.
+            enqueue("… предыдущая строка повторилась ещё " + String(repeatCount) + " раз",
+                    stamp: stamp, channel: lastChannel)
         }
         lastLine = clean
         lastLineAt = now
-        enqueue(clean, stamp: stamp)
+        lastChannel = Self.channel(for: clean)
+        enqueue(clean, stamp: stamp, channel: lastChannel)
     }
 
-    private func enqueue(_ line: String, stamp: Bool) {
+    private func enqueue(_ line: String, stamp: Bool, channel: Channel? = nil) {
         // Метка времени на каждой строке: без неё app-события не встают в хронологию
         // с логами ядра, и разбор «кто и когда» превращается в гадание.
         let entry = "[\(Self.formatter.string(from: Date()))] \(line)"
-        switch Self.channel(for: line) {
+        switch channel ?? Self.channel(for: line) {
         case .core: pendingCore += entry + "\n"
         case .app: pendingApp += entry + "\n"
         }
@@ -132,8 +144,10 @@ final class LogStore: ObservableObject {
 
     /// Экономная запись на диск: два файла (ядра и приложение) с жёстким пределом.
     /// Когда файл перерастает предел, оставляем только половину — свежие строки.
-    private static let fileLimit = 512 * 1024
-    private static let fileTail = 256 * 1024
+    private static let fileLimit = 4 * 1024 * 1024
+    /// При переполнении оставляем последние 3 МБ — это заметно больше пяти минут
+    /// даже на активном трафике с тысячами строк ядра в минуту.
+    private static let fileTail = 3 * 1024 * 1024
     private static let fileQueue = DispatchQueue(label: "throne.log.file", qos: .utility)
 
     private static func fileURL(_ channel: Channel) -> URL? {
