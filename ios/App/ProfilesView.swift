@@ -1635,7 +1635,10 @@ struct ProfilesView: View {
         // probe через расширение (RTT), а не полным URL-тестом Clash API.
         let probeSeconds = prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5
         engine.tunnelProbe = { [tunnel] profile in
-            await TunnelPinger.probe(profile: profile, tunnel: tunnel, timeoutSec: probeSeconds)
+            // Эндпоинтам (WG/AWG/Turnable) — IP-литерал: через туннель домен
+            // тоже упирается в DNS до хендшейка.
+            await TunnelPinger.probe(profile: profile, tunnel: tunnel, timeoutSec: probeSeconds,
+                                     addressOnly: ConfigBuilder.isEndpointProfile(profile))
         }
         // При поднятом VPN серию ведёт checkAll: пул туннеля меряется через Clash API
         // ядра расширения (без подъёма своего ядра и без трогания активного соединения),

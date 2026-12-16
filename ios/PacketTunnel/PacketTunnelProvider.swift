@@ -1067,8 +1067,10 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
             guard let port = TunnelMeta.read()?.ports[tag] else {
                 return Self.json(["ok": false, "error": "нет пробного входа"])
             }
+            // literal — проба по IP-литералу 1.1.1.1 без DNS (эндпоинтам: WG/AWG/WARP).
+            let literal = object["literal"] as? Bool ?? false
             let seconds = max(2.0, Double(timeout) / 1000)
-            let result = await Probe.timed(port: port, timeout: seconds)
+            let result = await Probe.timed(port: port, timeout: seconds, addressOnly: literal)
             var reply: [String: Any] = ["ok": result?.ok == true]
             reply["millis"] = result?.millis ?? 0
             reply["ip"] = result?.ip ?? ""

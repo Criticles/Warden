@@ -7,14 +7,16 @@ import Foundation
 /// интерфейсу без разницы, кто мерил.
 @MainActor
 enum TunnelPinger {
-    static func probe(profile: Profile, tunnel: TunnelController, timeoutSec: Int) async -> ProbeResult {
+    static func probe(profile: Profile, tunnel: TunnelController, timeoutSec: Int,
+                      addressOnly: Bool = false) async -> ProbeResult {
         var result = ProbeResult()
         guard let tag = TunnelMeta.read()?.tags[profile.id.uuidString] else {
             result.error = "сервер не в конфиге туннеля (Xray и Turnable живут отдельно)"
             return result
         }
         let reply = await tunnel.send(["cmd": "probe", "tag": tag,
-                                       "timeout": timeoutSec * 1000 + 2000],
+                                       "timeout": timeoutSec * 1000 + 2000,
+                                       "literal": addressOnly],
                                       timeout: Double(timeoutSec) + 8)
         result.ok = reply?["ok"] as? Bool ?? false
         result.millis = reply?["millis"] as? Int

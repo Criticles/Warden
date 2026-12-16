@@ -639,7 +639,9 @@ final class DevEngine: ObservableObject {
         let viaTunnel = LinkState.shared.tunnelConnected
         let work = profiles
         if viaTunnel {
-            append("пинг при VPN: своё ядро в обход туннеля, серверов \(profiles.count)")
+            await checkAllViaTunnel(work)
+            append("проверка всех серверов завершена")
+            return
         }
 
         // Xray — отдельное ядро, оно не мешает sing-box: без VPN поднимаем оба сразу и меряем
@@ -651,13 +653,6 @@ final class DevEngine: ObservableObject {
         let rest = await measure(work)
         let xrayLeft = await xrayProbe
         keepXray = false
-
-        // При VPN XHTTP меряем пробой через расширение (команда probe по тегу) — тем же
-        // путём, что и одиночный пинг: RTT и страна/IP. Раньше они шли запасным Clash API
-        // `delay` — полный URL-тест, и цифры выходили в разы больше одиночного пинга.
-        if viaTunnel, let probe = tunnelProbe {
-            await measureViaTunnelProbe(work.filter { $0.kind == .xray }, probe: probe)
-        }
 
         let plain = rest.filter { !Self.needsTransport($0) && $0.kind != .xray }
         let xray = viaTunnel ? [] : xrayLeft.filter { $0.kind == .xray }
@@ -695,6 +690,44 @@ final class DevEngine: ObservableObject {
             }
         }
         append("проверка всех серверов завершена")
+    }
+
+    /// «Пинг всех» при поднятом VPN: пул туннеля меряем через пробные входы расширения —
+    /// тем же путём, что одиночный пинг (RTT, страна, IP). Свой обход туннеля
+    /// (`bind_interface`) ненадёжен: на деле трафик уходил в активный сервер — при живом
+    /// VPN цифры врали (мерили активный), при больном все серверы разом «Недоступен».
+    /// Turnable меряем своим ядром по очереди, пока он не выбран (тогда занят 9000).
+    /// Серверы вне пула туннеля пробного входа не имеют — честно «не измерено».
+    private func checkAllViaTunnel(_ work: [Profile]) async {
+        let meta = TunnelMeta.read()
+        let probe = tunnelProbe
+        let selectedTag = meta?.tags[meta?.selectedID ?? ""]
+        let transportRaised = meta?.transportTag != nil && selectedTag == meta?.transportTag
+        let poolTargets = work.filter { profile in
+            guard let meta, meta.tags[profile.id] != nil else { return false }
+            return transportRaised || !Self.needsTransport(profile)
+        }
+        let turnable = work.filter { Self.needsTransport($0) }
+        let outside = work.filter { profile in
+            guard !Self.needsTransport(profile) else { return false }
+            return meta?.tags[profile.id] == nil
+        }
+        append("пинг при VPN: через пробные входы расширения — \(poolTargets.count), вне пула — \(outside.count)")
+        if let probe, !poolTargets.isEmpty {
+            await measureViaTunnelProbe(poolTargets, probe: probe)
+        }
+        if transportRaised {
+            for profile in turnable where meta?.tags[profile.id] == nil {
+                markSkipped(profile, "не измерено при VPN — порт 9000 занят транспортом туннеля")
+            }
+        } else {
+            await checkSequential(turnable, limitTransport: true)
+        }
+        if !outside.isEmpty, !cancelRequested, !Task.isCancelled {
+            for profile in outside {
+                markSkipped(profile, "не измерено при VPN — сервер вне пула туннеля, отключите VPN и повторите")
+            }
+        }
     }
 
     /// «Пинг всех» при VPN для XHTTP: проба через расширение по тегу — тот же путь,
