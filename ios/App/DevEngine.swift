@@ -868,39 +868,70 @@ final class DevEngine: ObservableObject {
         // Внутри Probe — прогрев соединения и минимум из нескольких проб, то есть RTT.
         // Пачки по пределу из настроек: 0 — все сразу. Каждая пачка — свой TaskGroup,
         // поэтому ограничение не растягивает серию на десятки кругов.
+        //
+        // Провал в пачке — ещё не приговор: живой DE wg в пачке из 22 проб получал
+        // «нет ответа» по 8-секундному таймауту, хотя одиночно отвечал за 3 с.
+        // Поэтому обычным провалившимся даём вторую параллельную попытку с запасом
+        // времени, а эндпоинты (WG/AWG) перепроверяем по очереди своим ядром — ровно
+        // как одиночный пинг. Мёртвые по определению WARP-заготовки не перепроверяем.
+        var retryPlain: [(id: UUID, profile: Profile)] = []
         let limit = Self.pingConcurrency
         var queue = available
         while !queue.isEmpty && !cancelRequested && !Task.isCancelled {
             let size = limit > 0 ? min(limit, queue.count) : queue.count
             let batch = Array(queue.prefix(size))
             queue.removeFirst(size)
+            let byID = Dictionary(uniqueKeysWithValues: batch.map { ($0.id, $0) })
         await withTaskGroup(of: (UUID, ProbeResult?).self) { group in
             for profile in batch where !cancelRequested && !Task.isCancelled {
                 guard let port = probePorts[profile.id] else { continue }
-                // 8 с: один мёртвый сервер не должен задерживать всю пачку, но 5 с
-                // не хватало — под нагрузкой параллельного замера пробы массово
-                // падали по таймауту (все строки разом «Недоступен»).
-                // Endpoint-профилям — только IP-литерал, иначе DNS съедает 10 с таймаута.
                 // addressOnly: эндпоинтам — всегда (DNS им вреден), а при поднятом VPN — всем:
                 // проба идёт мимо туннеля, но DNS в мобильной сети (БС) подменяет
                 // www.cloudflare.com, и все пробы разом падали с «A TLS error … -1200».
                 let addressOnly = ConfigBuilder.isEndpointProfile(profile) || LinkState.shared.tunnelConnected
-                // Эндпоинтам (WG/AWG/WARP) хендшейк в пачке из 22 проб даёт больше времени:
-                // с 8 с живой DE wg получал «нет ответа», хотя одиночно отвечал за 3 с.
+                // Эндпоинтам (WG/AWG/WARP) хендшейк в пачке из 22 проб даёт больше времени.
                 let timeout: Double = ConfigBuilder.isEndpointProfile(profile) ? 15 : 8
                 group.addTask {
                     (profile.id, await Probe.timed(port: port, timeout: timeout, addressOnly: addressOnly))
                 }
             }
             for await (id, result) in group {
-                measured.insert(id)
-                guard let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
-                // Пробный вход не ответил за таймаут — сервер мёртв или сеть вялая.
-                // Прежний удачный замер не стираем: applyOutcome пометит строку
-                // «Пинг не удался», а не «Недоступен».
-                applyOutcome(result, at: row, profileID: id)
+                guard let profile = byID[id],
+                      let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
+                if result?.ok == true {
+                    measured.insert(id)
+                    applyOutcome(result, at: row, profileID: id)
+                    continue
+                }
+                if ConfigBuilder.isEndpointProfile(profile) {
+                    if WARPCreator.isWARP(profile) {
+                        // WARP-заготовки без валидных ключей не отвечают никогда.
+                        measured.insert(id)
+                        applyOutcome(result, at: row, profileID: id)
+                    }
+                    // Остальные эндпоинты не в measured — уйдут в checkSequential.
+                    continue
+                }
+                retryPlain.append((id, profile))
             }
         }
+        }
+        // Вторая попытка обычным провалившимся: одна пачка с запасом по времени.
+        if !retryPlain.isEmpty, !cancelRequested, !Task.isCancelled {
+            await withTaskGroup(of: (UUID, ProbeResult?).self) { group in
+                for item in retryPlain {
+                    guard let port = probePorts[item.id] else { continue }
+                    let addressOnly = LinkState.shared.tunnelConnected
+                    group.addTask {
+                        (item.id, await Probe.timed(port: port, timeout: 12, addressOnly: addressOnly))
+                    }
+                }
+                for await (id, result) in group {
+                    measured.insert(id)
+                    guard let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
+                    applyOutcome(result, at: row, profileID: id)
+                }
+            }
         }
         append("параллельный пинг: \(measured.count) серверов")
 
