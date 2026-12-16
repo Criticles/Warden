@@ -1248,7 +1248,8 @@ struct ProfilesView: View {
         }
         engine.markProbing(profile)
         let seconds = prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5
-        let result = await TunnelPinger.probe(profile: profile, tunnel: tunnel, timeoutSec: seconds)
+        let result = await TunnelPinger.probe(profile: profile, tunnel: tunnel, timeoutSec: seconds,
+                                              addressOnly: ConfigBuilder.isEndpointProfile(profile) || tunnel.isConnected)
         TunnelLog.write("пинг: \(profile.name) → " + (result.ok ? "\(result.millis ?? 0) мс" : (result.error ?? "нет ответа")))
         engine.applyProbe(result, for: profile)
     }
@@ -1638,7 +1639,7 @@ struct ProfilesView: View {
             // Эндпоинтам (WG/AWG/Turnable) — IP-литерал: через туннель домен
             // тоже упирается в DNS до хендшейка.
             await TunnelPinger.probe(profile: profile, tunnel: tunnel, timeoutSec: probeSeconds,
-                                     addressOnly: ConfigBuilder.isEndpointProfile(profile))
+                                     addressOnly: ConfigBuilder.isEndpointProfile(profile) || tunnel.isConnected)
         }
         // При поднятом VPN серию ведёт checkAll: пул туннеля меряется через Clash API
         // ядра расширения (без подъёма своего ядра и без трогания активного соединения),

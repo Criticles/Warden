@@ -704,20 +704,20 @@ final class DevEngine: ObservableObject {
         let selectedTag = meta?.tags[meta?.selectedID ?? ""]
         let transportRaised = meta?.transportTag != nil && selectedTag == meta?.transportTag
         let poolTargets = work.filter { profile in
-            guard let meta, meta.tags[profile.id] != nil else { return false }
+            guard let meta, meta.tags[profile.id.uuidString] != nil else { return false }
             return transportRaised || !Self.needsTransport(profile)
         }
         let turnable = work.filter { Self.needsTransport($0) }
         let outside = work.filter { profile in
             guard !Self.needsTransport(profile) else { return false }
-            return meta?.tags[profile.id] == nil
+            return meta?.tags[profile.id.uuidString] == nil
         }
         append("пинг при VPN: через пробные входы расширения — \(poolTargets.count), вне пула — \(outside.count)")
         if let probe, !poolTargets.isEmpty {
             await measureViaTunnelProbe(poolTargets, probe: probe)
         }
         if transportRaised {
-            for profile in turnable where meta?.tags[profile.id] == nil {
+            for profile in turnable where meta?.tags[profile.id.uuidString] == nil {
                 markSkipped(profile, "не измерено при VPN — порт 9000 занят транспортом туннеля")
             }
         } else {
