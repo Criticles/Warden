@@ -64,16 +64,11 @@ enum Probe {
     static func viaProxy(port: Int, addressOnly: Bool = false) async -> ProbeResult {
         if var result = await trace(port: port, addressOnly: addressOnly) {
             // Сервер может отвечать на trace к 1.1.1.1 и при этом не пропускать реальный
-            // трафик (БС/DPI в РФ: мелкий запрос проскакивает, Instagram — нет). Для
-            // иностранных выходов проверяем, что заблокированный ресурс реально открывается;
-            // у российского выхода Instagram недоступен по определению — его не проверяем.
-            let code = result.countryCode?.uppercased() ?? ""
-            if code != "RU" {
-                let open = await blockedReachable(port: port)
-                if !open {
-                    return ProbeResult(ok: false,
-                                       error: "1.1.1.1 отвечает, но Instagram не открывается")
-                }
+            // трафик (БС/DPI в РФ: мелкий запрос проскакивает, Google — нет). Поэтому
+            // «жив» = пришёл trace И прошёл запрос к Google (IP-литералом, без DNS).
+            if !(await googleReachable(port: port)) {
+                return ProbeResult(ok: false,
+                                   error: "1.1.1.1 отвечает, но Google не открывается")
             }
             // Замер задержки — отдельно: у trace время включает TLS и работу CDN.
             result.millis = await ping(port: port, addressOnly: addressOnly) ?? result.millis
@@ -129,22 +124,57 @@ enum Probe {
         }
     }
 
-    /// Ресурс-канарейка: в РФ заблокирован, с рабочего зарубежного выхода открывается.
-    /// Любой HTTP-ответ (включая 302/403) — значит канал реально пропускает трафик.
-    private static func blockedReachable(port: Int, timeout: TimeInterval = 3) async -> Bool {
-        guard let url = URL(string: "https://www.instagram.com/") else { return true }
+    /// Google-цель: `generate_204` на IP-литерале 8.8.8.8 — сертификат на адрес
+    /// валидный, DNS не нужен (в БС и у операторов домен может не резолвиться).
+    static let googleURL = URL(string: "https://8.8.8.8/generate_204")!
+
+    /// Только Google: сторожу гео (IP/страна) не нужно — хватает «дошло ли через сервер».
+    /// Любой HTTP-ответ 2xx/3xx — канал реально пропускает трафик.
+    private static func googleReachable(port: Int, timeout: TimeInterval = 3) async -> Bool {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.connectionProxyDictionary = proxySettings(port: port)
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         do {
-            let (_, response) = try await session.data(from: url)
-            return ((response as? HTTPURLResponse)?.statusCode ?? 0) > 0
+            let (_, response) = try await session.data(from: googleURL)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            return (200..<400).contains(status)
         } catch {
             return false
         }
+    }
+
+    /// Отклик до Google через локальный вход: прогрев, потом две пробы по keep-alive,
+    /// результат — минимум. nil — не прошло (сервер не выпустил трафик).
+    static func googleRTT(port: Int, timeout: TimeInterval = 4) async -> Int? {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
+        configuration.httpMaximumConnectionsPerHost = 1
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.connectionProxyDictionary = proxySettings(port: port)
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        guard let (_, warm) = try? await session.data(from: googleURL),
+              let warmStatus = (warm as? HTTPURLResponse)?.statusCode,
+              (200..<400).contains(warmStatus)
+        else { return nil }
+        var best: Int?
+        for _ in 0..<2 {
+            let clock = Date()
+            guard let (_, response) = try? await session.data(from: googleURL),
+                  let status = (response as? HTTPURLResponse)?.statusCode,
+                  (200..<400).contains(status)
+            else { continue }
+            let millis = Int(Date().timeIntervalSince(clock) * 1000)
+            if millis > 0 { best = min(best ?? millis, millis) }
+        }
+        return best
     }
 
     /// Настройки локального прокси для URLSession: адрес, порт и, если включено, авторизация.

@@ -437,7 +437,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let maxAcceptableMs = 500
     /// Отклик, при котором текущий сервер уже «плох» (не мёртв, но жить неприятно).
     private static let poorMs = 500
-    private static let latencyURL = "https://1.1.1.1/cdn-cgi/trace"
+    private static let latencyURL = "https://8.8.8.8/generate_204"
 
     private static var quarantine: [String: (until: Date, level: Int)] = [:]
     private static let quarantineLock = NSLock()
@@ -471,23 +471,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         quarantineLock.unlock()
     }
 
-    /// Отклик через сервер — тем же путём, что кнопка «Пинг» в списке: пробный вход
-    /// этого сервера в ядре туннеля (probe-<tag>) → прогрев и лучший из четырёх
-    /// запросов. Раньше здесь был ClashApi.delay — полный URL-тест с установкой TCP/TLS,
-    /// его цифры вдвое-втрое больше RTT, и порог 500 мс по ним не работал (а Turnable
-    /// и CDN не проходили почти никогда). Нет пробного входа (старая мета) — прежний delay.
+    /// Отклик через сервер — тем же пробным входом (probe-<tag>), что и кнопка «Пинг»,
+    /// но сторожу гео не нужно: только Google `generate_204` по IP-литералу 8.8.8.8
+    /// (без DNS) через этот сервер. trace к 1.1.1.1 сам по себе может проходить,
+    /// когда реальный трафик сервер не пропускает (БС/DPI) — поэтому не он.
+    /// Нет пробного входа (старая мета) — прежний ClashApi.delay.
     private static func measure(_ tag: String) async -> Int? {
         var best: Int?
         for attempt in 0..<2 {
             var measured: Int?
             let meta = TunnelMeta.read()
             if let port = meta?.ports[tag] {
-                // Эндпоинт-серверы (WG/AWG/Turnable) меряем IP-литералом: домен
-                // внутри туннеля упирается в DNS и проба гибнет по таймауту.
-                let literal = meta?.endpointTags.contains(tag) ?? false
-                if let result = await Probe.timed(port: port, timeout: 7, addressOnly: literal), result.ok {
-                    measured = result.millis
-                }
+                measured = await Probe.googleRTT(port: port, timeout: 4)
             } else if let delay = await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000) {
                 measured = delay
             }
