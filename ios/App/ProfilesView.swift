@@ -1747,7 +1747,7 @@ struct ServerRow: View {
         guard let bulk, bulk.done else { return nil }
         if bulk.failed { return bulk.note == ProbeResult.cancelled ? ProbeResult.cancelled : ProbeResult.failed }
         guard let result = bulk.result else { return nil }
-        if result.ok { return result.exitLine }
+        if result.ok { return result.countryLine }
         return result.error == ProbeResult.failed ? ProbeResult.failed : ProbeResult.unavailable
     }
 

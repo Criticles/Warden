@@ -24,18 +24,11 @@ struct ProbeResult {
     /// Замер прервали кнопкой «стоп»: сервер не признан мёртвым, просто не успели.
     static let cancelled = "Пинг отменён"
 
-    /// Третья строка строки списка: флаг, страна по-русски и выходной IP.
-    /// nil — значит провал или данных нет.
-    var exitLine: String? {
+    /// Третья строка строки списка: флаг и страна по-русски (без адреса — он в карточке
+    /// активного сервера сверху). nil — значит провал или данных нет.
+    var countryLine: String? {
         guard ok else { return nil }
-        var parts: [String] = []
-        if let name = Probe.countryName(code: countryCode, fallback: country) {
-            parts.append(name)
-        }
-        if let ip, !ip.isEmpty {
-            parts.append(ip)
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return Probe.countryName(code: countryCode, fallback: country)
     }
 
     /// «🇫🇮 FI · 186 мс» — для строки списка: страна кодом, чтобы всё влезало в одну строку.
