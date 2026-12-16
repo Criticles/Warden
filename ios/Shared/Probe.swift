@@ -70,6 +70,18 @@ enum Probe {
     /// а Cloudflare отдаёт на нём тот же `ip=`/`loc=`.
     static func viaProxy(port: Int, addressOnly: Bool = false) async -> ProbeResult {
         if var result = await trace(port: port, addressOnly: addressOnly) {
+            // Сервер может отвечать на trace к 1.1.1.1 и при этом не пропускать реальный
+            // трафик (БС/DPI в РФ: мелкий запрос проскакивает, Instagram — нет). Для
+            // иностранных выходов проверяем, что заблокированный ресурс реально открывается;
+            // у российского выхода Instagram недоступен по определению — его не проверяем.
+            let code = result.countryCode?.uppercased() ?? ""
+            if code != "RU" {
+                let open = await blockedReachable(port: port)
+                if !open {
+                    return ProbeResult(ok: false,
+                                       error: "1.1.1.1 отвечает, но Instagram не открывается")
+                }
+            }
             // Замер задержки — отдельно: у trace время включает TLS и работу CDN.
             result.millis = await ping(port: port, addressOnly: addressOnly) ?? result.millis
             return result
@@ -121,6 +133,24 @@ enum Probe {
                                millis: Int(Date().timeIntervalSince(clock) * 1000))
         } catch {
             return nil
+        }
+    }
+
+    /// Ресурс-канарейка: в РФ заблокирован, с рабочего зарубежного выхода открывается.
+    /// Любой HTTP-ответ (включая 302/403) — значит канал реально пропускает трафик.
+    private static func blockedReachable(port: Int, timeout: TimeInterval = 3) async -> Bool {
+        guard let url = URL(string: "https://www.instagram.com/") else { return true }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
+        configuration.connectionProxyDictionary = proxySettings(port: port)
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (_, response) = try await session.data(from: url)
+            return ((response as? HTTPURLResponse)?.statusCode ?? 0) > 0
+        } catch {
+            return false
         }
     }
 

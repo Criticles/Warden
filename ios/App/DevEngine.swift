@@ -915,9 +915,10 @@ final class DevEngine: ObservableObject {
         // а не живут отдельными числами: раньше настройка действовала на одиночный пинг
         // и поочерёдную проверку, а параллельная пачка — на своих 8/15 с.
         let base = max(2.0, Double(Self.probeTimeoutMS) / 1_000)
-        let plainTimeout = base + 3      // 8 с при базе 5
+        // Проба теперь дольше: trace + проверка Instagram + замер пинга.
+        let plainTimeout = base + 5      // 10 с при базе 5
         let endpointTimeout = base + 10  // 15 с: WG/AWG в пачке поднимают хендшейк дольше
-        let retryTimeout = base + 7      // 12 с: вторая попытка обычным
+        let retryTimeout = base + 8      // 13 с: вторая попытка обычным
         let limit = Self.pingConcurrency
         var queue = available
         while !queue.isEmpty && !cancelRequested && !Task.isCancelled {
@@ -1027,7 +1028,9 @@ final class DevEngine: ObservableObject {
             // Endpoint-профили (WireGuard, WARP, цепочки) меряются тем же таймаутом, что и
             // остальные: отдельные 16 секунд были нужны только для мёртвых эндпоинтов,
             // а живой отвечает за 1–3 секунды, как и в Throne на ПК.
-            let attempt = transport ? transportSec : probeSec
+            // Проба многошаговая (trace → Instagram → пинг), поэтому к таймауту из
+            // настроек добавляем запас; дальше — повторы до дедлайна ×3.
+            let attempt = transport ? transportSec : max(3.0, probeSec + 4)
             let deadline = Date().addingTimeInterval(transport ? attempt * 3 : probeSec * 3)
             var result = await Probe.timed(port: probePort, timeout: attempt,
                                            addressOnly: endpointKind)
@@ -1051,7 +1054,7 @@ final class DevEngine: ObservableObject {
     func probeActive(profile: Profile) async {
         guard running, !transportOnly else { return }
         let port = probePort
-        let attempt = max(3.0, Double(Self.probeTimeoutMS) / 1_000)
+        let attempt = max(3.0, Double(Self.probeTimeoutMS) / 1_000 + 4)
         // Ядро поднялось, но соединение с сервером ещё устанавливается: хендшейк
         // mieru/WireGuard занимает секунды, и одиночная проба сразу после старта
         // отвечала «нет ответа» — живой сервер подписывался «Недоступен».
