@@ -873,7 +873,10 @@ final class DevEngine: ObservableObject {
                 // не хватало — под нагрузкой параллельного замера пробы массово
                 // падали по таймауту (все строки разом «Недоступен»).
                 // Endpoint-профилям — только IP-литерал, иначе DNS съедает 10 с таймаута.
-                let addressOnly = ConfigBuilder.isEndpointProfile(profile)
+                // addressOnly: эндпоинтам — всегда (DNS им вреден), а при поднятом VPN — всем:
+                // проба идёт мимо туннеля, но DNS в мобильной сети (БС) подменяет
+                // www.cloudflare.com, и все пробы разом падали с «A TLS error … -1200».
+                let addressOnly = ConfigBuilder.isEndpointProfile(profile) || LinkState.shared.tunnelConnected
                 group.addTask {
                     (profile.id, await Probe.timed(port: port, timeout: 8, addressOnly: addressOnly))
                 }
@@ -932,7 +935,9 @@ final class DevEngine: ObservableObject {
             // в схеме нет вовсе, поэтому DNS-таймауты 10 с из лога больше не участвуют, а живой
             // эндпоинт отвечает за 2–4 с. Мёртвый (WARP без валидных ключей) не отвечает никогда —
             // 16 с хватает, чтобы это увидеть, и не задерживает весь прогон.
-            let endpointKind = ConfigBuilder.isEndpointProfile(profile)
+            // При VPN — IP-литерал для всех: DNS оператора в БС подменяет домен пробы,
+            // и вся серия разом падала с TLS-ошибкой (NSURLErrorDomain -1200).
+            let endpointKind = ConfigBuilder.isEndpointProfile(profile) || LinkState.shared.tunnelConnected
             let probeSec = max(2.0, Double(Self.probeTimeoutMS) / 1_000)
             let transportSec = Double(Self.transportTimeoutMS) / 1_000
             // Endpoint-профили (WireGuard, WARP, цепочки) меряются тем же таймаутом, что и
