@@ -875,6 +875,13 @@ final class DevEngine: ObservableObject {
         // времени, а эндпоинты (WG/AWG) перепроверяем по очереди своим ядром — ровно
         // как одиночный пинг. Мёртвые по определению WARP-заготовки не перепроверяем.
         var retryPlain: [(id: UUID, profile: Profile)] = []
+        // Все таймауты считаются от «Таймаута проверки» в настройках (по умолчанию 5 с),
+        // а не живут отдельными числами: раньше настройка действовала на одиночный пинг
+        // и поочерёдную проверку, а параллельная пачка — на своих 8/15 с.
+        let base = max(2.0, Double(Self.probeTimeoutMS) / 1_000)
+        let plainTimeout = base + 3      // 8 с при базе 5
+        let endpointTimeout = base + 10  // 15 с: WG/AWG в пачке поднимают хендшейк дольше
+        let retryTimeout = base + 7      // 12 с: вторая попытка обычным
         let limit = Self.pingConcurrency
         var queue = available
         while !queue.isEmpty && !cancelRequested && !Task.isCancelled {
@@ -889,8 +896,7 @@ final class DevEngine: ObservableObject {
                 // проба идёт мимо туннеля, но DNS в мобильной сети (БС) подменяет
                 // www.cloudflare.com, и все пробы разом падали с «A TLS error … -1200».
                 let addressOnly = ConfigBuilder.isEndpointProfile(profile) || LinkState.shared.tunnelConnected
-                // Эндпоинтам (WG/AWG/WARP) хендшейк в пачке из 22 проб даёт больше времени.
-                let timeout: Double = ConfigBuilder.isEndpointProfile(profile) ? 15 : 8
+                let timeout: Double = ConfigBuilder.isEndpointProfile(profile) ? endpointTimeout : plainTimeout
                 group.addTask {
                     (profile.id, await Probe.timed(port: port, timeout: timeout, addressOnly: addressOnly))
                 }
@@ -923,7 +929,7 @@ final class DevEngine: ObservableObject {
                     guard let port = probePorts[item.id] else { continue }
                     let addressOnly = LinkState.shared.tunnelConnected
                     group.addTask {
-                        (item.id, await Probe.timed(port: port, timeout: 12, addressOnly: addressOnly))
+                        (item.id, await Probe.timed(port: port, timeout: retryTimeout, addressOnly: addressOnly))
                     }
                 }
                 for await (id, result) in group {
