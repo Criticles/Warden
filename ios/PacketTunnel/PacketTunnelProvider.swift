@@ -536,7 +536,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let maxAcceptableMs = 500
     /// Отклик, при котором текущий сервер уже «плох» (не мёртв, но жить неприятно).
     private static let poorMs = 500
-    private static let latencyURL = "https://8.8.8.8/generate_204"
+    private static let latencyURL = "https://8.8.8.8/resolve?name=example.com&type=A"
 
     private static var quarantine: [String: (until: Date, level: Int)] = [:]
     private static let quarantineLock = NSLock()
@@ -571,7 +571,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     /// Отклик через сервер — тем же пробным входом (probe-<tag>), что и кнопка «Пинг»,
-    /// но сторожу гео не нужно: только Google `generate_204` по IP-литералу 8.8.8.8
+    /// но сторожу гео не нужно: только Google DoH `resolve` по IP-литералу 8.8.8.8
     /// (без DNS) через этот сервер. trace к 1.1.1.1 сам по себе может проходить,
     /// когда реальный трафик сервер не пропускает (БС/DPI) — поэтому не он.
     /// Нет пробного входа (старая мета) — прежний ClashApi.delay.

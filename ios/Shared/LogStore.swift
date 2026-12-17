@@ -10,6 +10,9 @@ import Foundation
 ///
 /// Строки копятся в буфере и выкладываются пачкой: ядро на старте пишет сотни строк в секунду,
 /// а обновление `@Published` на каждую из них подвешивало экран журнала.
+/// Сколько строк журнала держим в памяти на канал (для показа нужно ~600).
+private let logMemoryLines = 20_000
+
 @MainActor
 final class LogStore: ObservableObject {
     static let shared = LogStore()
@@ -27,14 +30,18 @@ final class LogStore: ObservableObject {
         }
     }
 
-    @Published private(set) var coreText = ""
-    @Published private(set) var appText = ""
+    /// Счётчик изменений: экран журнала перерисовывается по нему, а не по
+    /// многомегабайтной строке. Раньше `@Published` держал по строке на 50 млн
+    /// знаков: каждые 250 мс она склеивалась заново (копия десятков МБ на главном
+    /// потоке), а при каждом показе журнала из неё резались и сортировались
+    /// сотни тысяч строк — отсюда лаги при входе в «Логи» и во время пинга.
+    @Published private(set) var revision = 0
 
-    /// Ограничение на каждый журнал, чтобы длинный лог не съел память приложения.
-    /// Раньше было 400 000 знаков — на активном трафике это ~2–3 минуты ядра,
-    /// и хвост «Пинг всех» не помещался. Теперь 50 млн знаков на канал (два канала
-    /// вместе — около 100 МБ): длинные тесты сторожа и серий влезают целиком.
-    private let limit = 50_000_000
+    /// Журнал в памяти — массив строк, а не одна строка на 50 млн знаков.
+    /// Полные журналы остаются на диске (файлы до 50 МБ), а для показа нужно
+    /// только свежее: последние `logMemoryLines` строк на канал (~4 МБ).
+    private var coreLines: [String] = []
+    private var appLines: [String] = []
     /// Буферы непринятых строк и признак уже запланированной выкладки.
     private var pendingCore = ""
     private var pendingApp = ""
@@ -66,11 +73,13 @@ final class LogStore: ObservableObject {
     }
 
     func append(_ line: String, stamp: Bool = true) {
+        // Сначала дешёвый отсев: DEBUG/TRACE ядра — это сотни строк в секунду,
+        // и гонять по каждой четыре регулярки маскирования незачем.
+        guard Self.isWorthKeeping(line) else { return }
         // Флаги стран — пары regional indicator: в моноширинном шрифте они рисуются
         // квадратами, и журнал превращается в кашу. Название страны в строке и так есть.
         // Токен подписки и ключи из строки убираем до записи: журнал пересылают как есть.
         let clean = Self.withoutFlags(SecretMask.apply(line))
-        guard Self.isWorthKeeping(clean) else { return }
         let now = Date()
         if !Self.alwaysKeep(clean), clean == lastLine, now.timeIntervalSince(lastLineAt) < 2 {
             suppressed += 1
@@ -114,7 +123,7 @@ final class LogStore: ObservableObject {
     /// не найти. Оставляем INFO, WARN и ERROR: старт, соединения, ошибки.
     /// Отбрасываем неважное только в обычном режиме: при включённом тумблере
     /// «Подробные логи» показываем всё, включая DEBUG/TRACE ядра.
-    private static func isWorthKeeping(_ line: String) -> Bool {
+    nonisolated private static func isWorthKeeping(_ line: String) -> Bool {
         // Строки расширения приходят как «[2026-…Z] core: DEBUG[…] …» — сначала
         // снимаем отметку времени, потом префикс «туннель: ». Иначе фильтр не видел
         // уровня, и в журнал лез весь DEBUG: тысячи строк за сеанс.
@@ -133,16 +142,27 @@ final class LogStore: ObservableObject {
     /// Выложить накопленное — одно обновление вместо сотни.
     func flush() {
         flushScheduled = false
+        guard !pendingCore.isEmpty || !pendingApp.isEmpty else { return }
         if !pendingCore.isEmpty {
-            coreText = Self.merge(pendingCore, into: coreText, limit: limit)
-            Self.persist(pendingCore, channel: .core)
+            let chunk = pendingCore
             pendingCore = ""
+            Self.persist(chunk, channel: .core)
+            Self.appendChunk(chunk, to: &coreLines)
         }
         if !pendingApp.isEmpty {
-            appText = Self.merge(pendingApp, into: appText, limit: limit)
-            Self.persist(pendingApp, channel: .app)
+            let chunk = pendingApp
             pendingApp = ""
+            Self.persist(chunk, channel: .app)
+            Self.appendChunk(chunk, to: &appLines)
         }
+        revision &+= 1
+    }
+
+    /// Дописать текст в кольцо строк канала, оставив только свежий хвост.
+    private static func appendChunk(_ chunk: String, to lines: inout [String]) {
+        lines.append(contentsOf: chunk.split(separator: "\n", omittingEmptySubsequences: true)
+            .map(String.init))
+        if lines.count > logMemoryLines { lines.removeFirst(lines.count - logMemoryLines) }
     }
 
     // MARK: - Файл журнала
@@ -191,7 +211,7 @@ final class LogStore: ObservableObject {
     }
 
     /// Убирает региональные индикаторы (эмодзи-флаги) из строки.
-    private static func withoutFlags(_ line: String) -> String {
+    nonisolated private static func withoutFlags(_ line: String) -> String {
         guard line.unicodeScalars.contains(where: { (0x1F1E6...0x1F1FF).contains($0.value) }) else {
             return line
         }
@@ -203,18 +223,13 @@ final class LogStore: ObservableObject {
         return String(scalars).trimmingCharacters(in: .whitespaces)
     }
 
-    private static func merge(_ chunk: String, into text: String, limit: Int) -> String {
-        var next = text + chunk
-        if next.count > limit {
-            next = String(next.suffix(limit / 2))
-        }
-        return next
-    }
-
+    /// Текст канала из памяти: запасной вариант, если файла на диске ещё нет.
     func text(for channel: Channel) -> String {
         switch channel {
-        case .core: return coreText + pendingCore
-        case .app: return appText + pendingApp
+        case .core:
+            return coreLines.joined(separator: "\n") + (pendingCore.isEmpty ? "" : "\n" + pendingCore)
+        case .app:
+            return appLines.joined(separator: "\n") + (pendingApp.isEmpty ? "" : "\n" + pendingApp)
         }
     }
 
@@ -222,14 +237,17 @@ final class LogStore: ObservableObject {
         switch channel {
         case .core:
             pendingCore = ""
-            coreText = ""
+            coreLines = []
             // Журнал расширения тоже: иначе после перезахода его хвост снова
             // подмержится в «Ядра» и «очищенный» журнал вернётся.
+            Self.tunnelLinesMerged = 0
+            Self.tunnelGeneration += 1
             TunnelLog.clear()
         case .app:
             pendingApp = ""
-            appText = ""
+            appLines = []
         }
+        revision &+= 1
         // Раньше очистка трогала только память: файлы core.log/app.log оставались,
         // и экспорт снова показывал старые часы логов («— текущая сессия —» после них).
         Self.truncateFile(channel)
@@ -297,38 +315,112 @@ final class LogStore: ObservableObject {
         return String(line[line.index(after: line.startIndex)..<close])
     }
 
+    /// Хвост канала из памяти.
+    private func tailLines(_ channel: Channel, _ count: Int) -> [String] {
+        let lines = channel == .core ? coreLines : appLines
+        return lines.count > count ? Array(lines.suffix(count)) : lines
+    }
+
     /// Слить два канала в хронологическом порядке и оставить хвост.
-    static func mergeChronological(core: String, app: String, limit: Int = 600) -> [String] {
-        func tail(_ text: String, _ lines: Int) -> [String] {
-            let parts = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-            return Array(parts.suffix(lines))
-        }
-        let a = tail(core, limit)
-        let b = tail(app, limit)
-        let merged = (a + b).sorted { timeKey($0) < timeKey($1) }
+    private func mergedTail(_ limit: Int) -> [String] {
+        let a = tailLines(.core, limit)
+        let b = tailLines(.app, limit)
+        let merged = (a + b).sorted { Self.timeKey($0) < Self.timeKey($1) }
         return Array(merged.suffix(limit))
     }
 
     /// «Логи»: только полезные строки обоих каналов, по времени.
     func userTail(_ lines: Int = 600) -> String {
-        let merged = Self.mergeChronological(core: text(for: .core), app: text(for: .app),
-                                             limit: max(lines * 4, 1200))
-        return merged.filter(Self.isUserLine).suffix(lines).joined(separator: "\n")
+        mergedTail(max(lines * 4, 1200)).filter(Self.isUserLine).suffix(lines)
+            .joined(separator: "\n")
     }
 
     /// «Подробные логи»: всё из обоих каналов, по времени.
     func allTail(_ lines: Int = 600) -> String {
-        Self.mergeChronological(core: text(for: .core), app: text(for: .app), limit: lines)
-            .joined(separator: "\n")
+        mergedTail(lines).joined(separator: "\n")
     }
 
-    /// Текст для экспорта «Логов»: из файлов и памяти, только полезные строки.
+    // MARK: - Журнал расширения
+
+    /// Сколько строк журнала расширения уже перенесено в память.
+    private static var tunnelLinesMerged = 0
+    /// Номер поколения: сброс журнала отменяет фоновый перенос начатый до него.
+    private static var tunnelGeneration = 0
+
+    /// Перенести в журнал новые строки расширения. Чтение файла (до 50 МБ) и
+    /// отсев DEBUG — в фоне, на главный поток приходит готовый хвост: иначе
+    /// вход в «Логи» вешал интерфейс на секунды.
+    func mergeTunnelLog() {
+        let known = Self.tunnelLinesMerged
+        let generation = Self.tunnelGeneration
+        Task.detached(priority: .utility) {
+            let lines = TunnelLog.read().split(separator: "\n").map(String.init)
+            var from = known
+            if lines.count < from { from = 0 }
+            guard lines.count > from else { return }
+            let fresh = Array(lines[from...])
+            let tail = fresh.count > logMemoryLines ? Array(fresh.suffix(logMemoryLines)) : fresh
+            let entries = Self.prepareTunnel(tail)
+            let total = lines.count
+            await MainActor.run {
+                guard Self.tunnelGeneration == generation else { return }
+                Self.tunnelLinesMerged = total
+                self.addTunnel(entries)
+            }
+        }
+    }
+
+    /// Для экспорта: то же самое, но синхронно — экспорт должен видеть свежий хвост.
+    func mergeTunnelLogSync() {
+        let lines = TunnelLog.read().split(separator: "\n").map(String.init)
+        var from = Self.tunnelLinesMerged
+        if lines.count < from { from = 0 }
+        guard lines.count > from else { return }
+        let fresh = Array(lines[from...])
+        let tail = fresh.count > logMemoryLines ? Array(fresh.suffix(logMemoryLines)) : fresh
+        Self.tunnelLinesMerged = lines.count
+        addTunnel(Self.prepareTunnel(tail))
+    }
+
+    /// Отобрать и отформатировать строки расширения (в фоне, без главного актора).
+    /// Секреты в них уже вымаскированы при записи в расширении.
+    nonisolated private static func prepareTunnel(_ lines: [String]) -> [String] {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        let stamp = formatter.string(from: Date())
+        var out: [String] = []
+        out.reserveCapacity(lines.count)
+        for raw in lines {
+            let line = withoutFlags("туннель: " + raw)
+            guard isWorthKeeping(line) else { continue }
+            out.append("[" + stamp + "] " + line)
+        }
+        return out
+    }
+
+    private func addTunnel(_ entries: [String]) {
+        guard !entries.isEmpty else { return }
+        coreLines.append(contentsOf: entries)
+        if coreLines.count > logMemoryLines { coreLines.removeFirst(coreLines.count - logMemoryLines) }
+        revision &+= 1
+    }
+
+    /// Дождаться, пока файловые записи доедут до диска (перед экспортом).
+    func flushAndWait() {
+        flush()
+        Self.fileQueue.sync {}
+    }
+
+    // MARK: - Экспорт
+
+    /// Текст для экспорта «Логов»: из файла (он полный), только полезные строки.
+    /// Память подмешивается лишь когда файла ещё нет — иначе одна и та же
+    /// сессия попадала в экспорт дважды.
     func textForUsefulExport() -> String {
         var out = ""
         for channel in [Channel.core, Channel.app] {
             let stored = Self.fileText(channel)
-            let memory = text(for: channel)
-            let all = stored + (stored.isEmpty || memory.isEmpty ? "" : "\n") + memory
+            let all = stored.isEmpty ? text(for: channel) : stored
             let useful = all.split(separator: "\n", omittingEmptySubsequences: false)
                 .map(String.init).filter(Self.isUserLine)
             if !useful.isEmpty {
@@ -339,14 +431,11 @@ final class LogStore: ObservableObject {
         return out
     }
 
-    /// Текст для экспорта «Подробных логов»: всё из файлов и памяти.
+    /// Текст для экспорта «Подробных логов»: из файла (он полный), без дублей.
     func textForFullExport() -> String {
         func block(_ channel: Channel) -> String {
             let stored = Self.fileText(channel)
-            let memory = text(for: channel)
-            if stored.isEmpty { return memory }
-            if memory.isEmpty { return stored }
-            return stored + "\n— текущая сессия —\n" + memory
+            return stored.isEmpty ? text(for: channel) : stored
         }
         let core = block(.core)
         let app = block(.app)
@@ -356,13 +445,7 @@ final class LogStore: ObservableObject {
 
     /// Хвост журнала для показа: `Text` на сотнях килобайт подвисает, а свежее — внизу.
     func tail(_ lines: Int = 600, channel: Channel = .core) -> String {
-        var snapshot = text(for: channel)
-        if snapshot.isEmpty { return "" }
-        let parts = snapshot.split(separator: "\n", omittingEmptySubsequences: false)
-        if parts.count > lines {
-            snapshot = parts.suffix(lines).joined(separator: "\n")
-        }
-        return snapshot
+        tailLines(channel, lines).joined(separator: "\n")
     }
 
     private static let formatter: DateFormatter = {

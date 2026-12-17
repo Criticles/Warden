@@ -63,8 +63,8 @@ enum Probe {
     /// а Cloudflare отдаёт на нём тот же `ip=`/`loc=`.
     /// Одна проба — одна попытка, как в Throne PC: на всю пробу даётся `timeout`
     /// (по умолчанию 5 с из настроек). Сначала trace `1.1.1.1/cdn-cgi/trace`
-    /// (IP, страна), затем Google `8.8.8.8/generate_204`: первый запрос прогревает
-    /// соединение, второй даёт RTT; в результат — минимум. Резервные ipinfo/ipwho
+    /// (IP, страна), затем Google `8.8.8.8/resolve?name=example.com&type=A`: первый запрос
+    /// прогревает соединение, второй даёт RTT; в результат — минимум. Резервные ipinfo/ipwho
     /// убраны: они тянулись до 20 с и только затягивали провал.
     static func viaProxy(port: Int, addressOnly: Bool = false) async -> ProbeResult {
         await viaProxy(port: port, addressOnly: addressOnly, timeout: baseTimeout)
@@ -79,10 +79,17 @@ enum Probe {
 
     static func viaProxy(port: Int, addressOnly: Bool, timeout: TimeInterval) async -> ProbeResult {
         let deadline = Date().addingTimeInterval(max(1.5, timeout))
-        guard var result = await trace(port: port, timeout: remaining(deadline)) else {
+        // Trace (адрес и страна) и Google (RTT) идут по разным хостам и друг от друга
+        // не зависят: запускаем их одновременно, а не подряд — каждый холодный TLS
+        // стоит ~0.5–0.6 с, и подряд проба тратила их дважды. RTT по-прежнему из
+        // Google-замера (прогрев + keep-alive, минимум), trace — только адрес/страна.
+        let traceTask = Task { await trace(port: port, timeout: remaining(deadline)) }
+        let googleTask = Task { await googleProbe(port: port, deadline: deadline) }
+        guard var result = await traceTask.value else {
+            googleTask.cancel()
             return ProbeResult(ok: false, error: "нет ответа")
         }
-        guard let ms = await googleProbe(port: port, deadline: deadline) else {
+        guard let ms = await googleTask.value else {
             return ProbeResult(ok: false, error: "1.1.1.1 отвечает, но Google не открывается")
         }
         result.millis = ms
@@ -134,10 +141,13 @@ enum Probe {
         }
     }
 
-    /// Google-цель: `generate_204` на IP-литерале 8.8.8.8 — сертификат на адрес
-    /// валидный, DNS не нужен. Первый запрос прогревает TLS (может включать хендшейк),
-    /// второй идёт по keep-alive; в результат — минимум (как два запроса в Throne PC).
-    static let googleURL = URL(string: "https://8.8.8.8/generate_204")!
+    /// Google-цель: DoH JSON `resolve` на IP-литерале 8.8.8.8 — сертификат на адрес
+    /// валидный, DNS не нужен, в ответе видно данные (Status/Answer), а не пустота
+    /// `generate_204`. По скорости то же самое: прогрев ~0.56–0.61 с, keep-alive
+    /// ~137 мс против ~143 мс у generate_204 (замерено). Первый запрос прогревает TLS
+    /// (может включать хендшейк), второй идёт по keep-alive; в результат — минимум
+    /// (как два запроса в Throne PC).
+    static let googleURL = URL(string: "https://8.8.8.8/resolve?name=example.com&type=A")!
 
     /// Отклик до Google через локальный вход в пределах общего дедлайна пробы.
     /// nil — не прошло (сервер не выпустил трафик).
@@ -158,15 +168,24 @@ enum Probe {
             let request = URLRequest(url: googleURL, cachePolicy: .reloadIgnoringLocalCacheData,
                                      timeoutInterval: left)
             let clock = Date()
-            guard let (_, response) = try? await session.data(for: request),
-                  let status = (response as? HTTPURLResponse)?.statusCode,
-                  (200..<400).contains(status) else {
+            guard let (data, response) = try? await session.data(for: request),
+                  googleAnswerOK(data, response) else {
                 return best
             }
             let millis = Int(Date().timeIntervalSince(clock) * 1000)
             if millis > 0 { best = min(best ?? millis, millis) }
         }
         return best
+    }
+
+    /// Ответ Google засчитан, только если статус 2xx/3xx и в теле есть поле
+    /// `"Status"` из DoH JSON: так 200 от подменного портала или страница-заглушка
+    /// не выдаются за живой Google.
+    private static func googleAnswerOK(_ data: Data, _ response: URLResponse?) -> Bool {
+        guard let status = (response as? HTTPURLResponse)?.statusCode,
+              (200..<400).contains(status),
+              let text = String(data: data, encoding: .utf8) else { return false }
+        return text.contains("\"Status\"")
     }
 
     /// Отклик до Google для сторожа (как в сборке 368): прогрев + две пробы
@@ -181,16 +200,14 @@ enum Probe {
         configuration.connectionProxyDictionary = proxySettings(port: port)
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        guard let (_, warm) = try? await session.data(from: googleURL),
-              let warmStatus = (warm as? HTTPURLResponse)?.statusCode,
-              (200..<400).contains(warmStatus)
+        guard let (warmData, warm) = try? await session.data(from: googleURL),
+              googleAnswerOK(warmData, warm)
         else { return nil }
         var best: Int?
         for _ in 0..<2 {
             let clock = Date()
-            guard let (_, response) = try? await session.data(from: googleURL),
-                  let status = (response as? HTTPURLResponse)?.statusCode,
-                  (200..<400).contains(status)
+            guard let (data, response) = try? await session.data(from: googleURL),
+                  googleAnswerOK(data, response)
             else { continue }
             let millis = Int(Date().timeIntervalSince(clock) * 1000)
             if millis > 0 { best = min(best ?? millis, millis) }

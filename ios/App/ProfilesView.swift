@@ -1029,7 +1029,9 @@ struct ProfilesView: View {
     private func ping(_ profile: Profile, _ map: [UUID: DevEngine.BulkRow]) -> Int {
         if let row = map[profile.id] {
             if !row.done {
-                // Идёт замер: держим прежнее место, пока не появится результат.
+                // «Пинг всех»: сортируем сразу, недомеренные строки — в самый конец.
+                if engine.seriesRunning { return Int.max }
+                // Одиночный пинг: пока идёт тест, строка держит прежнее место.
                 return placeAnchor[profile.id] ?? Int.max
             }
             if row.failed { return Int.max }
@@ -1215,64 +1217,6 @@ struct ProfilesView: View {
         }
         rememberPlace(profile)
         engine.runCheck(profile: profile)
-    }
-
-    /// Серия простых TCP-замеров: без ядра, пачками по настройке параллельности.
-    private func tcpSeries(_ targets: [Profile]) async {
-        let limit = prefs.pingConcurrency > 0 ? prefs.pingConcurrency : 8
-        var queue = targets
-        while !queue.isEmpty && !Task.isCancelled && !engine.isCancelRequested {
-            let batch = Array(queue.prefix(limit))
-            queue.removeFirst(batch.count)
-            await withTaskGroup(of: (UUID, Int?, ServerGeo.Entry?).self) { group in
-                for profile in batch {
-                    group.addTask {
-                        guard let address = ConfigBuilder.serverAddress(profile) else { return (profile.id, nil, nil) }
-                        async let geo = ServerGeo.entry(for: address.host)
-                        let millis = await TcpPing.measure(host: address.host, port: address.port)
-                        return (profile.id, millis, await geo)
-                    }
-                }
-                for await (id, millis, geo) in group {
-                    guard let profile = targets.first(where: { $0.id == id }) else { continue }
-                    engine.markProbing(profile)
-                    var result = ProbeResult()
-                    result.ok = millis != nil
-                    result.millis = millis
-                    // Страна и адрес — по самому серверу, без подключения через него.
-                    result.ip = geo?.ip
-                    result.country = geo?.country
-                    result.countryCode = geo?.code
-                    result.error = millis == nil ? "нет ответа (TCP)" : nil
-                    engine.applyProbe(result, for: profile)
-                }
-            }
-        }
-    }
-
-    /// Серия замеров ядром туннеля, пачками по настройке параллельности.
-    private func tunnelSeries(_ targets: [Profile]) async {
-        // 0 в настройке значит «все сразу» — как и в замере своим ядром.
-        // Раньше max(1, 0) превращал это в «по одному», и серия растягивалась на минуты.
-        let limit = prefs.pingConcurrency > 0 ? prefs.pingConcurrency : targets.count
-        var queue = targets
-        while !queue.isEmpty && !Task.isCancelled && !engine.isCancelRequested {
-            let size = min(limit, queue.count)
-            let batch = Array(queue.prefix(size))
-            queue.removeFirst(size)
-            await withTaskGroup(of: Void.self) { group in
-                for profile in batch {
-                    group.addTask { @MainActor in await self.tunnelPing(profile) }
-                }
-            }
-        }
-        guard prefs.autoFastest else { return }
-        var best: (id: UUID, millis: Int)?
-        for row in engine.bulk {
-            guard row.result?.ok == true, let millis = row.result?.millis else { continue }
-            if best == nil || millis < best!.millis { best = (row.id, millis) }
-        }
-        if let best { store.select(best.id) }
     }
 
     /// Тап по серверу: выбираем его, а если VPN уже поднят — сразу переключаем выход.

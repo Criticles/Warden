@@ -26,9 +26,11 @@ struct LogsView: View {
     @State private var mode: Mode
     @State private var exportItem: ExportFile?
     @State private var follow = true
-    /// Сколько строк журнала расширения уже перенесли: файл дописывается,
-    /// поэтому каждый раз берём только хвост.
-    private static var mergedTunnelLines = 0
+    /// Что сейчас на экране. Считаем и раскрашиваем хвост только когда он
+    /// реально изменился: иначе каждое обновление журнала (раз в 250 мс)
+    /// заново собирало AttributedString на 600 строк и подвешивало экран.
+    @State private var shown = ""
+    @State private var shownAttributed = AttributedString("")
 
     init(mode: Mode = .logs) {
         _mode = State(initialValue: mode)
@@ -37,7 +39,7 @@ struct LogsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                Text(tail.isEmpty ? "пусто" : attributed(tail))
+                Text(shown.isEmpty ? AttributedString("пусто") : shownAttributed)
                     .font(.system(size: 11, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -45,20 +47,19 @@ struct LogsView: View {
                 Color.clear.frame(height: 1).id("bottom")
             }
             .background(Color(uiColor: .secondarySystemBackground))
-            .onChange(of: logs.text(for: .core)) { _ in
-                guard follow else { return }
-                proxy.scrollTo("bottom", anchor: .bottom)
-            }
-            .onChange(of: logs.text(for: .app)) { _ in
+            .onChange(of: logs.revision) { _ in
+                refreshTail()
                 guard follow else { return }
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
             .onChange(of: mode) { _ in
+                refreshTail()
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
             .onAppear {
-                mergeTunnelLog()
+                logs.mergeTunnelLog()
                 logs.flush()
+                refreshTail()
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
             .navigationTitle("Журнал")
@@ -101,7 +102,6 @@ struct LogsView: View {
                         Button(role: .destructive) {
                             logs.clear(.core)
                             logs.clear(.app)
-                            Self.mergedTunnelLines = 0
                         } label: {
                             Label("Очистить", systemImage: "trash")
                         }
@@ -118,6 +118,14 @@ struct LogsView: View {
 
     private var tail: String {
         mode == .logs ? logs.userTail(600) : logs.allTail(600)
+    }
+
+    /// Пересобрать показываемый хвост, только если он изменился.
+    private func refreshTail() {
+        let fresh = tail
+        guard fresh != shown else { return }
+        shown = fresh
+        shownAttributed = attributed(fresh)
     }
 
     /// Вид строки для подсветки. Ошибки — красным, сеть — синим, сторож — акцентным
@@ -196,23 +204,11 @@ struct LogsView: View {
         return prefixes.contains { text.hasPrefix($0) }
     }
 
-    /// Журнал расширения лежит отдельным файлом в App Group. Дописываем его хвост
-    /// в канал «Ядра» с пометкой, чтобы он не терялся: из расширения к нам ничего не приходит.
-    private func mergeTunnelLog() {
-        let lines = TunnelLog.read().split(separator: "\n").map(String.init)
-        if lines.count < Self.mergedTunnelLines { Self.mergedTunnelLines = 0 }
-        guard lines.count > Self.mergedTunnelLines else { return }
-        for line in lines[Self.mergedTunnelLines...] {
-            LogStore.shared.append("туннель: " + line, stamp: false)
-        }
-        Self.mergedTunnelLines = lines.count
-    }
-
     private func export(_ mode: Mode) {
         // Свежий хвост журнала расширения: без перечитывания экспорт показывает
         // слепок на момент последнего входа на экран.
-        mergeTunnelLog()
-        logs.flush()
+        logs.mergeTunnelLogSync()
+        logs.flushAndWait()
         let text = mode == .logs ? logs.textForUsefulExport() : logs.textForFullExport()
         write(text.isEmpty ? "журнал пуст\n" : text, suffix: mode == .logs ? "logs" : "detailed")
     }

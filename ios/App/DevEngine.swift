@@ -101,7 +101,7 @@ final class DevEngine: ObservableObject {
     @Published private(set) var probing = false
     /// Просьба остановить серию проверок или тестов скорости.
     private var cancelRequested = false
-    /// Флаг отмены серии читают серии замеров (tcpSeries/tunnelSeries).
+    /// Флаг отмены серии читают обработчики замера (checkSequential/checkAll).
     var isCancelRequested: Bool { cancelRequested }
     /// Задача текущего замера: отмена должна прерывать запросы, а не выставлять флаг.
     private var measurementTask: Task<Void, Never>?
@@ -613,6 +613,9 @@ final class DevEngine: ObservableObject {
 
     @Published private(set) var bulk: [BulkRow] = []
     @Published private(set) var bulkRunning = false
+    /// Идёт именно «Пинг всех» (серия), а не одиночный замер: список сортируется
+    /// сразу по приходящим результатам, а ещё не проверенные строки уходят в конец.
+    @Published private(set) var seriesRunning = false
 
     /// Профили, задержку которых можно спросить прямо в живом конфиге: у каждого свой пробный
     /// вход, а route.rules ссылается и на outbound, и на endpoint — то есть WireGuard тоже.
@@ -633,9 +636,10 @@ final class DevEngine: ObservableObject {
         }
         guard !bulkRunning, !profiles.isEmpty else { return }
         bulkRunning = true
+        seriesRunning = true
         probing = true
         cancelRequested = false
-        defer { bulkRunning = false; probing = false }
+        defer { bulkRunning = false; seriesRunning = false; probing = false }
         // Прошлые результаты сохраняем: на время серии строка показывает кружок,
         // а если замер не удался/прервался — старое значение не теряется.
         let old = bulk
@@ -775,16 +779,18 @@ final class DevEngine: ObservableObject {
             let batch = Array(queue.prefix(size))
             queue.removeFirst(size)
             let byID = Dictionary(uniqueKeysWithValues: batch.map { ($0.id, $0) })
-        await withTaskGroup(of: (UUID, ProbeResult?).self) { group in
+        await withTaskGroup(of: (UUID, ProbeResult?, Double).self) { group in
             for profile in batch where !cancelRequested && !Task.isCancelled {
                 guard let port = probePorts[profile.id] else { continue }
                 let addressOnly = ConfigBuilder.isEndpointProfile(profile) || LinkState.shared.tunnelConnected
                 let timeout: Double = ConfigBuilder.isEndpointProfile(profile) ? endpointTimeout : base
                 group.addTask {
-                    (profile.id, await Probe.timed(port: port, timeout: timeout, addressOnly: addressOnly))
+                    let clock = Date()
+                    let result = await Probe.timed(port: port, timeout: timeout, addressOnly: addressOnly)
+                    return (profile.id, result, Date().timeIntervalSince(clock))
                 }
             }
-            for await (id, result) in group {
+            for await (id, result, elapsed) in group {
                 guard let profile = byID[id],
                       let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
                 if result?.ok == true {
@@ -793,9 +799,15 @@ final class DevEngine: ObservableObject {
                     continue
                 }
                 if ConfigBuilder.isEndpointProfile(profile) {
-                    // Эндпоинты (включая WARP-заготовки: они бывают просто временно
-                    // недоступны) не в measured — уйдут в checkSequential и будут
-                    // проверены по очереди своим ядром, как обычный сервер.
+                    // Эндпоинт не ответил за отведённые T+5 с в пуле — это уже полный
+                    // замер: повторять его последовательно (старт ядра заново и ещё до
+                    // T+5 с) незачем, иначе один мёртвый WARP стоил 20 с. В очередь
+                    // отдаём только быстрый сбой: пул дал порт, а проба сорвалась
+                    // сразу (конфиг не поднялся) — там повтор своим ядром оправдан.
+                    if elapsed >= endpointTimeout * 0.75 {
+                        measured.insert(id)
+                        applyOutcome(result, at: row, profileID: id)
+                    }
                     continue
                 }
                 // Обычный провалился — это и есть результат: одна попытка, как в Throne.
@@ -856,7 +868,10 @@ final class DevEngine: ObservableObject {
                 let waited = String(format: "%.1f", Date().timeIntervalSince(waitStarted))
                 if ready {
                     append("turnable: подъём занял \(waited) с")
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    // Событие `first peer connected` уже значит, что SRTP-сессия поднята;
+                    // прежняя секунда сверху была перестраховкой. Полсекунды хватает
+                    // маршруту на первый пакет, остальное добирает сама проба.
+                    try? await Task.sleep(nanoseconds: 200_000_000)
                 } else {
                     applyOutcome(ProbeResult(ok: false,
                                              error: "Turnable не поднялся за \(Self.turnableWaitSec) с"),
@@ -873,7 +888,9 @@ final class DevEngine: ObservableObject {
                 ?? ProbeResult(ok: false, error: "таймаут проверки")
             applyOutcome(result, at: index, profileID: profile.id)
             stop()
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            // `stop()` гасит сервис синхронно; короткая пауза — только чтобы ядро
+            // успело отпустить порт перед следующим стартом (было 300 мс).
+            try? await Task.sleep(nanoseconds: 100_000_000)
         }
     }
 
@@ -885,7 +902,7 @@ final class DevEngine: ObservableObject {
             if turnable.ready { return true }
             if cancelRequested || Task.isCancelled { return false }
             if !turnable.running { return false }
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(nanoseconds: 100_000_000)
         }
         return turnable.ready
     }
@@ -1134,10 +1151,12 @@ final class DevEngine: ObservableObject {
         // таймаут, уважаем его (но не меньше трёх секунд: старт ядра быстрее не бывает).
         let stored = UserDefaults.standard.integer(forKey: "prefs.testTimeoutSec")
         // Ожидание «ядро начало слушать» — не дольше минуты, иначе интерфейс повиснет.
-        let attempts = stored > 0 ? min(max(6, stored * 2), 120) : 20
+        // Опрос раз в 100 мс: ядро обычно открывает порт за 0.2–0.3 с, а шаг в
+        // полсекунды добавлял к каждому последовательному старту до 0.4 с впустую.
+        let attempts = stored > 0 ? min(max(30, stored * 10), 600) : 100
         for _ in 0..<attempts {
             if running, isListening() { return true }
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            try? await Task.sleep(nanoseconds: 100_000_000)
         }
         return false
     }
@@ -1214,9 +1233,13 @@ final class DevEngine: ObservableObject {
 
     /// sing-box пишет логи с ANSI-последовательностями — в Text их видно как `[36mINFO[0m`.
     private static func stripANSI(_ text: String) -> String {
-        text.replacingOccurrences(of: "\u{001B}\\[[0-9;]*m",
-                                  with: "",
-                                  options: .regularExpression)
+        // Быстрый путь: регулярка с `replacingOccurrences` компилируется на каждый
+        // вызов, а строк без ANSI — почти все; сотни лишних компиляций в секунду
+        // тормозили главный поток.
+        guard text.contains("\u{001B}") else { return text }
+        return text.replacingOccurrences(of: "\u{001B}\\[[0-9;]*m",
+                                         with: "",
+                                         options: .regularExpression)
     }
 
     private static func describe(_ error: Error) -> String {
