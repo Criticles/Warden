@@ -237,7 +237,7 @@ final class LogStore: ObservableObject {
 
     private static func truncateFile(_ channel: Channel) {
         guard let url = fileURL(channel) else { return }
-        fileQueue.async { try? "".write(to: url, options: .atomic) }
+        fileQueue.async { try? Data().write(to: url, options: .atomic) }
     }
 
     // MARK: - «Логи» (полезное пользователю) и «Подробные логи»
