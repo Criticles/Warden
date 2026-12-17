@@ -489,6 +489,11 @@ enum ConfigBuilder {
                 let type = item["type"] as? String ?? ""
                 guard type != "direct", type != "block", type != "selector", type != "urltest"
                 else { return item }
+                // Локальные выходы (socks на Xray-хелпер, WG-эндпоинт на транспорт Turnable)
+                // привязывать к физической сети нельзя: 127.0.0.1 идёт через lo0, сокет с
+                // привязкой к en0 просто не откроется. Наружу за них ходит либо сам
+                // хелпер (sockopt.interface), либо транспорт (его слушает 127.0.0.1).
+                if dialsLoopback(item) { return item }
                 var copy = item
                 copy["bind_interface"] = interface
                 return copy
@@ -497,6 +502,20 @@ enum ConfigBuilder {
         guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8) else { return json }
         return text
+    }
+
+    /// Уходит ли выход только на петлю (127.0.0.1/localhost/::1) — такие не привязываем.
+    private static func dialsLoopback(_ item: [String: Any]) -> Bool {
+        func loopback(_ address: String) -> Bool {
+            let host = address.trimmingCharacters(in: .whitespaces).lowercased()
+            return host == "127.0.0.1" || host == "localhost" || host == "::1"
+        }
+        if let server = item["server"] as? String, loopback(server) { return true }
+        if let peers = item["peers"] as? [[String: Any]] {
+            let addresses = peers.compactMap { $0["address"] as? String }
+            return !addresses.isEmpty && addresses.allSatisfy(loopback)
+        }
+        return false
     }
 
     /// Есть ли у эндпоинта с этим тегом собственный IPv6-адрес.
@@ -1691,7 +1710,11 @@ enum ConfigBuilder {
         let endpoint = (wg["endpoint"] as? String) ?? "127.0.0.1:\(wireturnPort)"
         let parts = endpoint.split(separator: ":")
         let host = parts.count > 0 ? String(parts[0]) : "127.0.0.1"
-        let port = parts.count > 1 ? (Int(parts[1]) ?? wireturnPort) : wireturnPort
+        var port = parts.count > 1 ? (Int(parts[1]) ?? wireturnPort) : wireturnPort
+        // Замер при поднятом VPN: транспорт приложения слушает сдвинутый порт
+        // (probeShift), значит и эндпоинт в конфиге пробы должен смотреть туда же —
+        // иначе упрётся в 9000, занятый системным туннелем.
+        if probeShift > 0, port == wireturnPort { port += probeShift }
 
         let addresses = (wg["address"] as? String ?? "")
             .split(separator: ",")
@@ -1721,7 +1744,11 @@ enum ConfigBuilder {
         let endpoint = (wg["endpoint"] as? String) ?? "127.0.0.1:\(wireturnPort)"
         let parts = endpoint.split(separator: ":")
         let host = parts.count > 0 ? String(parts[0]) : "127.0.0.1"
-        let port = parts.count > 1 ? (Int(parts[1]) ?? wireturnPort) : wireturnPort
+        var port = parts.count > 1 ? (Int(parts[1]) ?? wireturnPort) : wireturnPort
+        // Замер при поднятом VPN: транспорт приложения слушает сдвинутый порт
+        // (probeShift), значит и эндпоинт в конфиге пробы должен смотреть туда же —
+        // иначе упрётся в 9000, занятый системным туннелем.
+        if probeShift > 0, port == wireturnPort { port += probeShift }
 
         let addresses = (wg["address"] as? String ?? "")
             .split(separator: ",")

@@ -1197,78 +1197,24 @@ struct ProfilesView: View {
         return nil
     }
 
-    /// Пинг через расширение: у каждого сервера свой пробный вход внутри туннеля,
-    /// поэтому замер идёт именно через этот сервер, а не через активный.
+    /// Пинг сервера — всегда своим ядром приложения, тем же путём, что и без VPN.
+    /// При поднятом туннеле ядро встаёт рядом на сдвинутых портах и смотрит в
+    /// физическую сеть, поэтому пул туннеля и «Приоритет» на замер не влияют:
+    /// пробные входы расширения и Clash API для пинга больше не используются.
     private func tunnelPing(_ profile: Profile) async {
         // Пока идёт замер, строка держит прежнее место в сортировке по пингу.
         rememberPlace(profile)
-        // XHTTP-профиль не имеет тега sing-box: меряем через http-вход Xray в
-        // расширении (8892) — он отдаёт выходной IP и страну, как обычная проба.
-        if tunnel.isConnected, profile.kind == .xray,
-           TunnelMeta.read()?.tags[profile.id.uuidString] == nil {
-            engine.markProbing(profile)
-            let seconds = max(5.0, Double(prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5))
-            let result = await Probe.timed(port: XrayConfig.httpPortBase, timeout: seconds)
-            engine.applyProbe(result ?? ProbeResult(ok: false, error: "нет ответа"), for: profile)
-            return
-        }
-        // WireTurn/Turnable-с-ключами не входят в пул sing-box (в конфиг туннеля кладётся
-        // wireguard-эндпоинт поверх локального транспорта), поэтому тега у них нет и
-        // замерять их через Clash API расширения нечем. Раньше кнопка здесь молча
-        // выходила — строка оставалась пустой. Теперь меряем своим ядром рядом с
-        // туннелем: runCheck поднимает его на сдвинутых портах (probeShift=1000) и
-        // привязывает сокеты к физическому интерфейсу, то есть замер идёт мимо VPN,
-        // как без него, а активное соединение туннеля не рвётся.
-        if DevEngine.needsTransport(profile) {
-            let meta = TunnelMeta.read()
-            let tag = meta?.tags[profile.id.uuidString]
-            let selectedTag = meta?.tags[meta?.selectedID ?? ""]
-            // Транспорт теперь ленивый: 9000 занят расширением только когда выбран
-            // сам Turnable. Если активен обычный сервер — меряем своим ядром, как без
-            // VPN. Если туннель на Turnable и у профиля есть тег — меряем через его
-            // пробный вход (путь ниже). Если туннель на другом Turnable — 9000 занят.
-            if tunnel.isConnected, let meta, meta.transportTag != nil,
-               selectedTag == meta.transportTag {
-                if tag == nil {
-                    engine.applyProbe(ProbeResult(ok: false, error: "при VPN не измеряется — отключите VPN"),
-                                      for: profile)
-                    return
-                }
-            } else {
-                engine.runCheck(profile: profile)
-                return
-            }
-        }
-        // Сервера нет в пуле туннеля (там только выбранный и «Приоритет»): раньше
-        // здесь была ошибка «пересоберите туннель», хотя пересборка пул не расширяет.
-        // Меряем своим ядром рядом с туннелем — тем же путём, что и транспорт.
-        guard TunnelMeta.read()?.tags[profile.id.uuidString] != nil else {
-            engine.runCheck(profile: profile)
-            return
-        }
-        engine.markProbing(profile)
-        let seconds = prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5
-        let result = await TunnelPinger.probe(profile: profile, tunnel: tunnel, timeoutSec: seconds,
-                                              addressOnly: ConfigBuilder.isEndpointProfile(profile) || tunnel.isConnected)
-        TunnelLog.write("пинг: \(profile.name) → " + (result.ok ? "\(result.millis ?? 0) мс" : (result.error ?? "нет ответа")))
-        engine.applyProbe(result, for: profile)
+        await engine.checkOne(profile: profile)
     }
 
-    /// Один пинг: через ядро туннеля, если VPN поднят, иначе своим ядром приложения.
+    /// Один пинг: одним и тем же путём — и с VPN, и без.
     private func ping(_ profile: Profile) {
         if tunnel.isConnecting {
             probeLine = "туннель поднимается — дождитесь «Подключено»"
             return
         }
         rememberPlace(profile)
-        if tunnel.isConnected {
-            // Через пробный вход туннеля — замер идёт тем путём, которым ты
-            // реально пользуешься. Прямой TCP на адрес сервера врёт: CDN-фронтинг
-            // (SE) напрямую из РФ не отвечает, а через туннель работает.
-            Task { await tunnelPing(profile) }
-        } else {
-            engine.runCheck(profile: profile)
-        }
+        engine.runCheck(profile: profile)
     }
 
     /// Серия простых TCP-замеров: без ядра, пачками по настройке параллельности.
@@ -1632,19 +1578,8 @@ struct ProfilesView: View {
             anchors[profile.id] = placeMap[profile.id]?.result?.millis ?? Int.max
         }
         placeAnchor = anchors
-        // При VPN XHTTP в «Пинг всех» меряем так же, как одиночный пинг, — командой
-        // probe через расширение (RTT), а не полным URL-тестом Clash API.
-        let probeSeconds = prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5
-        engine.tunnelProbe = { [tunnel] profile in
-            // Эндпоинтам (WG/AWG/Turnable) — IP-литерал: через туннель домен
-            // тоже упирается в DNS до хендшейка.
-            await TunnelPinger.probe(profile: profile, tunnel: tunnel, timeoutSec: probeSeconds,
-                                     addressOnly: ConfigBuilder.isEndpointProfile(profile) || tunnel.isConnected)
-        }
-        // При поднятом VPN серию ведёт checkAll: пул туннеля меряется через Clash API
-        // ядра расширения (без подъёма своего ядра и без трогания активного соединения),
-        // остальные серверы — старыми путями. Раньше здесь был ранний выход
-        // «пингуем только активный» — из-за него «Пинг всех» при VPN не пинговал всех.
+        // Серия одна на все случаи: checkAll меряет своим ядром приложения, при
+        // поднятом VPN — рядом с туннелем. Пул туннеля и «Приоритет» не при чём.
         engine.resetResults(for: targets)
         engine.runCheckAll(profiles: targets) { [engine, store, prefs] in
             guard prefs.autoFastest else { return }

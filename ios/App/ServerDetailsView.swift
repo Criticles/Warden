@@ -127,18 +127,8 @@ struct ServerDetailsView: View {
                         .buttonStyle(.plain)
 
                         PlaqueButton(title: "Пинг", icon: "waveform.path.ecg") {
-                            if tunnel.isConnected {
-                                Task {
-                                    let seconds = prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5
-                                    engine.markProbing(profile)
-                                    let result = await TunnelPinger.probe(profile: profile,
-                                                                          tunnel: tunnel,
-                                                                          timeoutSec: seconds)
-                                    engine.applyProbe(result, for: profile)
-                                }
-                            } else {
-                                engine.runCheck(profile: profile)
-                            }
+                            // Путь один: своё ядро приложения, что с VPN, что без.
+                            engine.runCheck(profile: profile)
                         }
                         .disabled(engine.bulkRunning)
                         PlaqueButton(title: "Скорость", icon: "speedometer") {
@@ -158,7 +148,7 @@ struct ServerDetailsView: View {
                 } header: {
                     Text("Показатели")
                 } footer: {
-                    Text("Пинг меряется по уже поднятому соединению. Замер скорости качает данные через этот сервер, поэтому текущее подключение на время теста прерывается.")
+                    Text("Пинг меряется одинаково — с VPN и без: напрямую к серверу, мимо туннеля. Замер скорости качает данные через этот сервер, поэтому текущее подключение на время теста прерывается.")
                 }
 
                 Section {

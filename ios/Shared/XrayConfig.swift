@@ -45,6 +45,10 @@ enum XrayConfig {
 
     /// Локальный socks-порт Xray. Не пересекается с mixed-инбаундом sing-box (7891).
     static let socksPort = 7892
+    /// Сдвиг портов ядра приложения при замере под поднятым VPN: 7892/8892 может
+    /// занимать само расширение (активен XHTTP-сервер), поэтому ядро приложения
+    /// уходит на 8892+сдвиг. Ставит DevEngine вместе с ConfigBuilder.probeShift.
+    static var portShift = 0
     /// Первый порт общего конфига: по одному входу на сервер, как у sing-box в 21000+.
     static let socksPortBase = 7892
     /// HTTP-входы для проб: Xray-socks не понимает HTTP CONNECT, которым ходит Probe,
@@ -55,7 +59,7 @@ enum XrayConfig {
         [
             "tag": "http-" + String(index),
             "listen": "127.0.0.1",
-            "port": httpPortBase + index,
+            "port": httpPortBase + portShift + index,
             "protocol": "http",
             "settings": [:],
         ]
@@ -63,13 +67,14 @@ enum XrayConfig {
 
     /// Общий конфиг: по socks-входу и outbound'у на каждый XHTTP-сервер, правила разводят
     /// вход в свой сервер. Так Xray меряет все свои профили разом, а не перезапуском на каждый.
-    static func buildPool(links: [(id: UUID, link: VLESSLink)]) -> (json: String, ports: [UUID: Int]) {
+    static func buildPool(links: [(id: UUID, link: VLESSLink)],
+                          interface: String? = nil) -> (json: String, ports: [UUID: Int]) {
         var inbounds: [[String: Any]] = []
         var outbounds: [[String: Any]] = []
         var rules: [[String: Any]] = []
         var ports: [UUID: Int] = [:]
         for (index, entry) in links.enumerated() {
-            let port = socksPortBase + index
+            let port = socksPortBase + portShift + index
             let inTag = "socks-" + String(index)
             let httpTag = "http-" + String(index)
             let outTag = "proxy-" + String(index)
@@ -81,10 +86,10 @@ enum XrayConfig {
                 "settings": ["auth": "noauth", "udp": true],
             ])
             inbounds.append(httpInbound(index))
-            outbounds.append(outbound(link: entry.link, tag: outTag))
+            outbounds.append(outbound(link: entry.link, tag: outTag, interface: interface))
             rules.append(["type": "field", "inboundTag": [inTag, httpTag], "outboundTag": outTag])
             // Замер идёт через http-вход: Probe говорит HTTP CONNECT, socks его не понимает.
-            ports[entry.id] = httpPortBase + index
+            ports[entry.id] = httpPortBase + portShift + index
         }
         outbounds.append(["protocol": "freedom", "tag": "direct"])
         let config: [String: Any] = [
@@ -99,17 +104,17 @@ enum XrayConfig {
         return (json, ports)
     }
 
-    static func build(link: VLESSLink) -> [String: Any] {
+    static func build(link: VLESSLink, interface: String? = nil) -> [String: Any] {
         return [
             "log": ["loglevel": "warning"],
             "inbounds": [[
                 "tag": "socks-in",
                 "listen": "127.0.0.1",
-                "port": socksPort,
+                "port": socksPort + portShift,
                 "protocol": "socks",
                 "settings": ["auth": "noauth", "udp": true],
             ], httpInbound(0)],
-            "outbounds": [outbound(link: link, tag: "proxy")],
+            "outbounds": [outbound(link: link, tag: "proxy", interface: interface)],
         ]
     }
 
@@ -145,7 +150,7 @@ enum XrayConfig {
             [
                 "tag": "socks-in",
                 "listen": "127.0.0.1",
-                "port": socksPort,
+                "port": socksPort + portShift,
                 "protocol": "socks",
                 "settings": ["auth": "noauth", "udp": true],
             ],
@@ -172,7 +177,9 @@ enum XrayConfig {
         return json
     }
 
-    private static func outbound(link: VLESSLink, tag: String) -> [String: Any] {
+    // `interface`: привязка исходящих сокетов к физической сети — нужна замеру под
+    // поднятым VPN: без неё Xray уходит в utun и меряется активный сервер туннеля.
+    private static func outbound(link: VLESSLink, tag: String, interface: String? = nil) -> [String: Any] {
         var user: [String: Any] = ["id": link.uuid, "encryption": "none"]
         if let flow = link.flow, !flow.isEmpty {
             user["flow"] = flow
@@ -216,6 +223,10 @@ enum XrayConfig {
                 xhttp["extra"] = dict
             }
             stream["xhttpSettings"] = xhttp
+        }
+
+        if let interface, !interface.isEmpty {
+            stream["sockopt"] = ["interface": interface]
         }
 
         return [
