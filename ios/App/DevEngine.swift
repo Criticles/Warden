@@ -724,9 +724,20 @@ final class DevEngine: ObservableObject {
             await checkSequential(turnable, limitTransport: true)
         }
         if !outside.isEmpty, !cancelRequested, !Task.isCancelled {
-            for profile in outside {
-                markSkipped(profile, "не измерено при VPN — сервер вне пула туннеля, отключите VPN и повторите")
-            }
+            // Серверы вне пула туннеля пробного входа в расширении не имеют. Меряем их
+            // своим ядром приложения рядом с туннелем — так же, как одиночный пинг вне
+            // пула: сокеты привязаны к физической сети, замер идёт через сам сервер,
+            // а не через активный. В зоне БС прямой доступ к ним закрыт — тогда они
+            // честно «Недоступен»/«нет ответа», как и без VPN.
+            append("вне пула при VPN: своё ядро приложения, серверов \(outside.count)")
+            let xrayPorts = startXrayPool(outside)
+            keepXray = !xrayPorts.isEmpty
+            async let xrayProbe = probeXray(outside, ports: xrayPorts)
+            let rest = await measure(outside)
+            let xrayLeft = await xrayProbe
+            keepXray = false
+            await checkSequential(rest.filter { $0.kind != .xray && !Self.needsTransport($0) })
+            await checkSequential(xrayLeft.filter { $0.kind == .xray })
         }
     }
 
