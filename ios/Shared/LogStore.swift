@@ -275,7 +275,8 @@ final class LogStore: ObservableObject {
                         "пул при VPN", "вне пула", "скорость:", "выход:", "замер",
                         "старт:", "стоп:", "пауза", "возврат", "уведомление", "подключени",
                         "отключени", "туннель:", "startTunnel", "stopTunnel", "config:",
-                        "startService", "turnable:", "xray: ", "warp:", "подпис"]
+                        "startService", "turnable:", "xray: ", "warp:", "подпис", "импорт",
+                        "маршрут", "правило", "правила", "сеть"]
         for prefix in prefixes where text.hasPrefix(prefix) { return true }
         if low.contains("снова работает") || low.contains("переключил") { return true }
         return false

@@ -120,22 +120,59 @@ struct LogsView: View {
         mode == .logs ? logs.userTail(600) : logs.allTail(600)
     }
 
-    /// Подсветка: ошибки — красным, сторож — акцентным цветом приложения,
-    /// пинги и замеры — зелёным. Остальное — обычным цветом.
+    /// Вид строки для подсветки. Ошибки — красным, сеть — синим, сторож — акцентным
+    /// цветом приложения, пинги — зелёным, маршрутизация — розовым, подписки —
+    /// оранжевым, подключение/отключение — фиолетовым.
+    private enum LineKind {
+        case error, network, watchdog, ping, routing, subscription, connection, plain
+    }
+
+    private static func plainText(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("["), let close = text.firstIndex(of: "]") {
+            text = String(text[text.index(after: close)...]).trimmingCharacters(in: .whitespaces)
+        }
+        if text.hasPrefix("туннель: ") {
+            text.removeFirst("туннель: ".count)
+            if text.hasPrefix("["), let close = text.firstIndex(of: "]") {
+                text = String(text[text.index(after: close)...]).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return text
+    }
+
+    private static func kind(_ raw: String) -> LineKind {
+        let text = plainText(raw)
+        let low = text.lowercased()
+        let errorMarkers = ["ошибк", "error", "не удалось", "таймаут", "обрыв",
+                            "отменено", "не поднялся за", "нет ответа"]
+        if errorMarkers.contains(where: { low.contains($0) }) { return .error }
+        if low.contains("сеть изменилась") || text.hasPrefix("сеть") { return .network }
+        if text.contains("сторож:") { return .watchdog }
+        if isPingLine(raw) { return .ping }
+        if text.hasPrefix("маршрут") || text.hasPrefix("правило") || text.hasPrefix("правила")
+            || text.hasPrefix("правил:") { return .routing }
+        if text.hasPrefix("импорт") || text.hasPrefix("подписк") { return .subscription }
+        if low.hasPrefix("starttunnel") || low.hasPrefix("stoptunnel")
+            || low.hasPrefix("подключени") || low.hasPrefix("отключени") { return .connection }
+        return .plain
+    }
+
+    /// Подсветка строк по видам.
     private func attributed(_ text: String) -> AttributedString {
         var result = AttributedString()
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let raw = String(line)
             var piece = AttributedString(raw + "\n")
-            let low = raw.lowercased()
-            let errorMarkers = ["ошибк", "error", "не удалось", "таймаут", "обрыв",
-                                "отменено", "не поднялся за", "нет ответа"]
-            if errorMarkers.contains(where: { low.contains($0) }) {
-                piece.foregroundColor = .red
-            } else if raw.contains("сторож:") {
-                piece.foregroundColor = Theme.accent
-            } else if Self.isPingLine(raw) {
-                piece.foregroundColor = Color(red: 0.16, green: 0.74, blue: 0.42)
+            switch Self.kind(raw) {
+            case .error: piece.foregroundColor = .red
+            case .network: piece.foregroundColor = Color(red: 0.204, green: 0.478, blue: 0.957)
+            case .watchdog: piece.foregroundColor = Theme.accent
+            case .ping: piece.foregroundColor = Color(red: 0.16, green: 0.74, blue: 0.42)
+            case .routing: piece.foregroundColor = Color(red: 0.86, green: 0.36, blue: 0.66)
+            case .subscription: piece.foregroundColor = Color(red: 0.957, green: 0.58, blue: 0.161)
+            case .connection: piece.foregroundColor = Color(red: 0.545, green: 0.349, blue: 0.918)
+            case .plain: break
             }
             result += piece
         }
