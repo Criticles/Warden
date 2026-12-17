@@ -915,7 +915,7 @@ final class DevEngine: ObservableObject {
         // а не живут отдельными числами: раньше настройка действовала на одиночный пинг
         // и поочерёдную проверку, а параллельная пачка — на своих 8/15 с.
         let base = max(2.0, Double(Self.probeTimeoutMS) / 1_000)
-        // Проба теперь дольше: trace + проверка Instagram + замер пинга.
+        // Проба теперь дольше: trace + проверка Google + замер пинга.
         let plainTimeout = base + 5      // 10 с при базе 5
         let endpointTimeout = base + 10  // 15 с: WG/AWG в пачке поднимают хендшейк дольше
         let retryTimeout = base + 8      // 13 с: вторая попытка обычным
@@ -994,6 +994,13 @@ final class DevEngine: ObservableObject {
         for profile in profiles {
             if cancelRequested || Task.isCancelled { return }
             guard let index = bulk.firstIndex(where: { $0.id == profile.id }) else { continue }
+            // WARP-заготовки без валидных ключей не отвечают никогда: по 21 с на каждую
+            // (2×7 с попытки) — чистая трата времени, помечаем сразу.
+            if WARPCreator.isWARP(profile) {
+                applyOutcome(ProbeResult(ok: false, error: "WARP-заготовка без валидных ключей"),
+                             at: index, profileID: profile.id)
+                continue
+            }
             append("проверка: \(profile.name) [\(profile.kind.title)]")
             if limitTransport, Self.needsTransport(profile) {
                 if wireturnChecked >= 8 {
@@ -1028,10 +1035,13 @@ final class DevEngine: ObservableObject {
             // Endpoint-профили (WireGuard, WARP, цепочки) меряются тем же таймаутом, что и
             // остальные: отдельные 16 секунд были нужны только для мёртвых эндпоинтов,
             // а живой отвечает за 1–3 секунды, как и в Throne на ПК.
-            // Проба многошаговая (trace → Instagram → пинг), поэтому к таймауту из
+            // Проба многошаговая (trace → Google → пинг), поэтому к таймауту из
             // настроек добавляем запас; дальше — повторы до дедлайна ×3.
             let attempt = transport ? transportSec : max(3.0, probeSec + 4)
-            let deadline = Date().addingTimeInterval(transport ? attempt * 3 : probeSec * 3)
+            // Turnable долгий: VK-авторизация guest + SRTP — от 8 до 35 с, и первая
+            // попытка может упасть и повториться (лог 1255: 34 с не хватило, одиночный
+            // пинг сразу после дал 156 мс). Поэтому дедлайн не меньше минуты.
+            let deadline = Date().addingTimeInterval(transport ? max(attempt * 3, 60) : probeSec * 3)
             var result = await Probe.timed(port: probePort, timeout: attempt,
                                            addressOnly: endpointKind)
                 ?? ProbeResult(ok: false, error: "таймаут проверки")
