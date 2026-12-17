@@ -86,9 +86,11 @@ enum Probe {
         return result
     }
 
-    /// Цель проверки: домен (через DNS) или адрес (без DNS вообще).
-    static func target(addressOnly: Bool) -> URL? {
-        URL(string: addressOnly ? "https://1.1.1.1/cdn-cgi/trace" : "https://www.cloudflare.com/cdn-cgi/trace")
+    /// Цель проверки — всегда IP-литерал `https://1.1.1.1/cdn-cgi/trace`, без DNS:
+    /// у операторов и в БС домен (www.cloudflare.com) резолвится подменёнными адресами,
+    /// и проба гибла с TLS error -1200; Cloudflare отдаёт тот же trace и по адресу.
+    static func target(addressOnly _: Bool) -> URL? {
+        URL(string: "https://1.1.1.1/cdn-cgi/trace")
     }
 
     // MARK: - Cloudflare trace

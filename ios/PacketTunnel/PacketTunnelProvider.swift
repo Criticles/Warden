@@ -105,6 +105,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.startStats()
                 self.startWatchdog()
                 self.startRecovery()
+                // Страховка: селектор после старта должен стоять на сервере, который
+                // выбрал пользователь. В логе был случай, когда при старте на FI
+                // активным оказался тег Turnable (s1), транспорт при этом «отложен» —
+                // трафик не шёл, пока сторож не переключил вручную по приоритету.
+                if let meta = TunnelMeta.read(), let want = meta.tags[meta.selectedID] {
+                    Task {
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        if let now = await ClashApi.selected(in: meta.selector), now != want {
+                            if await ClashApi.select(tag: want, in: meta.selector) {
+                                TunnelLog.write("старт: селектор был на \(now) — ставлю выбранный \(want)")
+                            }
+                        }
+                    }
+                }
                 TunnelLog.write("startTunnel: service started, libbox \(LibboxVersion()), память \(Self.footprintMB) МБ")
                 finish(nil)
             } catch {
