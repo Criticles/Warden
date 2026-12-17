@@ -336,9 +336,22 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     continue
                 }
             }
-            let ms = isTransport
-                ? await Self.measureTransport(candidate)
-                : await Self.measure(candidate)
+            var ms: Int?
+            if isTransport {
+                // Turnable не «мёртвый»: он просто может не успеть подняться
+                // (VK-авторизация, SRTP; после смены сети — тем более). Ждём 90 с,
+                // а при неудаче один раз перезапускаем транспорт и ждём ещё 90 с.
+                ms = await Self.measureTransport(candidate, deadlineSeconds: 90)
+                if ms == nil {
+                    TunnelLog.write("сторож: «\(cname)» не успел за 90 с — перезапускаю транспорт, жду ещё")
+                    Self.stopTurnableIfRunning()
+                    if Self.startTurnableLazily() {
+                        ms = await Self.measureTransport(candidate, deadlineSeconds: 90)
+                    }
+                }
+            } else {
+                ms = await Self.measure(candidate)
+            }
             guard let ms, ms <= Self.maxAcceptableMs else {
                 // Провал кандидата — только в журнал: баннер на каждый мёртвый
                 // сервер превращает перебор в спам.
@@ -625,6 +638,9 @@ private func startWatchdog() {
         var lastRun = Date.distantPast
         /// Момент последнего переключения: новому серверу — 90 секунд тишины.
         var lastSwitchAt = Date.distantPast
+        /// Когда последний раз менялась сеть (Wi-Fi ↔ сотовая): после перехода туннель
+        /// ещё переустанавливается, и проба текущего сервера может ложно провалиться.
+        var lastNetworkChange = Date.distantPast
         /// Интернета нет: сторож молчит и ждёт. Одно уведомление при потере и одно
         /// при возвращении — без повторов на каждом цикле и на каждой смене сети.
         var offline = false
@@ -647,6 +663,7 @@ private func startWatchdog() {
             let signature = Self.networkSignature()
             if signature != lastSignature {
                 lastSignature = signature
+                lastNetworkChange = Date()
                 // Смена сети (Wi-Fi ↔ сотовая, новая БС): скоро проверяем сами,
                 // не дожидаясь очередного интервала.
                 tenseLeft = 3
@@ -710,6 +727,9 @@ private func startWatchdog() {
             // установку, иначе детектор тут же объявит мёртвым и перебор
             // закрутится по кругу (в БС прямой TCP у многих проходит, а прокси нет).
             guard Date().timeIntervalSince(lastSwitchAt) >= 90 else { continue }
+            // После смены сети туннель пересобирает соединения на новом интерфейсе:
+            // даём 8 секунд устояться, иначе проба сразу после перехода даёт ✗.
+            guard Date().timeIntervalSince(lastNetworkChange) >= 8 else { continue }
             guard let current = selected ?? meta.tags[meta.selectedID] else { continue }
             // failoverNetCheck == 0 — сетевой детектор молчит по таймеру:
             // циклы идут только после смены сети («напряжённый режим»).
@@ -761,6 +781,18 @@ private func startWatchdog() {
                 TunnelLog.write("сторож: сервер «\(name)» пришёл в норму (\(ms) мс) — ложная тревога")
                 poorStreak = 0
                 continue
+            }
+            // Сеть только что сменилась — туннель мог ещё не перестроиться на новом
+            // интерфейсе. Даём ещё 15 секунд и не начинаем перебор по переходному провалу.
+            if Date().timeIntervalSince(lastNetworkChange) < 60 {
+                TunnelLog.write("сторож: сеть сменилась недавно — перепроверяю «\(name)» ещё раз через 15 с")
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                currentMs = await Self.measure(current)
+                if let ms = currentMs, ms <= Self.poorMs {
+                    TunnelLog.write("сторож: сервер «\(name)» пришёл в норму (\(ms) мс) — ложная тревога")
+                    poorStreak = 0
+                    continue
+                }
             }
             guard await failoverGate.tryEnter() else {
                 TunnelLog.write("сторож: перебор уже идёт — пропускаю ход")
