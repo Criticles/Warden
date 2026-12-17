@@ -263,6 +263,7 @@ final class LogStore: ObservableObject {
     /// Turnable, ошибки. Служебные соединения и info/debug ядра — нет.
     static func isUserLine(_ line: String) -> Bool {
         let text = innerTunnel(withoutStamp(line))
+        if text.hasPrefix("turnable:") { return isTurnableSummary(text) }
         let low = text.lowercased()
         if low.contains("ошибк") || text.contains("ERROR") || low.contains("не удалось")
             || low.contains("не отвечает") || low.contains("не поднялся") || low.contains("таймаут")
@@ -275,11 +276,20 @@ final class LogStore: ObservableObject {
                         "пул при VPN", "вне пула", "скорость:", "выход:", "замер",
                         "старт:", "стоп:", "пауза", "возврат", "уведомление", "подключени",
                         "отключени", "туннель:", "startTunnel", "stopTunnel", "config:",
-                        "startService", "turnable:", "xray: ", "warp:", "подпис", "импорт",
+                        "startService", "xray: ", "warp:", "подпис", "импорт",
                         "маршрут", "правило", "правила", "сеть"]
         for prefix in prefixes where text.hasPrefix(prefix) { return true }
         if low.contains("снова работает") || low.contains("переключил") { return true }
         return false
+    }
+
+    /// Turnable в упрощённых логах — только итоги: подъём, остановка, отложен,
+    /// запуск, ошибки. Процесс соединения (сокеты TURN, relay, link/path,
+    /// статистика, reconnect, биндинг) остаётся только в подробных логах.
+    private static func isTurnableSummary(_ text: String) -> Bool {
+        let keep = ["подъём", "транспорт ", "запущен", "остановлен", "отложен",
+                    "не удался", "ошибк", "не удалось", "нет конфига", "error", "fail"]
+        return keep.contains { text.contains($0) }
     }
 
     private static func timeKey(_ line: String) -> String {
