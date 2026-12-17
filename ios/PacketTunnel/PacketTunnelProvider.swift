@@ -400,8 +400,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 : await Self.measure(candidate)
             guard let ms, ms <= Self.maxAcceptableMs else {
                 // Провал кандидата — только в журнал: баннер на каждый мёртвый
-                // сервер превращает перебор в спам.
-                if isTransport { Self.stopTurnableIfRunning() }
+                // сервер превращает перебор в спам. Turnable не «мёртвый»: если не
+                // поднялся в этот раз — просто пропускаем, проверится в следующий раз
+                // (без карантина: у нас и так есть перепроверка упавших).
+                if isTransport {
+                    Self.stopTurnableIfRunning()
+                    TunnelLog.write("сторож: Turnable «\(cname)» не ответил — пропускаю, проверю в следующий раз")
+                    continue
+                }
                 Self.quarantineBad(candidate)
                 TunnelLog.write("сторож: кандидат «\(cname)» не отвечает через ядро — пропускаю")
                 continue
@@ -434,8 +440,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 TunnelLog.write("сторож: «\(cname)» подтверждён после переключения — \(again) мс")
                 return .moved(from: meta.names[current] ?? current, to: cname)
             }
-            Self.quarantineBad(candidate)
-            TunnelLog.write("сторож: «\(cname)» не прошёл проверку после переключения — откат, карантин")
+            if isTransport {
+                TunnelLog.write("сторож: Turnable «\(cname)» не прошёл проверку после переключения — откат, без карантина")
+            } else {
+                Self.quarantineBad(candidate)
+                TunnelLog.write("сторож: «\(cname)» не прошёл проверку после переключения — откат, карантин")
+            }
             _ = await ClashApi.select(tag: current, in: meta.selector)
             if isTransport { Self.stopTurnableIfRunning() }
         }
@@ -526,8 +536,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let maxAcceptableMs = 500
     /// Отклик, при котором текущий сервер уже «плох» (не мёртв, но жить неприятно).
     private static let poorMs = 500
-    /// Тот же Google-эндпоинт, что в пробе: 8.8.8.8/resolve отдаёт JSON, а не пустой 204.
-    private static let latencyURL = "https://8.8.8.8/resolve?name=example.com&type=A"
+    private static let latencyURL = "https://8.8.8.8/generate_204"
 
     private static var quarantine: [String: (until: Date, level: Int)] = [:]
     private static let quarantineLock = NSLock()
@@ -567,12 +576,24 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// когда реальный трафик сервер не пропускает (БС/DPI) — поэтому не он.
     /// Нет пробного входа (старая мета) — прежний ClashApi.delay.
     private static func measure(_ tag: String) async -> Int? {
-        let meta = TunnelMeta.read()
-        if let port = meta?.ports[tag] {
-            return await Probe.googleRTT(port: port, timeout: Probe.baseTimeout)
+        // Как в 368 — способ проверки сторожа не меняем: две попытки по 4 с.
+        var best: Int?
+        for attempt in 0..<2 {
+            var measured: Int?
+            let meta = TunnelMeta.read()
+            if let port = meta?.ports[tag] {
+                measured = await Probe.googleRTT(port: port, timeout: 4)
+            } else if let delay = await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000) {
+                measured = delay
+            }
+            if let ms = measured {
+                best = min(best ?? ms, ms)
+                if ms < 800 { break }
+            } else if attempt == 0 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
         }
-        return await ClashApi.delay(tag: tag, url: latencyURL,
-                                    timeout: Int(Probe.baseTimeout * 1000))
+        return best
     }
 
     /// Новый сервер должен быть заметно лучше текущего, иначе переезд не стоит
@@ -947,11 +968,10 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
     private static func aliveOnce(tag: String, meta: TunnelMeta) async -> Bool {
         if let port = meta.ports[tag] {
             let literal = meta.endpointTags.contains(tag)
-            let result = await Probe.timed(port: port, timeout: Probe.baseTimeout, addressOnly: literal)
+            let result = await Probe.timed(port: port, timeout: 10, addressOnly: literal)
             return result?.ok == true
         }
-        let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace",
-                                        timeout: Int(Probe.baseTimeout * 1000))
+        let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace", timeout: 10_000)
         return delay != nil
     }
 

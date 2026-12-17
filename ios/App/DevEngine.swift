@@ -939,12 +939,9 @@ final class DevEngine: ObservableObject {
                     continue
                 }
                 if ConfigBuilder.isEndpointProfile(profile) {
-                    if WARPCreator.isWARP(profile) {
-                        // WARP-заготовки без валидных ключей не отвечают никогда.
-                        measured.insert(id)
-                        applyOutcome(result, at: row, profileID: id)
-                    }
-                    // Остальные эндпоинты не в measured — уйдут в checkSequential.
+                    // Эндпоинты (включая WARP-заготовки: они бывают просто временно
+                    // недоступны) не в measured — уйдут в checkSequential и будут
+                    // проверены по очереди своим ядром, как обычный сервер.
                     continue
                 }
                 // Обычный провалился — это и есть результат: одна попытка, как в Throne.
@@ -971,13 +968,6 @@ final class DevEngine: ObservableObject {
         for profile in profiles {
             if cancelRequested || Task.isCancelled { return }
             guard let index = bulk.firstIndex(where: { $0.id == profile.id }) else { continue }
-            // WARP-заготовки без валидных ключей не отвечают никогда: по 21 с на каждую
-            // (2×7 с попытки) — чистая трата времени, помечаем сразу.
-            if WARPCreator.isWARP(profile) {
-                applyOutcome(ProbeResult(ok: false, error: "WARP-заготовка без валидных ключей"),
-                             at: index, profileID: profile.id)
-                continue
-            }
             append("проверка: \(profile.name) [\(profile.kind.title)]")
             if limitTransport, Self.needsTransport(profile) {
                 if wireturnChecked >= 8 {

@@ -134,12 +134,10 @@ enum Probe {
         }
     }
 
-    /// Google-цель: DoH-эндпоинт `dns.google` на IP-литерале 8.8.8.8 — сертификат на
-    /// адрес валидный, DNS не нужен. В отличие от `generate_204` (пустой 204), Google
-    /// здесь отдаёт JSON с проверяемыми значениями: `"Status":0` и непустой `Answer`.
-    /// То есть проверяем не «соединение установилось», а что реальный ответ Google
-    /// дошёл через сервер (полумёртвый сервер рвёт данные, не пройдя проверку).
-    static let googleURL = URL(string: "https://8.8.8.8/resolve?name=example.com&type=A")!
+    /// Google-цель: `generate_204` на IP-литерале 8.8.8.8 — сертификат на адрес
+    /// валидный, DNS не нужен. Первый запрос прогревает TLS (может включать хендшейк),
+    /// второй идёт по keep-alive; в результат — минимум (как два запроса в Throne PC).
+    static let googleURL = URL(string: "https://8.8.8.8/generate_204")!
 
     /// Отклик до Google через локальный вход в пределах общего дедлайна пробы.
     /// nil — не прошло (сервер не выпустил трафик).
@@ -160,11 +158,9 @@ enum Probe {
             let request = URLRequest(url: googleURL, cachePolicy: .reloadIgnoringLocalCacheData,
                                      timeoutInterval: left)
             let clock = Date()
-            guard let (data, response) = try? await session.data(for: request),
-                  let status = (response as? HTTPURLResponse)?.statusCode, status == 200,
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let dnsStatus = object["Status"] as? Int, dnsStatus == 0,
-                  let answers = object["Answer"] as? [[String: Any]], !answers.isEmpty else {
+            guard let (_, response) = try? await session.data(for: request),
+                  let status = (response as? HTTPURLResponse)?.statusCode,
+                  (200..<400).contains(status) else {
                 return best
             }
             let millis = Int(Date().timeIntervalSince(clock) * 1000)
@@ -173,10 +169,33 @@ enum Probe {
         return best
     }
 
-    /// Отклик до Google для сторожа: одна попытка в пределах `timeout`.
-    static func googleRTT(port: Int, timeout: TimeInterval = 0) async -> Int? {
-        let seconds = timeout > 0 ? timeout : baseTimeout
-        return await googleProbe(port: port, deadline: Date().addingTimeInterval(seconds))
+    /// Отклик до Google для сторожа (как в сборке 368): прогрев + две пробы
+    /// по keep-alive, минимум. Сторож намеренно не переводим на новую пробу.
+    static func googleRTT(port: Int, timeout: TimeInterval = 4) async -> Int? {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
+        configuration.httpMaximumConnectionsPerHost = 1
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.connectionProxyDictionary = proxySettings(port: port)
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        guard let (_, warm) = try? await session.data(from: googleURL),
+              let warmStatus = (warm as? HTTPURLResponse)?.statusCode,
+              (200..<400).contains(warmStatus)
+        else { return nil }
+        var best: Int?
+        for _ in 0..<2 {
+            let clock = Date()
+            guard let (_, response) = try? await session.data(from: googleURL),
+                  let status = (response as? HTTPURLResponse)?.statusCode,
+                  (200..<400).contains(status)
+            else { continue }
+            let millis = Int(Date().timeIntervalSince(clock) * 1000)
+            if millis > 0 { best = min(best ?? millis, millis) }
+        }
+        return best
     }
 
     /// Настройки локального прокси для URLSession: адрес, порт и, если включено, авторизация.
