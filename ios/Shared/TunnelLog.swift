@@ -28,32 +28,40 @@ enum TunnelLog {
         }
     }
 
-    /// Оставляем последние строки, если файл распух (≈ 2,5 МБ): при debug-уровне
-    /// шум соединений съедает 1400 строк за ~3,5 минуты, а эксперименты со сменой
-    /// сети надо разбирать целиком, а не по огрызку.
+    /// Тестовый режим с огромным журналом: файл расширения до 50 МБ, храним последние 40 МБ.
+    /// При переполнении хвост копируется кусками по 1 МБ во временный файл — так в расширении
+    /// не читается весь файл целиком (память у него ограничена ~50 МБ).
+    private static let limitBytes = 50 * 1024 * 1024
+    private static let keepBytes = 40 * 1024 * 1024
     private static func trimIfNeeded(_ url: URL) {
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let size = (attributes?[.size] as? Int) ?? 0
-        guard size > 2_560_000,
-              let handle = try? FileHandle(forReadingFrom: url) else { return }
-        // Раньше файл целиком грузился в String и дробился на 20000+ подстрок —
-        // пик в несколько раз больше файла внутри расширения с лимитом ~50 МБ.
-        // Теперь читаем только последние ~1,5 МБ как Data и режем по границе строки.
-        let keep = 1_500_000
-        let tail: Data
-        do {
-            try handle.seek(toOffset: UInt64(max(0, size - keep)))
-            tail = (try handle.readToEnd()) ?? Data()
-            try handle.close()
-        } catch {
-            try? handle.close()
-            return
+        guard size > limitBytes,
+              let reader = try? FileHandle(forReadingFrom: url) else { return }
+        defer { try? reader.close() }
+        let start = max(0, size - keepBytes)
+        do { try reader.seek(toOffset: UInt64(start)) } catch { return }
+        let tmp = url.deletingLastPathComponent()
+            .appendingPathComponent(url.lastPathComponent + ".tmp")
+        try? FileManager.default.removeItem(at: tmp)
+        guard FileManager.default.createFile(atPath: tmp.path, contents: nil),
+              let writer = try? FileHandle(forWritingTo: tmp) else { return }
+        defer { try? writer.close() }
+        var first = start > 0
+        while true {
+            guard let data = try? reader.read(upToCount: 1 << 20), !data.isEmpty else { break }
+            var chunk = data
+            if first {
+                first = false
+                // Первый кусок может начаться с середины строки — отбрасываем её хвост.
+                if let newline = data.firstIndex(of: 0x0A) {
+                    chunk = data.subdata(in: data.index(after: newline)..<data.endIndex)
+                }
+            }
+            try? writer.write(contentsOf: chunk)
         }
-        var body = tail
-        if size > keep, let newline = body.firstIndex(of: 0x0A) {
-            body = body.suffix(from: body.index(after: newline))
-        }
-        try? body.write(to: url, options: .atomic)
+        try? writer.close()
+        _ = try? FileManager.default.replaceItemAt(url, withItemAt: tmp)
     }
 
     static func read() -> String {

@@ -153,8 +153,8 @@ struct LogsView: View {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         // Экспорт отдаём целиком в разумных пределах: раньше хвост резался на 400 000
         // знаках, и при активном трафике это ~2–3 минуты ядра — «Пинг всех» не влезал.
-        // Теперь до 4 млн знаков, что покрывает 5+ минут и ядра, и приложения.
-        let body = text.count > 4_000_000 ? String(text.suffix(4_000_000)) : text
+        // Теперь до 100 млн знаков (~100 МБ): длинные тесты влезают целиком.
+        let body = text.count > 100_000_000 ? String(text.suffix(100_000_000)) : text
         do {
             try body.write(to: url, atomically: true, encoding: .utf8)
             exportItem = ExportFile(url: url)
