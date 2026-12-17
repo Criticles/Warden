@@ -219,10 +219,21 @@ final class LogStore: ObservableObject {
         case .core:
             pendingCore = ""
             coreText = ""
+            // Журнал расширения тоже: иначе после перезахода его хвост снова
+            // подмержится в «Ядра» и «очищенный» журнал вернётся.
+            TunnelLog.clear()
         case .app:
             pendingApp = ""
             appText = ""
         }
+        // Раньше очистка трогала только память: файлы core.log/app.log оставались,
+        // и экспорт снова показывал старые часы логов («— текущая сессия —» после них).
+        Self.truncateFile(channel)
+    }
+
+    private static func truncateFile(_ channel: Channel) {
+        guard let url = fileURL(channel) else { return }
+        fileQueue.async { try? "".write(to: url, options: .atomic) }
     }
 
     /// Хвост журнала для показа: `Text` на сотнях килобайт подвисает, а свежее — внизу.
