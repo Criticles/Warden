@@ -24,12 +24,14 @@ enum LibboxBoot {
         working: URL,
         temp: URL,
         debug: Bool,
+        oomKiller: Bool = true,
         platform: LibboxPlatformInterfaceProtocol & LibboxCommandServerHandlerProtocol
     ) throws -> LibboxCommandServer {
         var lastError: Error?
         for port in candidatePorts {
             do {
-                try setup(base: base, working: working, temp: temp, debug: debug, port: port)
+                try setup(base: base, working: working, temp: temp, debug: debug, port: port,
+                          oomKiller: oomKiller)
                 var serverError: NSError?
                 guard let server = LibboxNewCommandServer(platform, platform, &serverError) else {
                     throw serverError ?? BootError(message: "не удалось создать command server")
@@ -44,7 +46,8 @@ enum LibboxBoot {
         throw lastError ?? BootError(message: "не удалось запустить command server")
     }
 
-    private static func setup(base: URL, working: URL, temp: URL, debug: Bool, port: Int32) throws {
+    private static func setup(base: URL, working: URL, temp: URL, debug: Bool, port: Int32,
+                              oomKiller: Bool = true) throws {
         for url in [base, working, temp] {
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         }
@@ -66,7 +69,11 @@ enum LibboxBoot {
         // фиксированный лимит 50 МБ и срабатывает с запасом 5 МБ (≈45 МБ):
         // освобождает память, затем сбрасывает сеть и закрывает все соединения.
         // Значение ниже влияет только на мягкий предел GC (GOMEMLIMIT ≈ 30 МБ).
-        options.oomKillerEnabled = true
+        // В ядре приложения (не расширение) убийца не нужен: там висит весь список
+        // серверов и рулсеты, в логе 1252 он при каждом старте проверки писал
+        // «memory threshold reached, usage: 112 MB, limit: 40 MB, resetting network»
+        // и рвал соединения. Расширению — по-прежнему включён.
+        options.oomKillerEnabled = oomKiller
         options.oomMemoryLimit = 40 * 1024 * 1024
 
         var setupError: NSError?

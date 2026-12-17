@@ -735,7 +735,7 @@ final class DevEngine: ObservableObject {
     private func measureViaTunnelProbe(_ profiles: [Profile],
                                        probe: @escaping (Profile) async -> ProbeResult) async {
         guard !profiles.isEmpty else { return }
-        append("xhttp при VPN: проба через расширение, серверов \(profiles.count)")
+        append("пул при VPN: проба через расширение, серверов \(profiles.count)")
         let limit = Self.pingConcurrency > 0 ? Self.pingConcurrency : profiles.count
         var queue = profiles
         while !queue.isEmpty && !cancelRequested && !Task.isCancelled {
@@ -1370,7 +1370,7 @@ final class DevEngine: ObservableObject {
 
         // Через LibboxBoot: внутри LiveContainer unix-сокет libbox не влезает в лимит пути.
         server = try LibboxBoot.start(base: base, working: working, temp: temp,
-                                      debug: true, platform: platform)
+                                      debug: true, oomKiller: false, platform: platform)
         append("ядро: \(LibboxVersion())")
     }
 
