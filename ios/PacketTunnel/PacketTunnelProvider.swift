@@ -1,5 +1,6 @@
 import Darwin
 import Libbox
+import Network
 import NetworkExtension
 import UserNotifications
 
@@ -27,6 +28,39 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         turnableReadyAt = Date()
         TunnelLog.write("turnable: транспорт готов (first peer connected)")
     }
+
+    /// Счётчик смен сети: NWPathMonitor ловит переход Wi-Fi ↔ сотовая, даже когда
+    /// набор имён интерфейсов (`en0`, `pdp_ip*`) не меняется — старый signature
+    /// такую смену не видел, и сторож считал переходный провал смертью сервера.
+    fileprivate static var networkGeneration = 0
+    private static let pathMonitor = NWPathMonitor()
+    private static var pathMonitorStarted = false
+    private static var lastPathKind = ""
+
+    private static func startPathMonitor() {
+        guard !pathMonitorStarted else { return }
+        pathMonitorStarted = true
+        lastPathKind = ""
+        pathMonitor.pathUpdateHandler = { path in
+            let kind: String
+            if path.status != .satisfied {
+                kind = "нет сети"
+            } else if path.usesInterfaceType(.wifi) {
+                kind = "Wi-Fi"
+            } else if path.usesInterfaceType(.cellular) {
+                kind = "сотовая"
+            } else if path.usesInterfaceType(.wiredEthernet) {
+                kind = "кабель"
+            } else {
+                kind = "другая сеть"
+            }
+            guard kind != lastPathKind else { return }
+            lastPathKind = kind
+            networkGeneration &+= 1
+            TunnelLog.write("сторож: сеть сменилась — \(kind)")
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "warden.path"))
+    }
     private var recoveryTask: Task<Void, Never>?
     private var startedAt = Date()
     /// Последний рабочий конфиг: по нему поднимаем сервис заново, если ядро зависло.
@@ -48,6 +82,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let buildID = Bundle.main.object(forInfoDictionaryKey: "WardenBuild") as? String
             ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "?"
         TunnelLog.write("startTunnel: begin (билд \(buildID))")
+        Self.startPathMonitor()
         // Повторный вызов, пока предыдущий старт не завершился: гасим недостроенное
         // начисто — задачи мониторов, сервис, Xray. Новый вызов несёт более свежий
         // конфиг, и два ядра в одном процессе нам ни к чему.
@@ -326,16 +361,29 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// «быстрый» кандидат из низа списка мог обогнать верхнего и порядок терял смысл.
     /// `degradedMs` — режим «текущий жив, но плох»: берём первого по списку, кто
     /// заметно лучше текущего.
+    private enum FailoverOutcome {
+        case moved(from: String, to: String)
+        /// Сеть сменилась посреди перебора — бросаем его и начинаем заново (текущий
+        /// снова проверяется после паузы 5 с, затем перебор с первого по приоритету).
+        case restart
+        case none
+    }
+
     private func failoverFromCurrent(meta: TunnelMeta, currentDead: Bool = true,
-                                     degradedMs: Int? = nil) async -> (from: String, to: String)? {
-        guard let current = await ClashApi.selected(in: meta.selector) else { return nil }
+                                     degradedMs: Int? = nil) async -> FailoverOutcome {
+        let generation = Self.networkGeneration
+        guard let current = await ClashApi.selected(in: meta.selector) else { return .none }
         let pool = meta.failoverPool.filter { $0 != current && !Self.isQuarantined($0) }
         if pool.isEmpty {
             TunnelLog.write("сторож: нет кандидатов (все в карантине или список пуст)")
-            return nil
+            return .none
         }
         let transportTag = meta.transportTag
         for candidate in pool {
+            if Self.networkGeneration != generation {
+                TunnelLog.write("сторож: сеть сменилась во время перебора — начинаю заново")
+                return .restart
+            }
             let cname = meta.names[candidate] ?? candidate
             let isTransport = candidate == transportTag
             if isTransport {
@@ -363,6 +411,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 TunnelLog.write("сторож: «\(cname)» \(ms) мс — не настолько лучше текущего (\(degradedMs) мс), пропускаю")
                 continue
             }
+            if Self.networkGeneration != generation {
+                TunnelLog.write("сторож: сеть сменилась во время перебора — начинаю заново")
+                return .restart
+            }
             guard await ClashApi.select(tag: candidate, in: meta.selector) else {
                 if isTransport { Self.stopTurnableIfRunning() }
                 continue
@@ -380,7 +432,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 // свободен для пинга Turnable из приложения.
                 if !isTransport, current == transportTag { Self.stopTurnableIfRunning() }
                 TunnelLog.write("сторож: «\(cname)» подтверждён после переключения — \(again) мс")
-                return (meta.names[current] ?? current, cname)
+                return .moved(from: meta.names[current] ?? current, to: cname)
             }
             Self.quarantineBad(candidate)
             TunnelLog.write("сторож: «\(cname)» не прошёл проверку после переключения — откат, карантин")
@@ -389,7 +441,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         // Никто не подошёл — выбор остаётся прежним.
         _ = await ClashApi.select(tag: current, in: meta.selector)
-        return nil
+        return .none
     }
 
     // MARK: - Turnable: ленивый транспорт на 9000
@@ -474,7 +526,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let maxAcceptableMs = 500
     /// Отклик, при котором текущий сервер уже «плох» (не мёртв, но жить неприятно).
     private static let poorMs = 500
-    private static let latencyURL = "https://8.8.8.8/generate_204"
+    /// Тот же Google-эндпоинт, что в пробе: 8.8.8.8/resolve отдаёт JSON, а не пустой 204.
+    private static let latencyURL = "https://8.8.8.8/resolve?name=example.com&type=A"
 
     private static var quarantine: [String: (until: Date, level: Int)] = [:]
     private static let quarantineLock = NSLock()
@@ -640,6 +693,8 @@ private func startWatchdog() {
         /// Когда последний раз менялась сеть (Wi-Fi ↔ сотовая): после перехода туннель
         /// ещё переустанавливается, и проба текущего сервера может ложно провалиться.
         var lastNetworkChange = Date.distantPast
+        /// Поколение сети на прошлом круге: NWPathMonitor ловит смену Wi-Fi↔сотовая.
+        var lastGeneration = Self.networkGeneration
         /// Интернета нет: сторож молчит и ждёт. Одно уведомление при потере и одно
         /// при возвращении — без повторов на каждом цикле и на каждой смене сети.
         var offline = false
@@ -660,8 +715,14 @@ private func startWatchdog() {
             guard let meta = TunnelMeta.read(), meta.failoverEnabled,
                   !meta.failoverPool.isEmpty else { continue }
             let signature = Self.networkSignature()
-            if signature != lastSignature {
-                lastSignature = signature
+            let generation = Self.networkGeneration
+            let netChanged = signature != lastSignature || generation != lastGeneration
+            if signature != lastSignature { lastSignature = signature }
+            if generation != lastGeneration {
+                lastGeneration = generation
+                TunnelLog.write("сторож: смена сети — начинаю проверку заново через 5 с")
+            }
+            if netChanged {
                 lastNetworkChange = Date()
                 // Смена сети (Wi-Fi ↔ сотовая, новая БС): скоро проверяем сами,
                 // не дожидаясь очередного интервала.
@@ -727,8 +788,8 @@ private func startWatchdog() {
             // закрутится по кругу (в БС прямой TCP у многих проходит, а прокси нет).
             guard Date().timeIntervalSince(lastSwitchAt) >= 90 else { continue }
             // После смены сети туннель пересобирает соединения на новом интерфейсе:
-            // даём 8 секунд устояться, иначе проба сразу после перехода даёт ✗.
-            guard Date().timeIntervalSince(lastNetworkChange) >= 8 else { continue }
+            // даём 5 секунд устояться, иначе проба сразу после перехода даёт ✗.
+            guard Date().timeIntervalSince(lastNetworkChange) >= 5 else { continue }
             guard let current = selected ?? meta.tags[meta.selectedID] else { continue }
             // failoverNetCheck == 0 — сетевой детектор молчит по таймеру:
             // циклы идут только после смены сети («напряжённый режим»).
@@ -781,23 +842,11 @@ private func startWatchdog() {
                 poorStreak = 0
                 continue
             }
-            // Сеть только что сменилась — туннель мог ещё не перестроиться на новом
-            // интерфейсе. Даём ещё 15 секунд и не начинаем перебор по переходному провалу.
-            if Date().timeIntervalSince(lastNetworkChange) < 60 {
-                TunnelLog.write("сторож: сеть сменилась недавно — перепроверяю «\(name)» ещё раз через 15 с")
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
-                currentMs = await Self.measure(current)
-                if let ms = currentMs, ms <= Self.poorMs {
-                    TunnelLog.write("сторож: сервер «\(name)» пришёл в норму (\(ms) мс) — ложная тревога")
-                    poorStreak = 0
-                    continue
-                }
-            }
             guard await failoverGate.tryEnter() else {
                 TunnelLog.write("сторож: перебор уже идёт — пропускаю ход")
                 continue
             }
-            var moved: (from: String, to: String)?
+            var moved: FailoverOutcome = .none
             if let ms = currentMs {
                 // Жив, но плох. Переезжаем лишь если так второй цикл подряд и
                 // нашёлся заметно лучший: иначе в зоне БС сторож бегал бы по серверам.
@@ -811,12 +860,19 @@ private func startWatchdog() {
                 TunnelLog.write("сторож: «\(name)» медленный (\(ms) мс) два цикла подряд — ищу заметно лучший")
                 moved = await failoverFromCurrent(meta: meta, currentDead: false, degradedMs: ms)
                 await failoverGate.exit()
-                if let moved {
+                switch moved {
+                case .moved(let from, let to):
                     lastSwitchAt = Date()
-                    TunnelLog.write("сторож: \(moved.from) медленный — переключился на \(moved.to)")
+                    TunnelLog.write("сторож: \(from) медленный — переключился на \(to)")
                     Self.notifyWatchdog(title: "Warden: смена сервера",
-                                        body: "«\(moved.from)» работал медленно — переключился на «\(moved.to)»")
-                } else {
+                                        body: "«\(from)» работал медленно — переключился на «\(to)»")
+                case .restart:
+                    // Сеть сменилась посреди перебора — через 5 с проверяем текущий заново.
+                    lastNetworkChange = Date()
+                    lastRun = Date.distantPast
+                    poorStreak = 0
+                    TunnelLog.write("сторож: перебор прерван сменой сети — начну заново через 5 с")
+                case .none:
                     TunnelLog.write("сторож: лучше текущего никого нет — остаюсь на «\(name)»")
                 }
                 continue
