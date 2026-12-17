@@ -199,7 +199,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         } else if let turnableStopError {
             TunnelLog.write("turnable: ошибка остановки — \(turnableStopError.localizedDescription)")
         }
-        turnableReadyAt = nil
+        Self.turnableReadyAt = nil
         LibboxTurnableSetLogSink(nil)
         XrayTunnel.stop()
         commandServer?.close()
@@ -905,12 +905,17 @@ private func startWatchdog() {
                             + (foreign ? "" : " (зарубежный доступ режется сетью)") + " — перебираю «Приоритет»")
             moved = await failoverFromCurrent(meta: meta, currentDead: true)
             await failoverGate.exit()
-            if let moved {
+            switch moved {
+            case .moved(let from, let to):
                 lastSwitchAt = Date()
-                TunnelLog.write("сторож: " + moved.from + " не отвечает — переключился на " + moved.to)
+                TunnelLog.write("сторож: " + from + " не отвечает — переключился на " + to)
                 Self.notifyWatchdog(title: "Warden: смена сервера",
-                                    body: "«\(moved.from)» не отвечает — переключился на «\(moved.to)»")
-            } else {
+                                    body: "«\(from)» не отвечает — переключился на «\(to)»")
+            case .restart:
+                lastNetworkChange = Date()
+                lastRun = Date.distantPast
+                TunnelLog.write("сторож: перебор прерван сменой сети — начну заново через 5 с")
+            case .none:
                 TunnelLog.write("сторож: ни один сервер из «Приоритета» не прошёл — жду")
                 // Баннер не чаще раза в 10 минут: при флаппинге сети повторять его незачем.
                 if Date().timeIntervalSince(lastNoServersBanner) >= 600 {
@@ -1445,8 +1450,8 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
                 if let transportTag = meta.transportTag,
                    meta.tags[meta.selectedID] == transportTag {
                     var startError: NSError?
-                    turnableReadyAt = nil
-                    LibboxTurnableSetLogSink(turnableReadySink)
+                    Self.turnableReadyAt = nil
+                    LibboxTurnableSetLogSink(Self.turnableReadySink)
                     if LibboxTurnableStart(turnableJSON, "127.0.0.1:9000", &startError) {
                         TunnelLog.write("turnable: транспорт поднят в расширении (127.0.0.1:9000)")
                     } else {
