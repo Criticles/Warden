@@ -175,7 +175,7 @@ struct CoreSettingsView: View {
 
             Section {
                 NavigationLink {
-                    LogsView(channel: .core)
+                    LogsView()
                 } label: {
                     Label("Журнал", systemImage: "text.alignleft")
                 }

@@ -50,7 +50,7 @@ struct SettingsView: View {
                 }
             }
             .background(
-                NavigationLink(destination: LogsView(channel: .core), isActive: $showLog) {
+                NavigationLink(destination: LogsView(), isActive: $showLog) {
                     EmptyView()
                 }
                 .hidden()
@@ -363,7 +363,7 @@ struct SettingsView: View {
                                         : (engine.running ? "подключено" : "выключено"))
             }
             NavigationLink {
-                LogsView(channel: .core)
+                LogsView()
             } label: {
                 Label("Журнал", systemImage: "text.alignleft")
             }
@@ -378,12 +378,12 @@ struct SettingsView: View {
                 Label("Лицензии и исходники", systemImage: "doc.text")
             }
             Toggle(isOn: $prefs.coreDebug) {
-                Label("Подробный журнал ядра", systemImage: "ladybug")
+                Label("Подробные логи", systemImage: "ladybug")
             }
         } header: {
             Text("Ядро и данные")
         } footer: {
-            Text("Журнал по умолчанию показывает только важное: запуск и остановку туннеля, причину обрыва, ошибки маршрутизации. «Подробный журнал ядра» добавляет info/debug — нужен для разбора проблем, в обычной работе не включай: строки вытесняют полезные. Резервная копия содержит серверы, папки, подписки, маршруты и настройки.")
+            Text("Выключено — журнал показывает только полезное: работу сторожа, переключения, пинги с результатом и ошибкой, подъём Turnable. Включено — «Подробные логи»: всё, включая info/debug ядра (нужен для разбора проблем; строк много, они вытесняют полезные). Резервная копия содержит серверы, папки, подписки, маршруты и настройки.")
         }
     }
 

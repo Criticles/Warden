@@ -1007,15 +1007,19 @@ final class DevEngine: ObservableObject {
             if transport {
                 // Turnable: сначала ждём событие подъёма транспорта (`first peer connected`),
                 // а не таймер; предел — настройка «Ожидание Turnable» (по умолчанию 30 с).
+                let waitStarted = Date()
                 let ready = await waitTurnableReady(limit: TimeInterval(Self.turnableWaitSec))
-                if !ready {
+                let waited = String(format: "%.1f", Date().timeIntervalSince(waitStarted))
+                if ready {
+                    append("turnable: подъём занял \(waited) с")
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                } else {
                     applyOutcome(ProbeResult(ok: false,
                                              error: "Turnable не поднялся за \(Self.turnableWaitSec) с"),
                                  at: index, profileID: profile.id)
                     stop()
                     continue
                 }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
             let timeout = transport
                 ? base

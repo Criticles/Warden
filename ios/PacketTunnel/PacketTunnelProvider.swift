@@ -444,15 +444,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static func measureTransport(_ tag: String, deadlineSeconds: Double = 0) async -> Int? {
         let meta = TunnelMeta.read()
         let limit = TimeInterval(max(5, meta?.turnableWaitSec ?? 30))
-        let deadline = Date().addingTimeInterval(limit)
+        let started = Date()
+        let deadline = started.addingTimeInterval(limit)
         while turnableReadyAt == nil {
-            if !LibboxTurnableIsRunning() { return nil }
+            if !LibboxTurnableIsRunning() {
+                TunnelLog.write("сторож: Turnable остановлен, не дождавшись подъёма")
+                return nil
+            }
             if Date() >= deadline {
                 TunnelLog.write("сторож: Turnable не поднялся за \(Int(limit)) с")
                 return nil
             }
             try? await Task.sleep(nanoseconds: 300_000_000)
         }
+        TunnelLog.write("сторож: Turnable готов, подъём занял "
+            + String(format: "%.1f", Date().timeIntervalSince(started)) + " с")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         if let port = TunnelMeta.read()?.ports[tag] {
             return await Probe.googleRTT(port: port, timeout: Probe.baseTimeout)

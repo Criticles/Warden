@@ -112,17 +112,21 @@ final class LogStore: ObservableObject {
     /// Ядро пишет на уровне trace целые простыни (`XtlsPadding`, воркеры WireGuard,
     /// `connection upload finished` на каждое соединение) — по такому журналу ничего
     /// не найти. Оставляем INFO, WARN и ERROR: старт, соединения, ошибки.
+    /// Отбрасываем неважное только в обычном режиме: при включённом тумблере
+    /// «Подробные логи» показываем всё, включая DEBUG/TRACE ядра.
     private static func isWorthKeeping(_ line: String) -> Bool {
         // Строки расширения приходят как «[2026-…Z] core: DEBUG[…] …» — сначала
         // снимаем отметку времени, потом префикс «туннель: ». Иначе фильтр не видел
         // уровня, и в журнал лез весь DEBUG: тысячи строк за сеанс.
         var text = line
-        if text.hasPrefix("[") , let close = text.firstIndex(of: "]") {
+        if text.hasPrefix("["), let close = text.firstIndex(of: "]") {
             text = String(text[text.index(after: close)...]).trimmingCharacters(in: .whitespaces)
         }
         if text.hasPrefix("туннель: ") { text.removeFirst("туннель: ".count) }
         guard text.hasPrefix("core: ") else { return true }
-        if text.contains("TRACE[") || text.contains("DEBUG[") { return false }
+        if text.contains("TRACE[") || text.contains("DEBUG[") {
+            return UserDefaults.standard.bool(forKey: "prefs.coreDebug")
+        }
         return true
     }
 
@@ -234,6 +238,109 @@ final class LogStore: ObservableObject {
     private static func truncateFile(_ channel: Channel) {
         guard let url = fileURL(channel) else { return }
         fileQueue.async { try? "".write(to: url, options: .atomic) }
+    }
+
+    // MARK: - «Логи» (полезное пользователю) и «Подробные логи»
+
+    private static func withoutStamp(_ line: String) -> String {
+        var text = line.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("["), let close = text.firstIndex(of: "]") {
+            text = String(text[text.index(after: close)...]).trimmingCharacters(in: .whitespaces)
+        }
+        return text
+    }
+
+    private static func innerTunnel(_ text: String) -> String {
+        guard text.hasPrefix("туннель: ") else { return text }
+        var inner = String(text.dropFirst("туннель: ".count))
+        if inner.hasPrefix("["), let close = inner.firstIndex(of: "]") {
+            inner = String(inner[inner.index(after: close)...]).trimmingCharacters(in: .whitespaces)
+        }
+        return inner
+    }
+
+    /// Строка полезна пользователю: сторож, переключения, пинги и замеры, подъём
+    /// Turnable, ошибки. Служебные соединения и info/debug ядра — нет.
+    static func isUserLine(_ line: String) -> Bool {
+        let text = innerTunnel(withoutStamp(line))
+        let low = text.lowercased()
+        if low.contains("ошибк") || text.contains("ERROR") || low.contains("не удалось")
+            || low.contains("не отвечает") || low.contains("не поднялся") || low.contains("таймаут")
+            || low.contains("обрыв") || low.contains("упал ") || low.contains("отменено")
+            || low.contains("недоступен") || low.contains("нет ответа") || low.contains("reconnect") {
+            return true
+        }
+        if text.hasPrefix("сторож:") { return true }
+        let prefixes = ["пинг:", "итог:", "проверка:", "проверка ", "параллельный пинг",
+                        "пул при VPN", "вне пула", "скорость:", "выход:", "замер",
+                        "старт:", "стоп:", "пауза", "возврат", "уведомление", "подключени",
+                        "отключени", "туннель:", "startTunnel", "stopTunnel", "config:",
+                        "startService", "turnable:", "xray: ", "warp:", "подпис"]
+        for prefix in prefixes where text.hasPrefix(prefix) { return true }
+        if low.contains("снова работает") || low.contains("переключил") { return true }
+        return false
+    }
+
+    private static func timeKey(_ line: String) -> String {
+        guard line.hasPrefix("["), let close = line.firstIndex(of: "]") else { return "" }
+        return String(line[line.index(after: line.startIndex)..<close])
+    }
+
+    /// Слить два канала в хронологическом порядке и оставить хвост.
+    static func mergeChronological(core: String, app: String, limit: Int = 600) -> [String] {
+        func tail(_ text: String, _ lines: Int) -> [String] {
+            let parts = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+            return Array(parts.suffix(lines))
+        }
+        let a = tail(core, limit)
+        let b = tail(app, limit)
+        let merged = (a + b).sorted { timeKey($0) < timeKey($1) }
+        return Array(merged.suffix(limit))
+    }
+
+    /// «Логи»: только полезные строки обоих каналов, по времени.
+    func userTail(_ lines: Int = 600) -> String {
+        let merged = Self.mergeChronological(core: text(for: .core), app: text(for: .app),
+                                             limit: max(lines * 4, 1200))
+        return merged.filter(Self.isUserLine).suffix(lines).joined(separator: "\n")
+    }
+
+    /// «Подробные логи»: всё из обоих каналов, по времени.
+    func allTail(_ lines: Int = 600) -> String {
+        Self.mergeChronological(core: text(for: .core), app: text(for: .app), limit: lines)
+            .joined(separator: "\n")
+    }
+
+    /// Текст для экспорта «Логов»: из файлов и памяти, только полезные строки.
+    func textForUsefulExport() -> String {
+        var out = ""
+        for channel in [Channel.core, Channel.app] {
+            let stored = Self.fileText(channel)
+            let memory = text(for: channel)
+            let all = stored + (stored.isEmpty || memory.isEmpty ? "" : "\n") + memory
+            let useful = all.split(separator: "\n", omittingEmptySubsequences: false)
+                .map(String.init).filter(Self.isUserLine)
+            if !useful.isEmpty {
+                out += (out.isEmpty ? "" : "\n") + "=== \(channel == .core ? "ЯДРА" : "ПРИЛОЖЕНИЕ") ===\n"
+                    + useful.joined(separator: "\n") + "\n"
+            }
+        }
+        return out
+    }
+
+    /// Текст для экспорта «Подробных логов»: всё из файлов и памяти.
+    func textForFullExport() -> String {
+        func block(_ channel: Channel) -> String {
+            let stored = Self.fileText(channel)
+            let memory = text(for: channel)
+            if stored.isEmpty { return memory }
+            if memory.isEmpty { return stored }
+            return stored + "\n— текущая сессия —\n" + memory
+        }
+        let core = block(.core)
+        let app = block(.app)
+        return "=== ЯДРА ===\n" + (core.isEmpty ? "пусто\n" : core)
+            + "\n\n=== ПРИЛОЖЕНИЕ ===\n" + (app.isEmpty ? "пусто\n" : app)
     }
 
     /// Хвост журнала для показа: `Text` на сотнях килобайт подвисает, а свежее — внизу.

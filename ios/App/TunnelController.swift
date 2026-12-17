@@ -284,9 +284,9 @@ final class TunnelController: ObservableObject {
         let proto = NETunnelProviderProtocol()
         proto.providerBundleIdentifier = Shared.tunnelBundleID
         proto.serverAddress = "127.0.0.1"
-        // Журнал ядра: по умолчанию только предупреждения и ошибки — INFO/DEBUG
-        // при обычной работе превращают журнал в кашу (сотни строк в секунду).
-        let level = "warn"
+        // Уровень журнала ядра: «warn» — только важное, «debug» — когда включён
+        // тумблер «Подробные логи» в настройках.
+        let level = UserDefaults.standard.bool(forKey: "prefs.coreDebug") ? "debug" : "warn"
         if core == "xray", let link = xrayLink {
             // sing-box конфиг тут не нужен: расширение соберёт конфиг Xray само.
             proto.providerConfiguration = [Shared.coreKey: "xray", Shared.xrayLinkKey: link,
