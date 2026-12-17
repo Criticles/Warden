@@ -61,29 +61,36 @@ enum Probe {
     /// сетях с фильтрацией отдаёт подменённые адреса (www.cloudflare.com → 198.20.0.6,
     /// адрес чужой сети), и TCP уходит в никуда. С IP-литералом резолвер выключен из схемы,
     /// а Cloudflare отдаёт на нём тот же `ip=`/`loc=`.
+    /// Одна проба — одна попытка, как в Throne PC: на всю пробу даётся `timeout`
+    /// (по умолчанию 5 с из настроек). Сначала trace `1.1.1.1/cdn-cgi/trace`
+    /// (IP, страна), затем Google `8.8.8.8/generate_204`: первый запрос прогревает
+    /// соединение, второй даёт RTT; в результат — минимум. Резервные ipinfo/ipwho
+    /// убраны: они тянулись до 20 с и только затягивали провал.
     static func viaProxy(port: Int, addressOnly: Bool = false) async -> ProbeResult {
-        if var result = await trace(port: port, addressOnly: addressOnly) {
-            // Сервер может отвечать на trace к 1.1.1.1 и при этом не пропускать реальный
-            // трафик (БС/DPI в РФ: мелкий запрос проскакивает, Google — нет). Поэтому
-            // «жив» = пришёл trace И прошёл запрос к Google (IP-литералом, без DNS).
-            if !(await googleReachable(port: port)) {
-                return ProbeResult(ok: false,
-                                   error: "1.1.1.1 отвечает, но Google не открывается")
-            }
-            // Замер задержки — отдельно: у trace время включает TLS и работу CDN.
-            result.millis = await ping(port: port, addressOnly: addressOnly) ?? result.millis
-            return result
-        }
+        await viaProxy(port: port, addressOnly: addressOnly, timeout: baseTimeout)
+    }
 
-        var result = await ask("https://ipinfo.io/json", port: port, started: Date())
-        if !result.ok {
-            let reserve = await ask("https://ipwho.is/?fields=success,ip,country,country_code,city,connection",
-                                    port: port, started: Date())
-            if reserve.ok { result = reserve }
+    /// Таймаут одной пробы: «Таймаут проверки» из настроек, по умолчанию 5 с
+    /// (как `url_test_timeout_ms` в Throne PC).
+    static var baseTimeout: TimeInterval {
+        let stored = UserDefaults.standard.integer(forKey: "prefs.testTimeoutSec")
+        return TimeInterval(stored > 0 ? min(stored, 60) : 5)
+    }
+
+    static func viaProxy(port: Int, addressOnly: Bool, timeout: TimeInterval) async -> ProbeResult {
+        let deadline = Date().addingTimeInterval(max(1.5, timeout))
+        guard var result = await trace(port: port, timeout: remaining(deadline)) else {
+            return ProbeResult(ok: false, error: "нет ответа")
         }
-        // Время этих сервисов — их собственная обработка; задержку меряем отдельно.
-        result.millis = await ping(port: port, addressOnly: addressOnly) ?? result.millis
+        guard let ms = await googleProbe(port: port, deadline: deadline) else {
+            return ProbeResult(ok: false, error: "1.1.1.1 отвечает, но Google не открывается")
+        }
+        result.millis = ms
         return result
+    }
+
+    private static func remaining(_ deadline: Date) -> TimeInterval {
+        max(0.7, deadline.timeIntervalSinceNow)
     }
 
     /// Цель проверки — всегда IP-литерал `https://1.1.1.1/cdn-cgi/trace`, без DNS:
@@ -95,10 +102,11 @@ enum Probe {
 
     // MARK: - Cloudflare trace
 
-    private static func trace(port: Int, addressOnly: Bool = false) async -> ProbeResult? {
-        guard let url = target(addressOnly: addressOnly) else { return nil }
+    private static func trace(port: Int, timeout: TimeInterval) async -> ProbeResult? {
+        guard let url = target(addressOnly: true) else { return nil }
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 12
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
         configuration.connectionProxyDictionary = proxySettings(port: port)
         let session = URLSession(configuration: configuration)
         // Без invalidate сессия и её соединение с локальным входом жили до выгрузки процесса:
@@ -127,56 +135,44 @@ enum Probe {
     }
 
     /// Google-цель: `generate_204` на IP-литерале 8.8.8.8 — сертификат на адрес
-    /// валидный, DNS не нужен (в БС и у операторов домен может не резолвиться).
+    /// валидный, DNS не нужен. Первый запрос прогревает TLS (может включать хендшейк),
+    /// второй идёт по keep-alive; в результат — минимум (как два запроса в Throne PC).
     static let googleURL = URL(string: "https://8.8.8.8/generate_204")!
 
-    /// Только Google: сторожу гео (IP/страна) не нужно — хватает «дошло ли через сервер».
-    /// Любой HTTP-ответ 2xx/3xx — канал реально пропускает трафик.
-    private static func googleReachable(port: Int, timeout: TimeInterval = 3) async -> Bool {
+    /// Отклик до Google через локальный вход в пределах общего дедлайна пробы.
+    /// nil — не прошло (сервер не выпустил трафик).
+    static func googleProbe(port: Int, deadline: Date) async -> Int? {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = timeout
-        configuration.timeoutIntervalForResource = timeout
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.connectionProxyDictionary = proxySettings(port: port)
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-        do {
-            let (_, response) = try await session.data(from: googleURL)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            return (200..<400).contains(status)
-        } catch {
-            return false
-        }
-    }
-
-    /// Отклик до Google через локальный вход: прогрев, потом две пробы по keep-alive,
-    /// результат — минимум. nil — не прошло (сервер не выпустил трафик).
-    static func googleRTT(port: Int, timeout: TimeInterval = 4) async -> Int? {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = timeout
-        configuration.timeoutIntervalForResource = timeout
+        configuration.timeoutIntervalForRequest = remaining(deadline)
+        configuration.timeoutIntervalForResource = remaining(deadline)
         configuration.httpMaximumConnectionsPerHost = 1
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.connectionProxyDictionary = proxySettings(port: port)
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        guard let (_, warm) = try? await session.data(from: googleURL),
-              let warmStatus = (warm as? HTTPURLResponse)?.statusCode,
-              (200..<400).contains(warmStatus)
-        else { return nil }
         var best: Int?
         for _ in 0..<2 {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0.6 else { break }
+            let request = URLRequest(url: googleURL, cachePolicy: .reloadIgnoringLocalCacheData,
+                                     timeoutInterval: left)
             let clock = Date()
-            guard let (_, response) = try? await session.data(from: googleURL),
+            guard let (_, response) = try? await session.data(for: request),
                   let status = (response as? HTTPURLResponse)?.statusCode,
-                  (200..<400).contains(status)
-            else { continue }
+                  (200..<400).contains(status) else {
+                return best
+            }
             let millis = Int(Date().timeIntervalSince(clock) * 1000)
             if millis > 0 { best = min(best ?? millis, millis) }
         }
         return best
+    }
+
+    /// Отклик до Google для сторожа: одна попытка в пределах `timeout`.
+    static func googleRTT(port: Int, timeout: TimeInterval = 0) async -> Int? {
+        let seconds = timeout > 0 ? timeout : baseTimeout
+        return await googleProbe(port: port, deadline: Date().addingTimeInterval(seconds))
     }
 
     /// Настройки локального прокси для URLSession: адрес, порт и, если включено, авторизация.
@@ -208,108 +204,22 @@ enum Probe {
         return value.isEmpty ? nil : value
     }
 
-    /// Проба с потолком по времени: если профиль мёртв (хендшейк не отвечает),
-    /// резервные сервисы внутри тянутся десятками секунд — очередь этого ждать не должна.
+    /// Проба с общим потолком по времени. Внутри одна попытка: trace → Google;
+    /// все запросы укладываются в этот же `timeout` (см. viaProxy(timeout:)).
     static func timed(port: Int, timeout: Double, addressOnly: Bool = false) async -> ProbeResult? {
         await withTaskGroup(of: ProbeResult?.self) { group in
-            group.addTask { await viaProxy(port: port, addressOnly: addressOnly) }
             group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                await viaProxy(port: port, addressOnly: addressOnly, timeout: timeout)
+            }
+            group.addTask {
+                // Аварийный выход чуть позже дедлайна: запросы внутри уже ограничены
+                // оставшимся временем, это только страховка от зависшего сокета.
+                try? await Task.sleep(nanoseconds: UInt64((timeout + 1.5) * 1_000_000_000))
                 return nil
             }
             let first = await group.next() ?? nil
             group.cancelAll()
             return first
-        }
-    }
-
-    /// Пинг как в клиентах: один круг до выхода из туннеля.
-    ///
-    /// Мерить первым запросом нельзя: в него входит подъём соединения — TCP, TLS,
-    /// у VLESS ещё Reality/XHTTP, у WireGuard хендшейк. Отсюда были 900–2300 мс
-    /// при реальных ~200. Поэтому сначала прогрев (он и поднимает туннель), а потом
-    /// несколько запросов по уже открытому keep-alive соединению: их время и есть
-    /// один RTT. Показываем минимум из проб — без случайных всплесков.
-    static func ping(port: Int, addressOnly: Bool = false) async -> Int? {
-        guard let url = target(addressOnly: addressOnly) else { return nil }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 10
-        // Одно соединение на хост: иначе URLSession откроет второе и мы снова
-        // намерим хендшейк вместо задержки.
-        configuration.httpMaximumConnectionsPerHost = 1
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.connectionProxyDictionary = proxySettings(port: port)
-        let session = URLSession(configuration: configuration)
-        // Выход по провалу прогрева раньше оставлял сессию живой — а провал и есть
-        // типичный исход для мёртвого сервера.
-        defer { session.invalidateAndCancel() }
-
-        // Прогрев: поднимаем туннель и TLS. Его время в замер не входит.
-        guard (try? await session.data(from: url)) != nil else { return nil }
-
-        // Четыре пробы вместо трёх: у WireTurn первая после простоя всё ещё может
-        // включать пересборку SRTP-сессии, и минимум из четырёх её срезает.
-        var best: Int?
-        for _ in 0..<4 {
-            let clock = Date()
-            guard let (data, response) = try? await session.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  !data.isEmpty
-            else { continue }
-            let millis = Int(Date().timeIntervalSince(clock) * 1000)
-            if millis > 0 { best = min(best ?? millis, millis) }
-        }
-        session.invalidateAndCancel()
-        return best
-    }
-
-    private static func ask(_ raw: String, port: Int, started: Date) async -> ProbeResult {
-        guard let url = URL(string: raw) else {
-            return ProbeResult(ok: false, error: "некорректный URL проверки")
-        }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 20
-        // mixed-инбаунд понимает и HTTP CONNECT, и SOCKS5; через HTTP-прокси CFNetwork надёжнее.
-        configuration.connectionProxyDictionary = proxySettings(port: port)
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-        do {
-            let (data, response) = try await session.data(from: url)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-            guard status == 200,
-                  let object = try? JSONSerialization.jsonObject(with: data),
-                  let json = object as? [String: Any]
-            else {
-                return ProbeResult(ok: false, error: "HTTP \(status)")
-            }
-            let millis = Int(Date().timeIntervalSince(started) * 1000)
-            if let ip = json["query"] as? String {
-                return ProbeResult(ok: true, ip: ip,
-                                   country: json["country"] as? String,
-                                   countryCode: json["countryCode"] as? String,
-                                   city: json["city"] as? String,
-                                   isp: json["isp"] as? String,
-                                   millis: millis)
-            }
-            // ipinfo.io отдаёт код страны в `country`, ipwho.is — в `country_code`;
-            // провайдера второй кладёт во вложенный `connection`.
-            if let ip = json["ip"] as? String {
-                let code = (json["country_code"] as? String) ?? (json["country"] as? String)
-                let provider = (json["connection"] as? [String: Any])?["isp"] as? String
-                    ?? (json["org"] as? String)
-                return ProbeResult(ok: true, ip: ip,
-                                   country: json["country"] as? String,
-                                   countryCode: code,
-                                   city: json["city"] as? String,
-                                   isp: provider,
-                                   millis: millis)
-            }
-            return ProbeResult(ok: false, error: "ответ без адреса")
-        } catch {
-            let ns = error as NSError
-            return ProbeResult(ok: false,
-                               error: "\(ns.localizedDescription) [\(ns.domain) \(ns.code)]")
         }
     }
 

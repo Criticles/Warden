@@ -14,10 +14,12 @@ enum TunnelPinger {
             result.error = "сервер не в конфиге туннеля (Xray и Turnable живут отдельно)"
             return result
         }
+        // Как в Throne PC: ровно T секунд на пробу, без надбавок; ждём чуть дольше
+        // самого таймаута, чтобы успеть получить ответ «не успел».
         let reply = await tunnel.send(["cmd": "probe", "tag": tag,
-                                       "timeout": timeoutSec * 1000 + 2000,
+                                       "timeout": timeoutSec * 1000,
                                        "literal": addressOnly],
-                                      timeout: Double(timeoutSec) + 8)
+                                      timeout: Double(timeoutSec) + 5)
         result.ok = reply?["ok"] as? Bool ?? false
         result.millis = reply?["millis"] as? Int
         result.ip = reply?["ip"] as? String

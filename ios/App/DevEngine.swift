@@ -67,9 +67,12 @@ final class DevEngine: ObservableObject {
         return stored > 0 ? min(stored, 50) : 0
     }
 
-    /// Транспорту (Turnable) нужно больше, чем обычной пробе: VK-авторизация и SRTP.
-    /// Поэтому его время — выставленное плюс пять секунд.
-    static var transportTimeoutMS: Int { probeTimeoutMS + 5_000 }
+    /// Сколько секунд ждать подъёма Turnable (событие `first peer connected`),
+    /// настройка «Ожидание Turnable», по умолчанию 30.
+    static var turnableWaitSec: Int {
+        let stored = UserDefaults.standard.integer(forKey: "prefs.turnableWaitSec")
+        return stored > 0 ? min(stored, 120) : 30
+    }
 
     /// Зеркала для теста скорости: берём первое, которое ответило.
     /// Cloudflare в России часто недоступен, поэтому TELE2 идёт первым.
@@ -805,7 +808,7 @@ final class DevEngine: ObservableObject {
                         let millis = await ClashApi.delay(
                             tag: tag,
                             url: Self.pingTarget,
-                            timeout: 6000)
+                            timeout: Int(Probe.baseTimeout * 1000))
                         return (profile.id, millis.map { ProbeResult(ok: true, millis: $0) })
                     }
                 }
@@ -856,14 +859,10 @@ final class DevEngine: ObservableObject {
         await withTaskGroup(of: (UUID, ProbeResult?).self) { group in
             for (id, port) in ports where !cancelRequested && !Task.isCancelled {
                 group.addTask {
-                    // Ядро только поднялось: входы могут слушать не сразу, поэтому три подхода.
-                    for attempt in 0..<3 {
-                        if let result = await Probe.timed(port: port, timeout: 5) {
-                            return (id, result)
-                        }
-                        if attempt < 2 { try? await Task.sleep(nanoseconds: 700_000_000) }
-                    }
-                    return (id, nil as ProbeResult?)
+                    // Ядро только поднялось: даём секунду, чтобы входы начали слушать,
+                    // и одна попытка с общим таймаутом (как в Throne).
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    return (id, await Probe.timed(port: port, timeout: Probe.baseTimeout))
                 }
             }
             for await (id, result) in group {
@@ -911,25 +910,10 @@ final class DevEngine: ObservableObject {
 
         let available = targets.filter { probePorts[$0.id] != nil }
         var measured: Set<UUID> = []
-        // Все замеры разом: у каждого сервера свой вход, поэтому они не мешают друг другу.
-        // Внутри Probe — прогрев соединения и минимум из нескольких проб, то есть RTT.
-        // Пачки по пределу из настроек: 0 — все сразу. Каждая пачка — свой TaskGroup,
-        // поэтому ограничение не растягивает серию на десятки кругов.
-        //
-        // Провал в пачке — ещё не приговор: живой DE wg в пачке из 22 проб получал
-        // «нет ответа» по 8-секундному таймауту, хотя одиночно отвечал за 3 с.
-        // Поэтому обычным провалившимся даём вторую параллельную попытку с запасом
-        // времени, а эндпоинты (WG/AWG) перепроверяем по очереди своим ядром — ровно
-        // как одиночный пинг. Мёртвые по определению WARP-заготовки не перепроверяем.
-        var retryPlain: [(id: UUID, profile: Profile)] = []
-        // Все таймауты считаются от «Таймаута проверки» в настройках (по умолчанию 5 с),
-        // а не живут отдельными числами: раньше настройка действовала на одиночный пинг
-        // и поочерёдную проверку, а параллельная пачка — на своих 8/15 с.
-        let base = max(2.0, Double(Self.probeTimeoutMS) / 1_000)
-        // Проба теперь дольше: trace + проверка Google + замер пинга.
-        let plainTimeout = base + 5      // 10 с при базе 5
-        let endpointTimeout = base + 10  // 15 с: WG/AWG в пачке поднимают хендшейк дольше
-        let retryTimeout = base + 8      // 13 с: вторая попытка обычным
+        // Одна попытка на сервер, как в Throne PC: обычным — T (настройка, 5 с),
+        // эндпоинтам — T + 5 с на хендшейк. Без второй пачки и надбавок.
+        let base = max(2.0, Probe.baseTimeout)
+        let endpointTimeout = base + 5
         let limit = Self.pingConcurrency
         var queue = available
         while !queue.isEmpty && !cancelRequested && !Task.isCancelled {
@@ -940,11 +924,8 @@ final class DevEngine: ObservableObject {
         await withTaskGroup(of: (UUID, ProbeResult?).self) { group in
             for profile in batch where !cancelRequested && !Task.isCancelled {
                 guard let port = probePorts[profile.id] else { continue }
-                // addressOnly: эндпоинтам — всегда (DNS им вреден), а при поднятом VPN — всем:
-                // проба идёт мимо туннеля, но DNS в мобильной сети (БС) подменяет
-                // www.cloudflare.com, и все пробы разом падали с «A TLS error … -1200».
                 let addressOnly = ConfigBuilder.isEndpointProfile(profile) || LinkState.shared.tunnelConnected
-                let timeout: Double = ConfigBuilder.isEndpointProfile(profile) ? endpointTimeout : plainTimeout
+                let timeout: Double = ConfigBuilder.isEndpointProfile(profile) ? endpointTimeout : base
                 group.addTask {
                     (profile.id, await Probe.timed(port: port, timeout: timeout, addressOnly: addressOnly))
                 }
@@ -966,26 +947,11 @@ final class DevEngine: ObservableObject {
                     // Остальные эндпоинты не в measured — уйдут в checkSequential.
                     continue
                 }
-                retryPlain.append((id, profile))
+                // Обычный провалился — это и есть результат: одна попытка, как в Throne.
+                measured.insert(id)
+                applyOutcome(result, at: row, profileID: id)
             }
         }
-        }
-        // Вторая попытка обычным провалившимся: одна пачка с запасом по времени.
-        if !retryPlain.isEmpty, !cancelRequested, !Task.isCancelled {
-            await withTaskGroup(of: (UUID, ProbeResult?).self) { group in
-                for item in retryPlain {
-                    guard let port = probePorts[item.id] else { continue }
-                    let addressOnly = LinkState.shared.tunnelConnected
-                    group.addTask {
-                        (item.id, await Probe.timed(port: port, timeout: retryTimeout, addressOnly: addressOnly))
-                    }
-                }
-                for await (id, result) in group {
-                    measured.insert(id)
-                    guard let row = bulk.firstIndex(where: { $0.id == id }) else { continue }
-                    applyOutcome(result, at: row, profileID: id)
-                }
-            }
         }
         append("параллельный пинг: \(measured.count) серверов")
 
@@ -1034,40 +1000,46 @@ final class DevEngine: ObservableObject {
                 continue
             }
             let transport = Self.needsTransport(profile)
-            // Endpoint-профилям (WireGuard, WARP, AWG, WireTurn/Turnable) шлём IP-литерал: домена
-            // в схеме нет вовсе, поэтому DNS-таймауты 10 с из лога больше не участвуют, а живой
-            // эндпоинт отвечает за 2–4 с. Мёртвый (WARP без валидных ключей) не отвечает никогда —
-            // 16 с хватает, чтобы это увидеть, и не задерживает весь прогон.
-            // При VPN — IP-литерал для всех: DNS оператора в БС подменяет домен пробы,
-            // и вся серия разом падала с TLS-ошибкой (NSURLErrorDomain -1200).
             let endpointKind = ConfigBuilder.isEndpointProfile(profile) || LinkState.shared.tunnelConnected
-            let probeSec = max(2.0, Double(Self.probeTimeoutMS) / 1_000)
-            let transportSec = Double(Self.transportTimeoutMS) / 1_000
-            // Endpoint-профили (WireGuard, WARP, цепочки) меряются тем же таймаутом, что и
-            // остальные: отдельные 16 секунд были нужны только для мёртвых эндпоинтов,
-            // а живой отвечает за 1–3 секунды, как и в Throne на ПК.
-            // Проба многошаговая (trace → Google → пинг), поэтому к таймауту из
-            // настроек добавляем запас; дальше — повторы до дедлайна ×3.
-            let attempt = transport ? transportSec : max(3.0, probeSec + 4)
-            // Turnable долгий: VK-авторизация guest + SRTP — от 8 до 35 с, и первая
-            // попытка может упасть и повториться (лог 1255: 34 с не хватило, одиночный
-            // пинг сразу после дал 156 мс). Поэтому дедлайн не меньше минуты.
-            let deadline = Date().addingTimeInterval(transport ? max(attempt * 3, 60) : probeSec * 3)
-            var result = await Probe.timed(port: probePort, timeout: attempt,
+            // Как в Throne PC: одна попытка, T из настроек (5 с); эндпоинтам +5 с на
+            // хендшейк. Никаких повторов до дедлайна и надбавок на многошаговую пробу.
+            let base = max(2.0, Probe.baseTimeout)
+            if transport {
+                // Turnable: сначала ждём событие подъёма транспорта (`first peer connected`),
+                // а не таймер; предел — настройка «Ожидание Turnable» (по умолчанию 30 с).
+                let ready = await waitTurnableReady(limit: TimeInterval(Self.turnableWaitSec))
+                if !ready {
+                    applyOutcome(ProbeResult(ok: false,
+                                             error: "Turnable не поднялся за \(Self.turnableWaitSec) с"),
+                                 at: index, profileID: profile.id)
+                    stop()
+                    continue
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            let timeout = transport
+                ? base
+                : (ConfigBuilder.isEndpointProfile(profile) ? base + 5 : base)
+            let result = await Probe.timed(port: probePort, timeout: timeout,
                                            addressOnly: endpointKind)
                 ?? ProbeResult(ok: false, error: "таймаут проверки")
-            while !result.ok, Date() < deadline {
-                // Отмену проверяем на каждом круге: снятая задача не должна доедать дедлайн.
-                if cancelRequested || Task.isCancelled { break }
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                if cancelRequested || Task.isCancelled { break }
-                result = await Probe.timed(port: probePort, timeout: attempt,
-                                           addressOnly: endpointKind) ?? result
-            }
             applyOutcome(result, at: index, profileID: profile.id)
             stop()
             try? await Task.sleep(nanoseconds: 300_000_000)
         }
+    }
+
+    /// Ждём событие подъёма Turnable (`first peer connected`), не таймер.
+    /// `limit` — только предел ожидания из настройки (по умолчанию 30 с).
+    private func waitTurnableReady(limit: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(limit)
+        while Date() < deadline {
+            if turnable.ready { return true }
+            if cancelRequested || Task.isCancelled { return false }
+            if !turnable.running { return false }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        return turnable.ready
     }
 
     /// Проверка уже поднятого соединения: IP, страна и пинг без перезапуска ядра.
@@ -1075,23 +1047,18 @@ final class DevEngine: ObservableObject {
     func probeActive(profile: Profile) async {
         guard running, !transportOnly else { return }
         let port = probePort
-        let attempt = max(3.0, Double(Self.probeTimeoutMS) / 1_000 + 4)
-        // Ядро поднялось, но соединение с сервером ещё устанавливается: хендшейк
-        // mieru/WireGuard занимает секунды, и одиночная проба сразу после старта
-        // отвечала «нет ответа» — живой сервер подписывался «Недоступен».
-        // Проверяем с ретраями, как в поочерёдной проверке серии.
-        let deadline = Date().addingTimeInterval(attempt * 3)
-        var result = await Probe.timed(port: port, timeout: attempt,
+        let base = max(2.0, Probe.baseTimeout)
+        let transport = Self.needsTransport(profile)
+        if transport {
+            _ = await waitTurnableReady(limit: TimeInterval(Self.turnableWaitSec))
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        let timeout = transport
+            ? base
+            : (ConfigBuilder.isEndpointProfile(profile) ? base + 5 : base)
+        let result = await Probe.timed(port: port, timeout: timeout,
                                        addressOnly: ConfigBuilder.isEndpointProfile(profile))
             ?? ProbeResult(ok: false, error: "нет ответа")
-        while !result.ok, Date() < deadline {
-            if cancelRequested || Task.isCancelled { break }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if cancelRequested || Task.isCancelled { break }
-            result = await Probe.timed(port: port, timeout: attempt,
-                                       addressOnly: ConfigBuilder.isEndpointProfile(profile))
-                ?? ProbeResult(ok: false, error: "нет ответа")
-        }
         if result.ok { ProbeCache.store(profile.id, result: result) }
         if let index = bulk.firstIndex(where: { $0.id == profile.id }) {
             applyOutcome(result, at: index, profileID: profile.id)

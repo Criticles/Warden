@@ -18,6 +18,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static var deadSince: [String: Date] = [:]
     private static var aliveStreak: [String: Int] = [:]
     private static let deadLock = NSLock()
+    /// Когда транспорт Turnable прислал `first peer connected` (сброс при старте/стопе).
+    fileprivate static var turnableReadyAt: Date?
+    private static let turnableReadySink = TurnableReadySink()
+
+    fileprivate static func markTurnableReady() {
+        guard turnableReadyAt == nil else { return }
+        turnableReadyAt = Date()
+        TunnelLog.write("turnable: транспорт готов (first peer connected)")
+    }
     private var recoveryTask: Task<Void, Never>?
     private var startedAt = Date()
     /// Последний рабочий конфиг: по нему поднимаем сервис заново, если ядро зависло.
@@ -155,6 +164,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         } else if let turnableStopError {
             TunnelLog.write("turnable: ошибка остановки — \(turnableStopError.localizedDescription)")
         }
+        turnableReadyAt = nil
+        LibboxTurnableSetLogSink(nil)
         XrayTunnel.stop()
         commandServer?.close()
         commandServer = nil
@@ -336,22 +347,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     continue
                 }
             }
-            var ms: Int?
-            if isTransport {
-                // Turnable не «мёртвый»: он просто может не успеть подняться
-                // (VK-авторизация, SRTP; после смены сети — тем более). Ждём 90 с,
-                // а при неудаче один раз перезапускаем транспорт и ждём ещё 90 с.
-                ms = await Self.measureTransport(candidate, deadlineSeconds: 90)
-                if ms == nil {
-                    TunnelLog.write("сторож: «\(cname)» не успел за 90 с — перезапускаю транспорт, жду ещё")
-                    Self.stopTurnableIfRunning()
-                    if Self.startTurnableLazily() {
-                        ms = await Self.measureTransport(candidate, deadlineSeconds: 90)
-                    }
-                }
-            } else {
-                ms = await Self.measure(candidate)
-            }
+            let ms: Int? = isTransport
+                ? await Self.measureTransport(candidate)
+                : await Self.measure(candidate)
             guard let ms, ms <= Self.maxAcceptableMs else {
                 // Провал кандидата — только в журнал: баннер на каждый мёртвый
                 // сервер превращает перебор в спам.
@@ -372,7 +370,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             // Даём переключению устояться и проверяем уже выбранный сервер заново.
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             let again = isTransport
-                ? await Self.measureTransport(candidate, deadlineSeconds: 30)
+                ? await Self.measureTransport(candidate)
                 : await Self.measure(candidate)
             if let again, again <= Self.maxAcceptableMs {
                 Self.quarantineGood(candidate)
@@ -415,7 +413,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return false
         }
         var startError: NSError?
+        turnableReadyAt = nil
+        LibboxTurnableSetLogSink(turnableReadySink)
         guard LibboxTurnableStart(json, "127.0.0.1:9000", &startError) else {
+            LibboxTurnableSetLogSink(nil)
             TunnelLog.write("turnable: старт по требованию не удался — "
                 + (startError?.localizedDescription ?? "?"))
             return false
@@ -433,27 +434,30 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         } else {
             TunnelLog.write("turnable: ошибка остановки — " + (error?.localizedDescription ?? "?"))
         }
+        turnableReadyAt = nil
+        LibboxTurnableSetLogSink(nil)
     }
 
-    /// Замер ленивого транспорта: после старта VK-авторизация и SRTP занимают секунды
-    /// (в журналах встречалось до 35 с), поэтому по умолчанию ждём до минуты, а не
-    /// 2 попытки, как у обычного сервера. Проба — IP-литералом: без DNS.
-    private static func measureTransport(_ tag: String, deadlineSeconds: Double = 60) async -> Int? {
-        let deadline = Date().addingTimeInterval(deadlineSeconds)
-        while true {
-            let meta = TunnelMeta.read()
-            if let port = meta?.ports[tag] {
-                let literal = meta?.endpointTags.contains(tag) ?? false
-                if let result = await Probe.timed(port: port, timeout: 7, addressOnly: literal),
-                   result.ok, let ms = result.millis {
-                    return ms
-                }
-            } else if let ms = await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000) {
-                return ms
+    /// Замер Turnable: сначала ждём событие подъёма транспорта (`first peer connected`),
+    /// а не таймер; предел ожидания — настройка «Ожидание Turnable» (по умолчанию 30 с).
+    /// После события — секунда устояться и одна проба Google в пределах T (5 с).
+    private static func measureTransport(_ tag: String, deadlineSeconds: Double = 0) async -> Int? {
+        let meta = TunnelMeta.read()
+        let limit = TimeInterval(max(5, meta?.turnableWaitSec ?? 30))
+        let deadline = Date().addingTimeInterval(limit)
+        while turnableReadyAt == nil {
+            if !LibboxTurnableIsRunning() { return nil }
+            if Date() >= deadline {
+                TunnelLog.write("сторож: Turnable не поднялся за \(Int(limit)) с")
+                return nil
             }
-            if Date() >= deadline { return nil }
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            try? await Task.sleep(nanoseconds: 300_000_000)
         }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        if let port = TunnelMeta.read()?.ports[tag] {
+            return await Probe.googleRTT(port: port, timeout: Probe.baseTimeout)
+        }
+        return nil
     }
 
     // MARK: - Качество и карантин серверов
@@ -504,23 +508,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// когда реальный трафик сервер не пропускает (БС/DPI) — поэтому не он.
     /// Нет пробного входа (старая мета) — прежний ClashApi.delay.
     private static func measure(_ tag: String) async -> Int? {
-        var best: Int?
-        for attempt in 0..<2 {
-            var measured: Int?
-            let meta = TunnelMeta.read()
-            if let port = meta?.ports[tag] {
-                measured = await Probe.googleRTT(port: port, timeout: 4)
-            } else if let delay = await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000) {
-                measured = delay
-            }
-            if let ms = measured {
-                best = min(best ?? ms, ms)
-                if ms < 800 { break }
-            } else if attempt == 0 {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-            }
+        let meta = TunnelMeta.read()
+        if let port = meta?.ports[tag] {
+            return await Probe.googleRTT(port: port, timeout: Probe.baseTimeout)
         }
-        return best
+        return await ClashApi.delay(tag: tag, url: latencyURL,
+                                    timeout: Int(Probe.baseTimeout * 1000))
     }
 
     /// Новый сервер должен быть заметно лучше текущего, иначе переезд не стоит
@@ -892,10 +885,11 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
     private static func aliveOnce(tag: String, meta: TunnelMeta) async -> Bool {
         if let port = meta.ports[tag] {
             let literal = meta.endpointTags.contains(tag)
-            let result = await Probe.timed(port: port, timeout: 10, addressOnly: literal)
+            let result = await Probe.timed(port: port, timeout: Probe.baseTimeout, addressOnly: literal)
             return result?.ok == true
         }
-        let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace", timeout: 10_000)
+        let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace",
+                                        timeout: Int(Probe.baseTimeout * 1000))
         return delay != nil
     }
 
@@ -940,7 +934,7 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
                         // гасим — 9000 остаётся свободным. Кнопка «вернуться» поднимет
                         // его заново сама (команда switch).
                         if Self.startTurnableLazily() {
-                            alive = await Self.measureTransport(tag, deadlineSeconds: 60) != nil
+                            alive = await Self.measureTransport(tag) != nil
                         } else {
                             alive = false
                         }
@@ -1110,7 +1104,7 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
             }
             // literal — проба по IP-литералу 1.1.1.1 без DNS (эндпоинтам: WG/AWG/WARP).
             let literal = object["literal"] as? Bool ?? false
-            let seconds = max(2.0, Double(timeout) / 1000)
+            let seconds = timeout > 0 ? max(1.0, Double(timeout) / 1000) : Probe.baseTimeout
             let result = await Probe.timed(port: port, timeout: seconds, addressOnly: literal)
             var reply: [String: Any] = ["ok": result?.ok == true]
             reply["millis"] = result?.millis ?? 0
@@ -1369,9 +1363,12 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
                 if let transportTag = meta.transportTag,
                    meta.tags[meta.selectedID] == transportTag {
                     var startError: NSError?
+                    turnableReadyAt = nil
+                    LibboxTurnableSetLogSink(turnableReadySink)
                     if LibboxTurnableStart(turnableJSON, "127.0.0.1:9000", &startError) {
                         TunnelLog.write("turnable: транспорт поднят в расширении (127.0.0.1:9000)")
                     } else {
+                        LibboxTurnableSetLogSink(nil)
                         TunnelLog.write("turnable: старт не удался — "
                             + (startError?.localizedDescription ?? "?"))
                     }
@@ -1424,5 +1421,17 @@ final class StatsGate {
         lock.lock()
         busy = false
         lock.unlock()
+    }
+}
+
+/// Лог-сивок Turnable в расширении: ловим событие подъёма транспорта
+/// (`first peer connected`), чтобы сторож мерил его пробой сразу после старта,
+/// а не по фиксированному таймеру.
+final class TurnableReadySink: NSObject, LibboxLibboxLogSinkProtocol {
+    func writeLog(_ message: String?) {
+        guard let message else { return }
+        if message.contains("first peer connected") {
+            PacketTunnelProvider.markTurnableReady()
+        }
     }
 }

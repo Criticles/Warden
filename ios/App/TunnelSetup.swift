@@ -83,6 +83,7 @@ enum TunnelSetup {
            let jsonText = String(data: json, encoding: .utf8) {
             meta.turnableConfig = jsonText
             meta.transportTag = built.tags[transportProfile.id]
+            meta.turnableWaitSec = prefs.turnableWaitSec > 0 ? min(prefs.turnableWaitSec, 120) : 30
         }
         // XHTTP-серверы: расширение по этим мапам поднимает Xray-helper (socks-входы),
         // sing-box ходит в них socks-outbound'ами (см. buildLive, case .xray).
@@ -162,6 +163,7 @@ enum TunnelSetup {
         meta.failoverRecheck = max(1, prefs.failoverRecheck) * 60
         meta.failoverNetCheck = max(1, prefs.failoverNetCheck)
         meta.offlineBannerMinutes = max(0, prefs.offlineBannerMinutes)
+        meta.turnableWaitSec = prefs.turnableWaitSec > 0 ? min(prefs.turnableWaitSec, 120) : 30
         TunnelMeta.write(meta)
     }
 

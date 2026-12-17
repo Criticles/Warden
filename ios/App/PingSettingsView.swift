@@ -17,6 +17,18 @@ struct PingSettingsView: View {
                     .font(.system(.footnote, design: .monospaced))
                 }
                 VStack(alignment: .leading, spacing: 6) {
+                    Text("Ожидание Turnable, с").font(.caption).foregroundColor(.secondary)
+                    TextField("30", text: Binding(
+                        get: { prefs.turnableWaitSec > 0 ? String(prefs.turnableWaitSec) : "" },
+                        set: { prefs.turnableWaitSec = Int($0.filter { $0.isNumber }.prefix(3)) ?? 0 }
+                    ))
+                    .keyboardType(.numberPad)
+                    .font(.system(.footnote, design: .monospaced))
+                    Text("Сколько ждать событие подъёма транспорта Turnable (first peer connected), прежде чем считать, что он не поднялся. Пусто — 30 секунд; сама проба после подъёма — 5 секунд.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Одновременных замеров").font(.caption).foregroundColor(.secondary)
                     TextField("все", text: Binding(
                         get: { prefs.pingConcurrency > 0 ? String(prefs.pingConcurrency) : "" },
@@ -31,7 +43,7 @@ struct PingSettingsView: View {
             } header: {
                 Text("Замер")
             } footer: {
-                Text("Таймаут одной пробы. Для WireTurn прибавляется 5 секунд — на авторизацию через VK.")
+                Text("Таймаут одной пробы, секунды (по умолчанию 5). Одна попытка на сервер. Для WireGuard/AmneziaWG-эндпоинтов первый запрос — плюс 5 секунд на хендшейк. Для Turnable это время не подъём: сначала ждём событие подключения транспорта (см. выше), потом проба 5 секунд.")
             }
 
             Section {
@@ -71,6 +83,7 @@ struct PingSettingsView: View {
         }
         .navigationTitle("Пинг и скорость")
         .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { TunnelSetup.syncFailover(prefs: prefs) }
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) { DrawerButton() }
         }

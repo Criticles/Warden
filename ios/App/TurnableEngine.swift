@@ -13,6 +13,9 @@ import Libbox
 final class TurnableEngine: NSObject, LibboxLibboxLogSinkProtocol {
     private let onLog: (String) -> Void
     private(set) var running = false
+    /// Транспорт реально поднялся: пришёл `first peer connected` (VK-авторизация и
+    /// SRTP позади). По этому событию, а не по таймеру, запускается проба Turnable.
+    private(set) var ready = false
     private(set) var listenAddress = ""
 
     init(onLog: @escaping (String) -> Void) {
@@ -32,6 +35,7 @@ final class TurnableEngine: NSObject, LibboxLibboxLogSinkProtocol {
     /// Поднимает транспорт. configJSON — `kernelConfig.config` из wireturn-профиля.
     func start(configJSON: String, listen: String) throws {
         if running { stop() }
+        ready = false
         LibboxTurnableSetLogSink(self)
 
         var error: NSError?
@@ -58,6 +62,7 @@ final class TurnableEngine: NSObject, LibboxLibboxLogSinkProtocol {
             onLog("turnable: ошибка остановки — \(error?.localizedDescription ?? "?")")
         }
         running = false
+        ready = false
         listenAddress = ""
         LibboxTurnableSetLogSink(nil)
     }
@@ -80,6 +85,7 @@ final class TurnableEngine: NSObject, LibboxLibboxLogSinkProtocol {
         if message.contains("udp read failed") || message.contains("socket is not connected") {
             return
         }
+        if !ready, message.contains("first peer connected") { ready = true }
         onLog("turnable: \(message)")
     }
 }

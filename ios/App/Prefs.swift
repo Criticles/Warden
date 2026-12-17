@@ -295,6 +295,11 @@ final class Prefs: ObservableObject {
     @Published var testTimeoutSec: Int {
         didSet { defaults.set(testTimeoutSec, forKey: "prefs.testTimeoutSec") }
     }
+    /// Сколько секунд ждать подъём Turnable (событие `first peer connected`).
+    /// Пусто — 30 секунд.
+    @Published var turnableWaitSec: Int {
+        didSet { defaults.set(turnableWaitSec, forKey: "prefs.turnableWaitSec") }
+    }
     @Published var pingTarget: String {
         didSet { defaults.set(pingTarget, forKey: "prefs.pingTarget") }
     }
@@ -318,6 +323,7 @@ final class Prefs: ObservableObject {
         bypassLocalNetwork = defaults.object(forKey: "prefs.bypassLAN") as? Bool ?? true
         blockAds = defaults.object(forKey: "prefs.blockAds") as? Bool ?? false
         testTimeoutSec = defaults.object(forKey: "prefs.testTimeoutSec") as? Int ?? 0
+        turnableWaitSec = defaults.object(forKey: "prefs.turnableWaitSec") as? Int ?? 0
         xrayPreference = XrayPreference(rawValue: defaults.string(forKey: "prefs.xray") ?? "") ?? .xhttpAndReality
         sortOrder = SortOrder(rawValue: defaults.string(forKey: "prefs.sort") ?? "") ?? .name
         favoriteFirst = defaults.object(forKey: "prefs.favoriteFirst") as? Bool ?? true
