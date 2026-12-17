@@ -76,9 +76,12 @@ enum WARPCreator {
                        peerPublicKey: peerPublic)
     }
 
-    /// WARP ли это: тот же AmneziaWG, но наш пресет Cloudflare.
+    /// WARP ли это: тот же AmneziaWG, но наш пресет Cloudflare. Имя может быть
+    /// переименовано пользователем (в логе 2011 — «☁️ WARP ARN»), поэтому ищем
+    /// WARP в бейдже или в имени, а не только по началу строки.
     static func isWARP(_ profile: Profile) -> Bool {
-        profile.kind == .amneziawg && (profile.badge == "WARP" || profile.name.hasPrefix("WARP"))
+        profile.kind == .amneziawg
+            && (profile.badge == "WARP" || profile.name.uppercased().contains("WARP"))
     }
 
     /// Индекс текущего эндпоинта в списке кандидатов (0, если не нашли).
