@@ -60,9 +60,19 @@ enum InterfaceList {
                   !name.hasPrefix("awdl"), !name.hasPrefix("llw"), !name.hasPrefix("anpi") else { continue }
             names.insert(name)
         }
+        // Wi-Fi → en0. Если его нет, сотовые линии: `pdp_ip0` — основная линия данных,
+        // `pdp_ip1` — вторая SIM (часто без данных). Раньше брали первый из Set, и выбор
+        // был броском монетки: привязка к pdp_ip1 отправляла все пробы в пустоту — весь
+        // «Пинг всех» получал «Недоступен: нет ответа». Порядок задаём явно, по номеру.
         if names.contains("en0") { return "en0" }
-        if let cellular = names.first(where: { $0.hasPrefix("pdp_ip") }) { return cellular }
-        if let wired = names.first(where: { $0.hasPrefix("en") }) { return wired }
+        func number(_ name: String, prefix: String) -> Int {
+            Int(name.dropFirst(prefix.count)) ?? Int.max
+        }
+        if let cellular = names.filter({ $0.hasPrefix("pdp_ip") })
+            .sorted(by: { number($0, prefix: "pdp_ip") < number($1, prefix: "pdp_ip") }).first {
+            return cellular
+        }
+        if let wired = names.filter({ $0.hasPrefix("en") }).sorted().first { return wired }
         return names.sorted().first
     }
 

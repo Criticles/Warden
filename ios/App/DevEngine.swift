@@ -325,8 +325,12 @@ final class DevEngine: ObservableObject {
         // замер идёт мимо туннеля, как без VPN. Для остального (подключение «из
         // приложения») два ядра по-прежнему не запускаем: трафик уже несёт расширение.
         let alongsideTunnel = LinkState.shared.tunnelConnected
+        // Считаем один раз: раньше physicalName() вызывался трижды (журнал, проверка,
+        // привязка), и на двухсимочном телефоне строка в журнале могла не совпасть
+        // с тем интерфейсом, к которому реально привязались сокеты.
+        let physical = InterfaceList.physicalName()
         if alongsideTunnel {
-            append("замер при VPN: своё ядро, привязка к \(InterfaceList.physicalName() ?? "—")")
+            append("замер при VPN: своё ядро, привязка к \(physical ?? "—")")
             guard probing || self.probing else {
                 lastError = "включён системный VPN — сначала отключите его"
                 append("старт: отклонён — трафик несёт системный туннель")
@@ -334,7 +338,7 @@ final class DevEngine: ObservableObject {
             }
             // Без имени физического интерфейса привязать сокеты не к чему, и замер ушёл бы
             // в туннель: меряли бы активный сервер вместо проверяемого.
-            guard InterfaceList.physicalName() != nil else {
+            guard physical != nil else {
                 lastError = "физическая сеть не найдена — замер при VPN невозможен"
                 append("старт: отклонён — нет физического интерфейса для обхода туннеля")
                 return
@@ -438,8 +442,11 @@ final class DevEngine: ObservableObject {
             // и ошибка парсинга всё равно придёт от startOrReloadService.
             // Сокеты ядра привязываем к физическому интерфейсу: при поднятом VPN
             // иначе замер уходит в utun и меряет туннель вместо сервера.
-            let physical = InterfaceList.physicalName()
-            let direct = ConfigBuilder.bindingToPhysical(config, interface: physical)
+            // Привязываем сокеты к физической сети только при поднятом VPN: без него
+            // маршрут и так идёт мимо туннеля. Лишняя привязка без VPN оказалась вредной:
+            // в логе 10:46 (VPN выключен) пул из 22 серверов целиком отвалился по таймауту,
+            // хотя ядро поднималось и Xray-хелпер в том же прогоне ответил за 208 мс.
+            let direct = ConfigBuilder.bindingToPhysical(config, interface: alongsideTunnel ? physical : nil)
             try server.startOrReloadService(direct, options: LibboxOverrideOptions())
             running = true
             lastError = nil
