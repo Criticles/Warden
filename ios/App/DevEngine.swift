@@ -727,7 +727,10 @@ final class DevEngine: ObservableObject {
                     // Ядро только поднялось: даём секунду, чтобы входы начали слушать,
                     // и одна попытка с общим таймаутом (как в Throne).
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    return (id, await Probe.timed(port: port, timeout: Probe.baseTimeout))
+                    // XHTTP идёт через CDN: TLS + HTTP/2 + packet-up на слабой сотовой сети
+                    // не укладываются в T — как у эндпоинтов, даём T + 5 с. Повтора нет:
+                    // одна попытка на сервер.
+                    return (id, await Probe.timed(port: port, timeout: Probe.baseTimeout + 5))
                 }
             }
             for await (id, result) in group {
