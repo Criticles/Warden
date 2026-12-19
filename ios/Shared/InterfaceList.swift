@@ -35,6 +35,26 @@ enum InterfaceList {
         return Iterator(systemInterfaces())
     }
 
+    /// Какой из доступных интерфейсов реально несёт выход в сеть.
+    ///
+    /// На двухсимочном iPhone `availableInterfaces` может первым отдать `pdp_ip1` —
+    /// вторую линию без маршрута. Расширение брало `.first`, привязывало к ней
+    /// исходящие сокеты, и VPN «поднимался», но трафика не было. Порядок задаём сами:
+    /// Wi-Fi (en0) → основная сотовая (pdp_ip0) → остальные сотовые по номеру → en*.
+    static func preferredDefault(names: [String]) -> String? {
+        if let wifi = names.first(where: { $0 == "en0" }) { return wifi }
+        let cellular = names.filter { $0.hasPrefix("pdp_ip") }
+            .sorted { number($0, prefix: "pdp_ip") < number($1, prefix: "pdp_ip") }
+        if let first = cellular.first { return first }
+        let wired = names.filter { $0.hasPrefix("en") }.sorted()
+        if let first = wired.first { return first }
+        return names.first
+    }
+
+    private static func number(_ name: String, prefix: String) -> Int {
+        Int(name.dropFirst(prefix.count)) ?? Int.max
+    }
+
     /// Имя физического интерфейса (Wi-Fi или сотовая сеть), мимо туннеля.
     ///
     /// По нему ядро привязывает исходящие сокеты (`bind_interface` → `IP_BOUND_IF`),
@@ -60,20 +80,10 @@ enum InterfaceList {
                   !name.hasPrefix("awdl"), !name.hasPrefix("llw"), !name.hasPrefix("anpi") else { continue }
             names.insert(name)
         }
-        // Wi-Fi → en0. Если его нет, сотовые линии: `pdp_ip0` — основная линия данных,
-        // `pdp_ip1` — вторая SIM (часто без данных). Раньше брали первый из Set, и выбор
-        // был броском монетки: привязка к pdp_ip1 отправляла все пробы в пустоту — весь
-        // «Пинг всех» получал «Недоступен: нет ответа». Порядок задаём явно, по номеру.
-        if names.contains("en0") { return "en0" }
-        func number(_ name: String, prefix: String) -> Int {
-            Int(name.dropFirst(prefix.count)) ?? Int.max
-        }
-        if let cellular = names.filter({ $0.hasPrefix("pdp_ip") })
-            .sorted(by: { number($0, prefix: "pdp_ip") < number($1, prefix: "pdp_ip") }).first {
-            return cellular
-        }
-        if let wired = names.filter({ $0.hasPrefix("en") }).sorted().first { return wired }
-        return names.sorted().first
+        // Wi-Fi → en0, иначе сотовая: pdp_ip0 — основная линия данных, pdp_ip1 —
+        // вторая SIM (часто без маршрута). Раньше брали первый из Set, и выбор был
+        // броском монетки; порядок задаём явно, в preferredDefault.
+        return preferredDefault(names: Array(names))
     }
 
     /// Резервный путь: если NWPath ещё не готов (только что подняли туннель),

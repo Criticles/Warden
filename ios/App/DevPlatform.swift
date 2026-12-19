@@ -73,7 +73,11 @@ final class DevPlatform: NSObject, LibboxPlatformInterfaceProtocol, LibboxComman
         let description = describe(path)
         if description == lastPathDescription { return }
         lastPathDescription = description
-        guard path.status == .satisfied, let interface = path.availableInterfaces.first else {
+        // Не `.first`: на двухсимочной сотовой сети первым может идти pdp_ip1 —
+        // вторая линия без маршрута. Выбираем по своему порядку (en0 → pdp_ip0 → …).
+        let picked = InterfaceList.preferredDefault(names: path.availableInterfaces.map { $0.name })
+        guard path.status == .satisfied,
+              let interface = path.availableInterfaces.first(where: { $0.name == picked }) else {
             listener.updateDefaultInterface("", interfaceIndex: -1,
                                             isExpensive: false, isConstrained: false)
             return

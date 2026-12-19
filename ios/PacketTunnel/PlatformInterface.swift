@@ -13,6 +13,8 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
     private let provider: NEPacketTunnelProvider
     private var pathMonitor: Network.NWPathMonitor?
     private var lastPathDescription = ""
+    /// Последняя записанная в журнал строка про выходной интерфейс — чтобы не спамить.
+    private var lastDefaultLine = ""
 
     init(provider: NEPacketTunnelProvider) {
         self.provider = provider
@@ -326,10 +328,21 @@ final class PlatformInterface: NSObject, LibboxPlatformInterfaceProtocol, Libbox
             return
         }
         lastPathDescription = description
-        guard path.status == .satisfied, let interface = path.availableInterfaces.first else {
+        // Не `.first`: на двухсимочной сотовой сети первым может идти pdp_ip1 —
+        // вторая линия без маршрута. Ядро привязывало к ней исходящие сокеты,
+        // и VPN «поднимался», но трафика не было. Выбираем по своему порядку.
+        let names = path.availableInterfaces.map { $0.name }
+        let picked = InterfaceList.preferredDefault(names: names)
+        guard path.status == .satisfied,
+              let interface = path.availableInterfaces.first(where: { $0.name == picked }) else {
             listener.updateDefaultInterface("", interfaceIndex: -1,
                                            isExpensive: false, isConstrained: false)
             return
+        }
+        let line = "сеть: выход \(interface.name) (доступны: \(names.joined(separator: ", ")))"
+        if line != lastDefaultLine {
+            lastDefaultLine = line
+            TunnelLog.write(line)
         }
         listener.updateDefaultInterface(interface.name,
                                         interfaceIndex: Int32(interface.index),
