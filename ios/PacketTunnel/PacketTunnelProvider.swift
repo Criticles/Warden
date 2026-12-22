@@ -597,9 +597,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             + String(format: "%.1f", Date().timeIntervalSince(started)) + " с")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         if let port = TunnelMeta.read()?.ports[tag] {
-            let moved = await Probe.transfer(port: port, timeout: Probe.baseTimeout,
-                                             bytes: Self.probeVolume(TunnelMeta.read()))
-            return moved.ok ? moved.millis : nil
+            return await Probe.aliveMillis(port: port, timeout: Probe.baseTimeout,
+                                           bytes: Self.probeVolume(TunnelMeta.read()))
         }
         return nil
     }
@@ -653,9 +652,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static func measure(_ tag: String) async -> Int? {
         let meta = TunnelMeta.read()
         if let port = meta?.ports[tag] {
-            let moved = await Probe.transfer(port: port, timeout: Probe.baseTimeout,
-                                             bytes: Self.probeVolume(meta))
-            return moved.ok ? moved.millis : nil
+            return await Probe.aliveMillis(port: port, timeout: Probe.baseTimeout,
+                                           bytes: Self.probeVolume(meta))
         }
         return await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000)
     }
@@ -1073,8 +1071,7 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
 
     private static func aliveOnce(tag: String, meta: TunnelMeta) async -> Bool {
         if let port = meta.ports[tag] {
-            let moved = await Probe.transfer(port: port, timeout: 10, bytes: Self.probeVolume(meta))
-            return moved.ok
+            return await Probe.aliveMillis(port: port, timeout: 10, bytes: Self.probeVolume(meta)) != nil
         }
         let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace", timeout: 10_000)
         return delay != nil

@@ -89,7 +89,20 @@ enum Probe {
         return TimeInterval(stored > 0 ? min(stored, 60) : 5)
     }
 
+    /// Физический выход сейчас сотовая сеть (pdp_ip*)? Тогда проверка — передачей
+    /// 32 КиБ (в БС короткие ответы проходят, а передача нет). Wi-Fi (en0) и кабель —
+    /// прежняя лёгкая проба: trace + Google DoH, без пакетов трафика.
+    static var onCellular: Bool {
+        (InterfaceList.physicalName() ?? "").hasPrefix("pdp_ip")
+    }
+
     static func viaProxy(port: Int, addressOnly: Bool, timeout: TimeInterval) async -> ProbeResult {
+        // Wi-Fi (и кабель): прежняя лёгкая проба — trace + Google DoH, без пакетов
+        // трафика. Проверка передачей (32 КиБ) — только на сотовой (БС): там короткие
+        // ответы проходят, а сама передача нет, и её нужно подтверждать объёмом.
+        guard onCellular else {
+            return await viaProxyQuick(port: port, addressOnly: addressOnly, timeout: timeout)
+        }
         let deadline = Date().addingTimeInterval(max(1.5, timeout))
         // Гео (IP и страна) — только для ручного пинга: сторож зовёт transfer напрямую,
         // без trace. Trace и загрузка идут одновременно: холодный TLS у каждого свой,
@@ -373,6 +386,18 @@ enum Probe {
             group.cancelAll()
             return first
         }
+    }
+
+    /// «Жив ли сервер» для сторожа: на сотовой — проверка передачей (32 КиБ),
+    /// на Wi-Fi/кабеле — прежняя лёгкая проба (trace + Google DoH), без загрузки.
+    /// Возвращает пинг (мс) или nil, если сервер проверку не прошёл.
+    static func aliveMillis(port: Int, timeout: TimeInterval, bytes: Int) async -> Int? {
+        if onCellular {
+            let moved = await transfer(port: port, timeout: timeout, bytes: bytes)
+            return moved.ok ? moved.millis : nil
+        }
+        let result = await timedQuick(port: port, timeout: timeout, addressOnly: true)
+        return result?.ok == true ? result?.millis : nil
     }
 
     /// Код страны → «🇩🇪 Германия»: имя локализованное, по-русски.
