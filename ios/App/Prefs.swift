@@ -300,6 +300,14 @@ final class Prefs: ObservableObject {
     @Published var turnableWaitSec: Int {
         didSet { defaults.set(turnableWaitSec, forKey: "prefs.turnableWaitSec") }
     }
+    /// Объём проверки передачи, КиБ. Пусто — 32 (32 768 байт). Меняется без новой сборки.
+    @Published var probeKiB: Int {
+        didSet { defaults.set(probeKiB, forKey: "prefs.probeKiB") }
+    }
+    /// Возвращаться на сервер выше по приоритету, когда текущий ниже и работает.
+    @Published var preferHigherPriority: Bool {
+        didSet { defaults.set(preferHigherPriority, forKey: "prefs.preferHigherPriority") }
+    }
     @Published var pingTarget: String {
         didSet { defaults.set(pingTarget, forKey: "prefs.pingTarget") }
     }
@@ -324,6 +332,8 @@ final class Prefs: ObservableObject {
         blockAds = defaults.object(forKey: "prefs.blockAds") as? Bool ?? false
         testTimeoutSec = defaults.object(forKey: "prefs.testTimeoutSec") as? Int ?? 0
         turnableWaitSec = defaults.object(forKey: "prefs.turnableWaitSec") as? Int ?? 0
+        probeKiB = defaults.object(forKey: "prefs.probeKiB") as? Int ?? 0
+        preferHigherPriority = defaults.object(forKey: "prefs.preferHigherPriority") as? Bool ?? true
         xrayPreference = XrayPreference(rawValue: defaults.string(forKey: "prefs.xray") ?? "") ?? .xhttpAndReality
         sortOrder = SortOrder(rawValue: defaults.string(forKey: "prefs.sort") ?? "") ?? .name
         favoriteFirst = defaults.object(forKey: "prefs.favoriteFirst") as? Bool ?? true

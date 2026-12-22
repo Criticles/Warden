@@ -16,6 +16,18 @@ struct PingSettingsView: View {
                     .keyboardType(.numberPad)
                     .font(.system(.footnote, design: .monospaced))
                 }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Объём проверки, КиБ").font(.caption).foregroundColor(.secondary)
+                    TextField("32", text: Binding(
+                        get: { prefs.probeKiB > 0 ? String(prefs.probeKiB) : "" },
+                        set: { prefs.probeKiB = min(Int($0.filter { $0.isNumber }.prefix(3)) ?? 0, 512) }
+                    ))
+                    .keyboardType(.numberPad)
+                    .font(.system(.footnote, design: .monospaced))
+                    Text("Сколько скачивать через сервер, чтобы считать его работающим. Пусто — 32 КиБ. Пинг — отклик HEAD после загрузки, время скачивания в него не входит.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Ожидание Turnable, с").font(.caption).foregroundColor(.secondary)
                     TextField("30", text: Binding(
@@ -43,7 +55,7 @@ struct PingSettingsView: View {
             } header: {
                 Text("Замер")
             } footer: {
-                Text("Таймаут одной пробы, секунды (по умолчанию 5). Одна попытка на сервер. Для WireGuard/AmneziaWG-эндпоинтов первый запрос — плюс 5 секунд на хендшейк. Для Turnable это время не подъём: сначала ждём событие подключения транспорта (см. выше), потом проба 5 секунд.")
+                Text("Таймаут одной пробы, секунды (по умолчанию 5). Одна попытка на сервер. Проба — скачать «Объём проверки» с Cloudflare speed через сервер; пинг — отклик HEAD по тому же соединению после загрузки. Для ручного пинга параллельно идёт trace 1.1.1.1 ради IP и страны, сторож его не делает. Для WireGuard/AmneziaWG-эндпоинтов первый запрос — плюс 5 секунд на хендшейк. Для Turnable это время не подъём: сначала ждём событие подключения транспорта (см. выше), потом проба 5 секунд.")
             }
 
             Section {

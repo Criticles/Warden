@@ -35,8 +35,9 @@ struct ProbeResult {
 
     /// «IP 1.2.3.4 · 🇩🇪 Германия · Berlin · 412 мс» либо «нет связи: …».
     var summary: String {
-        guard ok, let ip else { return "нет связи — \(error ?? "неизвестная ошибка")" }
-        var parts = ["IP \(ip)"]
+        guard ok else { return "нет связи — \(error ?? "неизвестная ошибка")" }
+        var parts: [String] = []
+        if let ip { parts.append("IP \(ip)") } else { parts.append("IP не определён") }
         if let name = Probe.countryName(code: countryCode, fallback: country) {
             parts.append(name)
         }
@@ -48,6 +49,16 @@ struct ProbeResult {
         }
         return parts.joined(separator: " · ")
     }
+}
+
+/// Итог проверки передачи: пришёл ли весь проверочный объём и отклик по уже
+/// установленному соединению (это и есть «пинг»).
+struct TransferResult {
+    var ok = false
+    var millis: Int?
+    var received = 0
+    var expected = 0
+    var error: String?
 }
 
 /// Проверка выхода в интернет через локальный mixed-инбаунд ядра.
@@ -62,10 +73,11 @@ enum Probe {
     /// адрес чужой сети), и TCP уходит в никуда. С IP-литералом резолвер выключен из схемы,
     /// а Cloudflare отдаёт на нём тот же `ip=`/`loc=`.
     /// Одна проба — одна попытка, как в Throne PC: на всю пробу даётся `timeout`
-    /// (по умолчанию 5 с из настроек). Сначала trace `1.1.1.1/cdn-cgi/trace`
-    /// (IP, страна), затем Google `8.8.8.8/resolve?name=example.com&type=A`: первый запрос
-    /// прогревает соединение, второй даёт RTT; в результат — минимум. Резервные ipinfo/ipwho
-    /// убраны: они тянулись до 20 с и только затягивали провал.
+    /// (по умолчанию 5 с из настроек). Успех — пришёл весь проверочный объём
+    /// (`transfer`, 32 КиБ с Cloudflare speed); параллельно идёт trace `1.1.1.1/cdn-cgi/trace`
+    /// ради IP и страны, но его провал не делает сервер «Недоступным»: без гео
+    /// строка просто покажет пинг. Резервные ipinfo/ipwho убраны: они тянулись
+    /// до 20 с и только затягивали провал.
     static func viaProxy(port: Int, addressOnly: Bool = false) async -> ProbeResult {
         await viaProxy(port: port, addressOnly: addressOnly, timeout: baseTimeout)
     }
@@ -79,20 +91,24 @@ enum Probe {
 
     static func viaProxy(port: Int, addressOnly: Bool, timeout: TimeInterval) async -> ProbeResult {
         let deadline = Date().addingTimeInterval(max(1.5, timeout))
-        // Trace (адрес и страна) и Google (RTT) идут по разным хостам и друг от друга
-        // не зависят: запускаем их одновременно, а не подряд — каждый холодный TLS
-        // стоит ~0.5–0.6 с, и подряд проба тратила их дважды. RTT по-прежнему из
-        // Google-замера (прогрев + keep-alive, минимум), trace — только адрес/страна.
+        // Гео (IP и страна) — только для ручного пинга: сторож зовёт transfer напрямую,
+        // без trace. Trace и загрузка идут одновременно: холодный TLS у каждого свой,
+        // а друг от друга они не зависят.
         let traceTask = Task { await trace(port: port, timeout: remaining(deadline)) }
-        let googleTask = Task { await googleProbe(port: port, deadline: deadline) }
-        guard var result = await traceTask.value else {
-            googleTask.cancel()
-            return ProbeResult(ok: false, error: "нет ответа")
+        let moved = await transfer(port: port, timeout: timeout)
+        guard moved.ok else {
+            traceTask.cancel()
+            var failed = ProbeResult(ok: false, error: moved.error ?? "нет ответа")
+            failed.millis = moved.millis
+            return failed
         }
-        guard let ms = await googleTask.value else {
-            return ProbeResult(ok: false, error: "1.1.1.1 отвечает, но Google не открывается")
-        }
-        result.millis = ms
+        // Сервер передал данные — он доступен. Trace мог не пройти (Cloudflare
+        // недоступен через этот сервер) — тогда пинг без IP и страны, не отказ.
+        let geo = await traceTask.value
+        var result = geo ?? ProbeResult()
+        result.ok = true
+        result.error = nil
+        result.millis = moved.millis
         return result
     }
 
@@ -141,78 +157,90 @@ enum Probe {
         }
     }
 
-    /// Google-цель: DoH JSON `resolve` на IP-литерале 8.8.8.8 — сертификат на адрес
-    /// валидный, DNS не нужен, в ответе видно данные (Status/Answer), а не пустота
-    /// `generate_204`. По скорости то же самое: прогрев ~0.56–0.61 с, keep-alive
-    /// ~137 мс против ~143 мс у generate_204 (замерено). Первый запрос прогревает TLS
-    /// (может включать хендшейк), второй идёт по keep-alive; в результат — минимум
-    /// (как два запроса в Throne PC).
-    static let googleURL = URL(string: "https://8.8.8.8/resolve?name=example.com&type=A")!
+    // MARK: - Проверка передачи: 32 КиБ через сервер
 
-    /// Отклик до Google через локальный вход в пределах общего дедлайна пробы.
-    /// nil — не прошло (сервер не выпустил трафик).
-    static func googleProbe(port: Int, deadline: Date) async -> Int? {
+    /// Сколько байт скачивать в проверке: настройка «Объём проверки», КиБ,
+    /// по умолчанию 32 (32 768 байт). Меньше 4 КиБ смысла нет, больше 512 — трафик.
+    static var probeBytes: Int {
+        let stored = UserDefaults.standard.integer(forKey: "prefs.probeKiB")
+        return (stored > 0 ? min(stored, 512) : 32) * 1024
+    }
+
+    /// Цель проверки передачи — Cloudflare speed: отдаёт ровно `bytes` байт.
+    /// Домен, а не IP-литерал: 32 КиБ с 1.1.1.1/8.8.8.8 не отдаёт ни один их путь.
+    /// Резолвится он DNS-сервером пробного входа (см. ConfigBuilder: resolve-правило
+    /// для `probe-<tag>` идёт через сам проверяемый сервер), поэтому мёртвый
+    /// выбранный сервер не мешает проверять кандидатов.
+    static func downloadURL(bytes: Int) -> URL? {
+        URL(string: "https://speed.cloudflare.com/__down?bytes=\(bytes)")
+    }
+
+    /// Проверка передачи: скачать `bytes` байт через проверяемый сервер, затем
+    /// коротким HEAD по тому же (keep-alive) соединению измерить отклик — это и есть
+    /// «пинг»: время скачивания в него не входит, оно зависит от размера проверки.
+    /// `ok` — дошёл весь объём. Частично пришедшие байты — отдельная ошибка
+    /// («передача прервалась: N из M Б»), а не «нет ответа».
+    static func transfer(port: Int, timeout: TimeInterval, bytes: Int? = nil) async -> TransferResult {
+        let expected = bytes ?? probeBytes
+        guard let url = downloadURL(bytes: expected) else {
+            return TransferResult(ok: false, expected: expected, error: "неверный адрес проверки")
+        }
+        let limit = max(1.5, timeout)
+        let deadline = Date().addingTimeInterval(limit)
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = remaining(deadline)
-        configuration.timeoutIntervalForResource = remaining(deadline)
+        configuration.timeoutIntervalForRequest = limit
+        configuration.timeoutIntervalForResource = limit
         configuration.httpMaximumConnectionsPerHost = 1
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.connectionProxyDictionary = proxySettings(port: port)
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        var best: Int?
-        for _ in 0..<2 {
-            let left = deadline.timeIntervalSinceNow
-            guard left > 0.6 else { break }
-            let request = URLRequest(url: googleURL, cachePolicy: .reloadIgnoringLocalCacheData,
-                                     timeoutInterval: left)
-            let clock = Date()
-            guard let (data, response) = try? await session.data(for: request),
-                  googleAnswerOK(data, response) else {
-                return best
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: limit)
+        // Без сжатия: иначе Cloudflare отдаст gzip и «32 КиБ» сожмутся в мелочь.
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let clock = Date()
+        var received = 0
+        do {
+            let (stream, response) = try await session.bytes(for: request)
+            let firstByte = Int(Date().timeIntervalSince(clock) * 1000)
+            guard let http = response as? HTTPURLResponse else {
+                return TransferResult(ok: false, millis: firstByte, expected: expected, error: "нет ответа")
             }
-            let millis = Int(Date().timeIntervalSince(clock) * 1000)
-            if millis > 0 { best = min(best ?? millis, millis) }
+            guard http.statusCode == 200 else {
+                return TransferResult(ok: false, millis: firstByte, expected: expected,
+                                      error: "HTTP \(http.statusCode)")
+            }
+            do {
+                for try await _ in stream { received += 1 }
+            } catch {
+                return TransferResult(ok: false, millis: firstByte, received: received, expected: expected,
+                                      error: "передача прервалась: \(received) из \(expected) Б")
+            }
+            guard received >= expected else {
+                return TransferResult(ok: false, millis: firstByte, received: received, expected: expected,
+                                      error: "передача прервалась: \(received) из \(expected) Б")
+            }
+            // Отклик по уже установленному соединению. Не вышло (соединение
+            // закрылось) — берём время до первого байта, оно тоже годится как оценка.
+            var head = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                  timeoutInterval: max(1.0, deadline.timeIntervalSinceNow))
+            head.httpMethod = "HEAD"
+            let pingClock = Date()
+            if let (_, headResponse) = try? await session.data(for: head),
+               let code = (headResponse as? HTTPURLResponse)?.statusCode, (200..<400).contains(code) {
+                return TransferResult(ok: true, millis: Int(Date().timeIntervalSince(pingClock) * 1000),
+                                      received: received, expected: expected)
+            }
+            return TransferResult(ok: true, millis: firstByte, received: received, expected: expected)
+        } catch {
+            if received > 0 {
+                return TransferResult(ok: false, received: received, expected: expected,
+                                      error: "передача прервалась: \(received) из \(expected) Б")
+            }
+            return TransferResult(ok: false, expected: expected, error: "нет ответа")
         }
-        return best
-    }
-
-    /// Ответ Google засчитан, только если статус 2xx/3xx и в теле есть поле
-    /// `"Status"` из DoH JSON: так 200 от подменного портала или страница-заглушка
-    /// не выдаются за живой Google.
-    private static func googleAnswerOK(_ data: Data, _ response: URLResponse?) -> Bool {
-        guard let status = (response as? HTTPURLResponse)?.statusCode,
-              (200..<400).contains(status),
-              let text = String(data: data, encoding: .utf8) else { return false }
-        return text.contains("\"Status\"")
-    }
-
-    /// Отклик до Google для сторожа (как в сборке 368): прогрев + две пробы
-    /// по keep-alive, минимум. Сторож намеренно не переводим на новую пробу.
-    static func googleRTT(port: Int, timeout: TimeInterval = 4) async -> Int? {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = timeout
-        configuration.timeoutIntervalForResource = timeout
-        configuration.httpMaximumConnectionsPerHost = 1
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.connectionProxyDictionary = proxySettings(port: port)
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-        guard let (warmData, warm) = try? await session.data(from: googleURL),
-              googleAnswerOK(warmData, warm)
-        else { return nil }
-        var best: Int?
-        for _ in 0..<2 {
-            let clock = Date()
-            guard let (data, response) = try? await session.data(from: googleURL),
-                  googleAnswerOK(data, response)
-            else { continue }
-            let millis = Int(Date().timeIntervalSince(clock) * 1000)
-            if millis > 0 { best = min(best ?? millis, millis) }
-        }
-        return best
     }
 
     /// Настройки локального прокси для URLSession: адрес, порт и, если включено, авторизация.
@@ -244,8 +272,9 @@ enum Probe {
         return value.isEmpty ? nil : value
     }
 
-    /// Проба с общим потолком по времени. Внутри одна попытка: trace → Google;
-    /// все запросы укладываются в этот же `timeout` (см. viaProxy(timeout:)).
+    /// Проба с общим потолком по времени. Внутри одна попытка: проверка передачи
+    /// (32 КиБ) и trace для гео; все запросы укладываются в этот же `timeout`
+    /// (см. viaProxy(timeout:)).
     static func timed(port: Int, timeout: Double, addressOnly: Bool = false) async -> ProbeResult? {
         await withTaskGroup(of: ProbeResult?.self) { group in
             group.addTask {

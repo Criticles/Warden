@@ -796,7 +796,9 @@ enum ConfigBuilder {
         var selectedEndpointTag: String?
         /// Кого можно проверить своим инбаундом: в route.rules[].outbound называют и outbound,
         /// и endpoint, поэтому у каждого сервера (включая WireGuard) свой пробный вход.
-        var probeable: [(id: UUID, tag: String)] = []
+        /// endpoint — выход-endpoint (WireGuard/AmneziaWG/WireTurn): доменную цель
+        /// он сам не резолвит, ей нужен resolve-правилом адрес.
+        var probeable: [(id: UUID, tag: String, endpoint: Bool)] = []
         /// XHTTP-серверы: их outbound — socks на локальный Xray-helper (как в Throne).
         var xrayPorts: [UUID: Int] = [:]
         var xrayIndex = 0
@@ -811,7 +813,7 @@ enum ConfigBuilder {
                 outbounds.append(contentsOf: entry.outbounds)
                 producedEndpoint = !entry.endpoints.isEmpty
                 if !entry.outbounds.isEmpty || !entry.endpoints.isEmpty {
-                    probeable.append((profile.id, tag))
+                    probeable.append((profile.id, tag, endpoint: producedEndpoint))
                 }
                 tags[profile.id] = tag
                 if profile.id == selected?.id {
@@ -826,49 +828,49 @@ enum ConfigBuilder {
                 var outbound = vlessOutbound(link)
                 outbound["tag"] = tag
                 outbounds.append(outbound)
-                probeable.append((profile.id, tag))
+                probeable.append((profile.id, tag, endpoint: false))
             case .vmess:
                 guard let link = VMessLink.parse(profile.payload) else { continue }
                 var outbound = vmessOutbound(link)
                 outbound["tag"] = tag
                 outbounds.append(outbound)
-                probeable.append((profile.id, tag))
+                probeable.append((profile.id, tag, endpoint: false))
             case .trojan:
                 guard let link = TrojanLink.parse(profile.payload) else { continue }
                 var outbound = trojanOutbound(link)
                 outbound["tag"] = tag
                 outbounds.append(outbound)
-                probeable.append((profile.id, tag))
+                probeable.append((profile.id, tag, endpoint: false))
             case .shadowsocks:
                 guard let link = ShadowsocksLink.parse(profile.payload) else { continue }
                 var outbound = shadowsocksOutbound(link)
                 outbound["tag"] = tag
                 outbounds.append(outbound)
-                probeable.append((profile.id, tag))
+                probeable.append((profile.id, tag, endpoint: false))
             case .tuic:
                 guard let link = TUICLink.parse(profile.payload) else { continue }
                 var outbound = tuicOutbound(link)
                 outbound["tag"] = tag
                 outbounds.append(outbound)
-                probeable.append((profile.id, tag))
+                probeable.append((profile.id, tag, endpoint: false))
             case .masterdns:
                 guard let link = MasterDNSLink.parse(profile.payload) else { continue }
                 var outbound = masterdnsOutbound(link)
                 outbound["tag"] = tag
                 outbounds.append(outbound)
-                probeable.append((profile.id, tag))
+                probeable.append((profile.id, tag, endpoint: false))
             case .hysteria2:
                 guard let link = Hysteria2Link.parse(profile.payload) else { continue }
                 var outbound = hysteria2Outbound(link)
                 outbound["tag"] = tag
                 outbounds.append(outbound)
-                probeable.append((profile.id, tag))
+                probeable.append((profile.id, tag, endpoint: false))
             case .mieru:
                 guard let link = MieruLink.parse(profile.payload) else { continue }
                 var outbound = mieruOutbound(link)
                 outbound["tag"] = tag
                 outbounds.append(outbound)
-                probeable.append((profile.id, tag))
+                probeable.append((profile.id, tag, endpoint: false))
             case .wireguard, .amneziawg:
                 guard let wg = WireGuardConfig.parse(profile.payload) else { continue }
                 endpoints.append(wireguardEndpoint(
@@ -885,7 +887,7 @@ enum ConfigBuilder {
                 producedEndpoint = true
                 // Endpoint можно назвать в route.rules[].outbound — значит, у него тоже может
                 // быть свой пробный вход, и все WireGuard-серверы меряются разом с остальными.
-                probeable.append((profile.id, tag))
+                probeable.append((profile.id, tag, endpoint: true))
             case .wireturn, .turnable:
                 // WireTurn/Turnable-с-ключами — это WG-эндпоинт поверх локального транспорта
                 // Turnable (127.0.0.1:9000). Раньше такой профиль выпадал из живого конфига
@@ -898,7 +900,7 @@ enum ConfigBuilder {
                 else { continue }
                 endpoints.append(endpoint)
                 producedEndpoint = true
-                probeable.append((profile.id, tag))
+                probeable.append((profile.id, tag, endpoint: true))
             case .custom:
                 // «JSON подписки» — это готовый кусок конфига панели: у WG там endpoint,
                 // у остальных outbound. Раньше такие профили выпадали из живого конфига,
@@ -908,7 +910,7 @@ enum ConfigBuilder {
                 outbounds.append(contentsOf: entry.outbounds)
                 producedEndpoint = !entry.endpoints.isEmpty
                 if !entry.outbounds.isEmpty || !entry.endpoints.isEmpty {
-                    probeable.append((profile.id, tag))
+                    probeable.append((profile.id, tag, endpoint: producedEndpoint))
                 }
             case .xray:
                 // Как в Throne: XHTTP-сервер — это socks-outbound на локальный
@@ -923,7 +925,7 @@ enum ConfigBuilder {
                 ])
                 xrayPorts[profile.id] = XrayConfig.helperPortBase + xrayIndex
                 xrayIndex += 1
-                probeable.append((profile.id, tag))
+                probeable.append((profile.id, tag, endpoint: false))
             default:
                 continue
             }
@@ -948,6 +950,9 @@ enum ConfigBuilder {
         var inbounds: [[String: Any]] = [inbound()]
         var rules: [[String: Any]] = []
         var probePorts: [UUID: Int] = [:]
+        /// DNS-серверы для пробных входов: проверка тянет 32 КиБ с домена
+        /// `speed.cloudflare.com`, и резолвить его должен САМ проверяемый сервер.
+        var probeDNS: [[String: Any]] = []
         for (index, entry) in probeable.enumerated() {
             let port = probePortBase + probeShift + index
             inbounds.append([
@@ -960,6 +965,18 @@ enum ConfigBuilder {
             // и в «Соединениях» её нельзя отличить от обычного трафика.
             let wrapper = "probe-\(entry.tag)-out"
             outbounds.append(["type": "selector", "tag": wrapper, "outbounds": [entry.tag]])
+            // Endpoint-выходам (WireGuard/AmneziaWG/Turnable) доменную цель нужно
+            // резолвить локально, а DNS по умолчанию идёт через ВЫБРАННЫЙ сервер: когда
+            // он мёртв (сторож перебирает кандидатов), домен не резолвился бы ни у кого.
+            // Поэтому адрес резолвит DNS-сервер самого пробного входа — через тот же
+            // сервер, что и проба. Прокси-выходам resolve не ставим: с IP-целью сервер
+            // открыл бы TLS к Cloudflare без SNI и получил бы чужой сертификат; они
+            // получают домен и резолвят его сами.
+            if entry.endpoint {
+                let dnsTag = "dns-probe-\(entry.tag)"
+                probeDNS.append(["type": "https", "server": "1.1.1.1", "tag": dnsTag, "detour": wrapper])
+                rules.append(["inbound": ["probe-\(entry.tag)"], "action": "resolve", "server": dnsTag])
+            }
             rules.append(["inbound": ["probe-\(entry.tag)"], "outbound": wrapper])
             probePorts[entry.id] = port
         }
@@ -975,6 +992,12 @@ enum ConfigBuilder {
             }
         }
 
+        var dnsBlock = dnsConfig(detour: selectedEndpointTag ?? selectedTag).block
+        if !probeDNS.isEmpty {
+            var servers = (dnsBlock["servers"] as? [[String: Any]]) ?? []
+            servers.append(contentsOf: probeDNS)
+            dnsBlock["servers"] = servers
+        }
         var config: [String: Any] = [
             // Уровень warn: расширение пишет журнал в общий контейнер, а info/debug
             // от sing-box давали десятки тысяч строк на сеанс и вытесняли всё остальное.
@@ -982,7 +1005,7 @@ enum ConfigBuilder {
             // DNS через выход: напрямую из РФ резолверы отдают подменённые адреса
             // для заблокированных доменов (notion получал фейковые 208.103.161.x),
             // и соединения в такие IP вечно висят. У WireGuard-эндпоинта свой туннель.
-            "dns": dnsConfig(detour: selectedEndpointTag ?? selectedTag).block,
+            "dns": dnsBlock,
             "inbounds": inbounds,
             "outbounds": outbounds + [["type": "direct", "tag": "direct"]],
             "route": ["final": selectedTag ?? "direct", "auto_detect_interface": false, "rules": rules],

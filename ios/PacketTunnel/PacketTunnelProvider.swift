@@ -454,6 +454,80 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return .none
     }
 
+    /// Вернуться на сервер выше по приоритету, когда текущий ниже и работает.
+    /// Пользователь не должен застрять на CDN до конца дня: сторож смотрит
+    /// серверы ВЫШЕ текущего — с первого по «Приоритету» — и переезжает на первый,
+    /// который прошёл проверку передачи. Порядок важнее скорости: «лучше» здесь
+    /// не требуется, достаточно «работает» (≤ maxAcceptableMs). Выключается
+    /// настройкой «Возвращаться на сервер выше по приоритету» (meta.preferHigherPriority).
+    private func returnToHigherPriority(meta: TunnelMeta, current: String) async -> FailoverOutcome {
+        let generation = Self.networkGeneration
+        let pool = meta.failoverPool
+        guard let index = pool.firstIndex(of: current), index > 0 else { return .none }
+        let candidates = pool.prefix(index).filter { !Self.isQuarantined($0) }
+        if candidates.isEmpty {
+            TunnelLog.write("сторож: выше по приоритету никого нет (все в карантине)")
+            return .none
+        }
+        let transportTag = meta.transportTag
+        let currentName = meta.names[current] ?? current
+        for candidate in candidates {
+            if Self.networkGeneration != generation {
+                TunnelLog.write("сторож: сеть сменилась во время возврата — начинаю заново")
+                return .restart
+            }
+            let cname = meta.names[candidate] ?? candidate
+            let isTransport = candidate == transportTag
+            if isTransport {
+                guard Self.startTurnableLazily() else {
+                    TunnelLog.write("сторож: Turnable «\(cname)» не поднялся — пропускаю в этот раз")
+                    continue
+                }
+            }
+            let ms: Int? = isTransport
+                ? await Self.measureTransport(candidate)
+                : await Self.measure(candidate)
+            guard let ms, ms <= Self.maxAcceptableMs else {
+                if isTransport {
+                    Self.stopTurnableIfRunning()
+                    TunnelLog.write("сторож: Turnable «\(cname)» не ответил — пропускаю, проверю в следующий раз")
+                    continue
+                }
+                Self.quarantineBad(candidate)
+                TunnelLog.write("сторож: «\(cname)» выше по приоритету не отвечает — пропускаю")
+                continue
+            }
+            if Self.networkGeneration != generation {
+                TunnelLog.write("сторож: сеть сменилась во время возврата — начинаю заново")
+                return .restart
+            }
+            guard await ClashApi.select(tag: candidate, in: meta.selector) else {
+                if isTransport { Self.stopTurnableIfRunning() }
+                continue
+            }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            let again = isTransport
+                ? await Self.measureTransport(candidate)
+                : await Self.measure(candidate)
+            if let again, again <= Self.maxAcceptableMs {
+                Self.quarantineGood(candidate)
+                _ = await ClashApi.closeConnections(on: current)
+                if !isTransport, current == transportTag { Self.stopTurnableIfRunning() }
+                TunnelLog.write("сторож: «\(cname)» снова работает (\(again) мс) — вернулся с «\(currentName)»")
+                return .moved(from: currentName, to: cname)
+            }
+            if isTransport {
+                TunnelLog.write("сторож: Turnable «\(cname)» не прошёл проверку после возврата — откат, без карантина")
+            } else {
+                Self.quarantineBad(candidate)
+                TunnelLog.write("сторож: «\(cname)» не прошёл проверку после возврата — откат, карантин")
+            }
+            _ = await ClashApi.select(tag: current, in: meta.selector)
+            if isTransport { Self.stopTurnableIfRunning() }
+        }
+        return .none
+    }
+
     // MARK: - Turnable: ленивый транспорт на 9000
 
     /// Поднять Turnable по требованию. Пока выбран обычный сервер, порт 9000 свободен
@@ -523,7 +597,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             + String(format: "%.1f", Date().timeIntervalSince(started)) + " с")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         if let port = TunnelMeta.read()?.ports[tag] {
-            return await Probe.googleRTT(port: port, timeout: Probe.baseTimeout)
+            let moved = await Probe.transfer(port: port, timeout: Probe.baseTimeout,
+                                             bytes: Self.probeVolume(TunnelMeta.read()))
+            return moved.ok ? moved.millis : nil
         }
         return nil
     }
@@ -570,30 +646,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         quarantineLock.unlock()
     }
 
-    /// Отклик через сервер — тем же пробным входом (probe-<tag>), что и кнопка «Пинг»,
-    /// но сторожу гео не нужно: только Google DoH `resolve` по IP-литералу 8.8.8.8
-    /// (без DNS) через этот сервер. trace к 1.1.1.1 сам по себе может проходить,
-    /// когда реальный трафик сервер не пропускает (БС/DPI) — поэтому не он.
+    /// Отклик через сервер — той же проверкой передачи, что у кнопки «Пинг»
+    /// (32 КиБ с Cloudflare speed + HEAD по keep-alive), но без trace: сторожу
+    /// гео не нужно. Одна попытка за цикл — на провал сторож повторит через 15 с.
     /// Нет пробного входа (старая мета) — прежний ClashApi.delay.
     private static func measure(_ tag: String) async -> Int? {
-        // Как в 368 — способ проверки сторожа не меняем: две попытки по 4 с.
-        var best: Int?
-        for attempt in 0..<2 {
-            var measured: Int?
-            let meta = TunnelMeta.read()
-            if let port = meta?.ports[tag] {
-                measured = await Probe.googleRTT(port: port, timeout: 4)
-            } else if let delay = await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000) {
-                measured = delay
-            }
-            if let ms = measured {
-                best = min(best ?? ms, ms)
-                if ms < 800 { break }
-            } else if attempt == 0 {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-            }
+        let meta = TunnelMeta.read()
+        if let port = meta?.ports[tag] {
+            let moved = await Probe.transfer(port: port, timeout: Probe.baseTimeout,
+                                             bytes: Self.probeVolume(meta))
+            return moved.ok ? moved.millis : nil
         }
-        return best
+        return await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000)
+    }
+
+    /// Объём проверки передачи: из меты (настройка «Объём проверки»), иначе
+    /// значение по умолчанию (32 КиБ). В расширении UserDefaults приложения не видны.
+    private static func probeVolume(_ meta: TunnelMeta?) -> Int {
+        if let stored = meta?.probeBytes, stored >= 4096 { return stored }
+        return Probe.probeBytes
     }
 
     /// Новый сервер должен быть заметно лучше текущего, иначе переезд не стоит
@@ -711,6 +782,8 @@ private func startWatchdog() {
         var lastRun = Date.distantPast
         /// Момент последнего переключения: новому серверу — 90 секунд тишины.
         var lastSwitchAt = Date.distantPast
+        /// Момент последней попытки вернуться на сервер выше по приоритету.
+        var lastUpgradeAt = Date.distantPast
         /// Когда последний раз менялась сеть (Wi-Fi ↔ сотовая): после перехода туннель
         /// ещё переустанавливается, и проба текущего сервера может ложно провалиться.
         var lastNetworkChange = Date.distantPast
@@ -851,6 +924,34 @@ private func startWatchdog() {
                 poorStreak = 0
                 tenseLeft = max(0, tenseLeft - 1)
                 Self.quarantineGood(current)
+                // Текущий сервер ниже по приоритету: раз в failoverInterval минут
+                // смотрим, не заработал ли кто-то из тех, что ВЫШЕ (с первого).
+                // Вернулись — переезжаем; нашли кого-то — это уже переезд.
+                if meta.preferHigherPriority != false,
+                   let index = meta.failoverPool.firstIndex(of: current), index > 0,
+                   Date().timeIntervalSince(lastUpgradeAt) >= TimeInterval(max(10, meta.failoverInterval) * 60),
+                   Date().timeIntervalSince(lastSwitchAt) >= 90 {
+                    lastUpgradeAt = Date()
+                    if await failoverGate.tryEnter() {
+                        let moved = await returnToHigherPriority(meta: meta, current: current)
+                        await failoverGate.exit()
+                        switch moved {
+                        case .moved(let from, let to):
+                            lastSwitchAt = Date()
+                            TunnelLog.write("сторож: вернулся на «\(to)» (выше по приоритету) с «\(from)»")
+                            Self.notifyWatchdog(title: "Warden: возврат на сервер выше",
+                                                body: "«\(to)» снова работает — вернулся с «\(from)»")
+                        case .restart:
+                            lastNetworkChange = Date()
+                            lastRun = Date.distantPast
+                            TunnelLog.write("сторож: возврат прерван сменой сети — начну заново через 5 с")
+                        case .none:
+                            TunnelLog.write("сторож: выше по приоритету никто не ответил — остаюсь на «\(name)»")
+                        }
+                    } else {
+                        TunnelLog.write("сторож: перебор уже идёт — пропускаю ход")
+                    }
+                }
                 continue
             }
             tenseLeft = 3
@@ -972,9 +1073,8 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
 
     private static func aliveOnce(tag: String, meta: TunnelMeta) async -> Bool {
         if let port = meta.ports[tag] {
-            let literal = meta.endpointTags.contains(tag)
-            let result = await Probe.timed(port: port, timeout: 10, addressOnly: literal)
-            return result?.ok == true
+            let moved = await Probe.transfer(port: port, timeout: 10, bytes: Self.probeVolume(meta))
+            return moved.ok
         }
         let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace", timeout: 10_000)
         return delay != nil

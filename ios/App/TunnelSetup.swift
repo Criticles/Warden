@@ -136,6 +136,8 @@ enum TunnelSetup {
         meta.failoverInterval = max(10, prefs.failoverInterval)
         meta.failoverRecheck = max(1, prefs.failoverRecheck) * 60
         meta.failoverNetCheck = max(1, prefs.failoverNetCheck)
+        meta.preferHigherPriority = prefs.preferHigherPriority
+        meta.probeBytes = (prefs.probeKiB > 0 ? min(prefs.probeKiB, 512) : 32) * 1024
         meta.offlineBannerMinutes = max(0, prefs.offlineBannerMinutes)
         TunnelMeta.write(meta)
         TunnelLog.write("туннель: пул \(pool.count) серверов, селектор \(built.selector)")
@@ -162,6 +164,8 @@ enum TunnelSetup {
         meta.failoverInterval = max(10, prefs.failoverInterval)
         meta.failoverRecheck = max(1, prefs.failoverRecheck) * 60
         meta.failoverNetCheck = max(1, prefs.failoverNetCheck)
+        meta.preferHigherPriority = prefs.preferHigherPriority
+        meta.probeBytes = (prefs.probeKiB > 0 ? min(prefs.probeKiB, 512) : 32) * 1024
         meta.offlineBannerMinutes = max(0, prefs.offlineBannerMinutes)
         meta.turnableWaitSec = prefs.turnableWaitSec > 0 ? min(prefs.turnableWaitSec, 120) : 30
         TunnelMeta.write(meta)
