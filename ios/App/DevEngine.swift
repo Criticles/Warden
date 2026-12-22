@@ -620,6 +620,10 @@ final class DevEngine: ObservableObject {
 
     @Published private(set) var bulk: [BulkRow] = []
     @Published private(set) var bulkRunning = false
+    /// Идёт массовый «Пинг всех»: он меряется облегчённой пробой (trace + Google DoH,
+    /// без проверочной загрузки) — 32 КиБ на каждый из 23 серверов были бы лишними
+    /// 736 КиБ за серию. Одиночный пинг и сторож проверяют передачу.
+    private var quickSeries = false
     /// Идёт именно «Пинг всех» (серия), а не одиночный замер: список сортируется
     /// сразу по приходящим результатам, а ещё не проверенные строки уходят в конец.
     @Published private(set) var seriesRunning = false
@@ -645,8 +649,9 @@ final class DevEngine: ObservableObject {
         bulkRunning = true
         seriesRunning = true
         probing = true
+        quickSeries = true
         cancelRequested = false
-        defer { bulkRunning = false; seriesRunning = false; probing = false }
+        defer { bulkRunning = false; seriesRunning = false; probing = false; quickSeries = false }
         // Прошлые результаты сохраняем: на время серии строка показывает кружок,
         // а если замер не удался/прервался — старое значение не теряется.
         let old = bulk
@@ -730,7 +735,7 @@ final class DevEngine: ObservableObject {
                     // XHTTP идёт через CDN: TLS + HTTP/2 + packet-up на слабой сотовой сети
                     // не укладываются в T — как у эндпоинтов, даём T + 5 с. Повтора нет:
                     // одна попытка на сервер.
-                    return (id, await Probe.timed(port: port, timeout: Probe.baseTimeout + 5))
+                    return (id, await Probe.timedQuick(port: port, timeout: Probe.baseTimeout + 5))
                 }
             }
             for await (id, result) in group {
@@ -783,6 +788,8 @@ final class DevEngine: ObservableObject {
         let base = max(2.0, Probe.baseTimeout)
         let endpointTimeout = base + 5
         let limit = Self.pingConcurrency
+        // Массовый «Пинг всех» меряется облегчённой пробой (см. quickSeries).
+        let quick = quickSeries
         var queue = available
         while !queue.isEmpty && !cancelRequested && !Task.isCancelled {
             let size = limit > 0 ? min(limit, queue.count) : queue.count
@@ -796,7 +803,9 @@ final class DevEngine: ObservableObject {
                 let timeout: Double = ConfigBuilder.isEndpointProfile(profile) ? endpointTimeout : base
                 group.addTask {
                     let clock = Date()
-                    let result = await Probe.timed(port: port, timeout: timeout, addressOnly: addressOnly)
+                    let result = quick
+                        ? await Probe.timedQuick(port: port, timeout: timeout, addressOnly: addressOnly)
+                        : await Probe.timed(port: port, timeout: timeout, addressOnly: addressOnly)
                     return (profile.id, result, Date().timeIntervalSince(clock))
                 }
             }
@@ -840,6 +849,8 @@ final class DevEngine: ObservableObject {
     /// Поочерёдная проверка: старт профиля → проба → стоп.
     private func checkSequential(_ profiles: [Profile], limitTransport: Bool = false) async {
         guard !profiles.isEmpty else { return }
+        // В «Пинге всех» — облегчённая проба (trace + Google), в одиночном — проверка передачи.
+        let quick = quickSeries
         var wireturnChecked = 0
         for profile in profiles {
             if cancelRequested || Task.isCancelled { return }
@@ -893,8 +904,9 @@ final class DevEngine: ObservableObject {
             // Транспорту тоже +5 с: после VK-авторизации и SRTP хендшейк через TURN
             // не укладывается в T — первый замер падал на ровно 5.0 с.
             let timeout = (transport || ConfigBuilder.isEndpointProfile(profile)) ? base + 5 : base
-            let result = await Probe.timed(port: probePort, timeout: timeout,
-                                           addressOnly: endpointKind)
+            let result = (quick
+                ? await Probe.timedQuick(port: probePort, timeout: timeout, addressOnly: endpointKind)
+                : await Probe.timed(port: probePort, timeout: timeout, addressOnly: endpointKind))
                 ?? ProbeResult(ok: false, error: "таймаут проверки")
             applyOutcome(result, at: index, profileID: profile.id)
             stop()

@@ -112,6 +112,25 @@ enum Probe {
         return result
     }
 
+    /// Облегчённая проба для массового «Пинга всех» — как было до проверки передачи:
+    /// trace `1.1.1.1/cdn-cgi/trace` (IP, страна, пинг) и Google DoH
+    /// `8.8.8.8/resolve` (прогрев + keep-alive, минимум). Ничего не скачивает:
+    /// на 23 серверах 32 КиБ на каждый — лишние 736 КиБ за серию.
+    static func viaProxyQuick(port: Int, addressOnly: Bool, timeout: TimeInterval) async -> ProbeResult {
+        let deadline = Date().addingTimeInterval(max(1.5, timeout))
+        let traceTask = Task { await trace(port: port, timeout: remaining(deadline)) }
+        let googleTask = Task { await googleProbe(port: port, deadline: deadline) }
+        guard var result = await traceTask.value else {
+            googleTask.cancel()
+            return ProbeResult(ok: false, error: "нет ответа")
+        }
+        guard let ms = await googleTask.value else {
+            return ProbeResult(ok: false, error: "1.1.1.1 отвечает, но Google не открывается")
+        }
+        result.millis = ms
+        return result
+    }
+
     private static func remaining(_ deadline: Date) -> TimeInterval {
         max(0.7, deadline.timeIntervalSinceNow)
     }
@@ -155,6 +174,53 @@ enum Probe {
         } catch {
             return nil
         }
+    }
+
+    // MARK: - Быстрая проба (массовый «Пинг всех»): Google DoH
+
+    /// Google-цель быстрой пробы: DoH JSON `resolve` на IP-литерале 8.8.8.8 —
+    /// сертификат на адрес валидный, DNS не нужен, в ответе видно данные
+    /// (Status/Answer), а не пустота `generate_204`. Первый запрос прогревает TLS
+    /// (может включать хендшейк), второй идёт по keep-alive; в результат — минимум.
+    static let googleURL = URL(string: "https://8.8.8.8/resolve?name=example.com&type=A")!
+
+    /// Отклик до Google через локальный вход в пределах общего дедлайна пробы.
+    /// nil — не прошло (сервер не выпустил трафик).
+    static func googleProbe(port: Int, deadline: Date) async -> Int? {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = remaining(deadline)
+        configuration.timeoutIntervalForResource = remaining(deadline)
+        configuration.httpMaximumConnectionsPerHost = 1
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.connectionProxyDictionary = proxySettings(port: port)
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        var best: Int?
+        for _ in 0..<2 {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0.6 else { break }
+            let request = URLRequest(url: googleURL, cachePolicy: .reloadIgnoringLocalCacheData,
+                                     timeoutInterval: left)
+            let clock = Date()
+            guard let (data, response) = try? await session.data(for: request),
+                  googleAnswerOK(data, response) else {
+                return best
+            }
+            let millis = Int(Date().timeIntervalSince(clock) * 1000)
+            if millis > 0 { best = min(best ?? millis, millis) }
+        }
+        return best
+    }
+
+    /// Ответ Google засчитан, только если статус 2xx/3xx и в теле есть поле
+    /// `"Status"` из DoH JSON: так 200 от подменного портала или страница-заглушка
+    /// не выдаются за живой Google.
+    private static func googleAnswerOK(_ data: Data, _ response: URLResponse?) -> Bool {
+        guard let status = (response as? HTTPURLResponse)?.statusCode,
+              (200..<400).contains(status),
+              let text = String(data: data, encoding: .utf8) else { return false }
+        return text.contains("\"Status\"")
     }
 
     // MARK: - Проверка передачи: 32 КиБ через сервер
@@ -283,6 +349,23 @@ enum Probe {
             group.addTask {
                 // Аварийный выход чуть позже дедлайна: запросы внутри уже ограничены
                 // оставшимся временем, это только страховка от зависшего сокета.
+                try? await Task.sleep(nanoseconds: UInt64((timeout + 1.5) * 1_000_000_000))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    /// То же, что `timed`, но облегчённой пробой (trace + Google DoH) — для
+    /// массового «Пинга всех»: он не скачивает проверочный объём.
+    static func timedQuick(port: Int, timeout: Double, addressOnly: Bool = false) async -> ProbeResult? {
+        await withTaskGroup(of: ProbeResult?.self) { group in
+            group.addTask {
+                await viaProxyQuick(port: port, addressOnly: addressOnly, timeout: timeout)
+            }
+            group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64((timeout + 1.5) * 1_000_000_000))
                 return nil
             }
