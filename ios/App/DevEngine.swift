@@ -628,6 +628,171 @@ final class DevEngine: ObservableObject {
     /// сразу по приходящим результатам, а ещё не проверенные строки уходят в конец.
     @Published private(set) var seriesRunning = false
 
+    // MARK: - Замер канала (лестница объёмов)
+
+    /// Лестница объёмов «Замера канала», КиБ: 8 → 16 → 32 → 64 → 128 → 256 → 512.
+    static let channelLadder = [8, 16, 32, 64, 128, 256, 512]
+    /// Таймаут одного шага: щедрый, чтобы «не успел» не путать с «оборвало».
+    static let channelStepTimeout: TimeInterval = 20
+    /// Пауза между серверами: после залпа на сотовой канал просаживается на десятки секунд.
+    static let channelPause: TimeInterval = 3
+
+    /// Строка «Замера канала» — один сервер.
+    struct ChannelRow: Identifiable {
+        let id: UUID
+        let name: String
+        let badge: String
+        var steps: [ChannelStep] = []
+        /// Объём шага, на котором лестница оборвалась (nil — не оборвалась).
+        var brokenAt: Int?
+        var note: String?
+        var done = false
+    }
+
+    /// Сохранённая серия замера (история + экспорт).
+    struct ChannelRun: Codable {
+        var at: Date
+        var network: String
+        var rows: [ChannelRunRow]
+    }
+
+    struct ChannelRunRow: Codable {
+        var name: String
+        var kind: String
+        var steps: [ChannelStep]
+        var note: String?
+    }
+
+    @Published private(set) var channel: [ChannelRow] = []
+    @Published private(set) var channelRunning = false
+    @Published private(set) var channelHistory: [ChannelRun] = []
+
+    /// Запуск «Замера канала» отдельной задачей (можно прервать кнопкой).
+    func runChannelTest(profiles: [Profile]) {
+        guard !channelRunning, !profiles.isEmpty else { return }
+        cancelRequested = false
+        measurementTask?.cancel()
+        measurementTask = Task { [weak self] in
+            await self?.channelTest(profiles: profiles)
+        }
+    }
+
+    /// Остановить замер: флаг, отмена задачи, погасить своё ядро.
+    func cancelChannelTest() {
+        cancelRequested = true
+        measurementTask?.cancel()
+        measurementTask = nil
+        stop()
+        channelRunning = false
+    }
+
+    /// По очереди все серверы, каждый — лестница объёмов через свой пробный вход.
+    /// Как одиночный пинг: своё ядро, привязка к физсети, VPN можно не выключать.
+    private func channelTest(profiles: [Profile]) async {
+        channelRunning = true
+        channel = profiles.map { ChannelRow(id: $0.id, name: $0.name, badge: $0.kind.title) }
+        append("канал: старт, серверов \(profiles.count), лестница \(Self.channelLadder.map(String.init).joined(separator: "/")) КиБ")
+        for (index, profile) in profiles.enumerated() {
+            if cancelRequested || Task.isCancelled { break }
+            channel[index].note = "идёт…"
+            // Проба не нуждается в маршрутизации — как одиночный пинг.
+            routePlan = nil
+            routeQuickPlan = nil
+            routeRuleSetPaths = [:]
+            start(profile: profile, probing: true)
+            guard await waitListening() else {
+                channel[index].note = lastError ?? "ядро не слушает"
+                channel[index].done = true
+                stop()
+                continue
+            }
+            if Self.needsTransport(profile) {
+                let ready = await waitTurnableReady(limit: TimeInterval(Self.turnableWaitSec))
+                if ready {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                } else {
+                    channel[index].note = "Turnable не поднялся"
+                    channel[index].done = true
+                    stop()
+                    continue
+                }
+            }
+            for size in Self.channelLadder {
+                if cancelRequested || Task.isCancelled { break }
+                let step = await Probe.channelStep(port: probePort, timeout: Self.channelStepTimeout,
+                                                   bytes: size * 1024)
+                channel[index].steps.append(step)
+                let ms = step.millis ?? 0
+                let secs = Double(ms) / 1000
+                let kbps = ms > 0 ? step.received * 1000 / ms / 1024 : 0
+                if step.ok {
+                    append("канал: \(profile.name) — \(size) КиБ за \(String(format: "%.2f", secs)) с, \(kbps) КиБ/с")
+                } else {
+                    channel[index].brokenAt = size
+                    append("канал: \(profile.name) — \(size) КиБ: \(step.error ?? "нет ответа") (дошло \(step.received) Б за \(String(format: "%.2f", secs)) с)")
+                    break
+                }
+            }
+            channel[index].note = nil
+            channel[index].done = true
+            stop()
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            if index < profiles.count - 1 && !cancelRequested && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(Self.channelPause * 1_000_000_000))
+            }
+        }
+        append("канал: готово")
+        channelRunning = false
+        if cancelRequested || Task.isCancelled { return }
+        saveChannelHistory()
+    }
+
+    private static var channelHistoryFile: URL? {
+        let base = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                appropriateFor: nil, create: true)
+        return base?.appendingPathComponent("channel-history.json")
+    }
+
+    func loadChannelHistory() {
+        guard let url = Self.channelHistoryFile,
+              let data = try? Data(contentsOf: url),
+              let runs = try? JSONDecoder().decode([ChannelRun].self, from: data) else { return }
+        channelHistory = runs
+    }
+
+    private func saveChannelHistory() {
+        let run = ChannelRun(at: Date(),
+                             network: InterfaceList.physicalName() ?? "—",
+                             rows: channel.map {
+                                 ChannelRunRow(name: $0.name, kind: $0.badge, steps: $0.steps, note: $0.note)
+                             })
+        var runs = channelHistory
+        runs.append(run)
+        if runs.count > 30 { runs = Array(runs.suffix(30)) }
+        channelHistory = runs
+        guard let url = Self.channelHistoryFile, let data = try? JSONEncoder().encode(runs) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// CSV истории: по строке на шаг лестницы; срезы потока — в последней колонке.
+    func channelCSV() -> String {
+        var lines = ["at;network;server;kind;size_kib;ok;received;ms;ttfb_ms;error;samples_ms:bytes"]
+        let fmt = ISO8601DateFormatter()
+        for run in channelHistory {
+            for row in run.rows {
+                for step in row.steps {
+                    let samples = step.samples.map { "\($0.ms):\($0.bytes)" }.joined(separator: ",")
+                    let cols: [String] = [fmt.string(from: run.at), run.network, row.name, row.kind,
+                                          String(step.sizeKiB), step.ok ? "1" : "0", String(step.received),
+                                          step.millis.map(String.init) ?? "", step.ttfb.map(String.init) ?? "",
+                                          (step.error ?? "").replacingOccurrences(of: ";", with: ","), samples]
+                    lines.append(cols.joined(separator: ";"))
+                }
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
     /// Профили, задержку которых можно спросить прямо в живом конфиге: у каждого свой пробный
     /// вход, а route.rules ссылается и на outbound, и на endpoint — то есть WireGuard тоже.
     /// Раньше здесь были только VLESS/Hysteria2/Mieru/WG, а VMess, Trojan, Shadowsocks, TUIC

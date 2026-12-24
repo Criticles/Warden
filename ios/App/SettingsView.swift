@@ -156,6 +156,13 @@ struct SettingsView: View {
                                  title: "Пинг и скорость",
                                  value: pingSummary)
             }
+            NavigationLink {
+                ChannelTestView()
+            } label: {
+                SettingsValueRow(icon: "chart.xyaxis.line",
+                                 title: "Замер канала",
+                                 value: "8–512 КиБ")
+            }
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { showProtocols = true }
             } label: {
