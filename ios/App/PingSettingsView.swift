@@ -36,7 +36,7 @@ struct PingSettingsView: View {
                     ))
                     .keyboardType(.numberPad)
                     .font(.system(.footnote, design: .monospaced))
-                    Text("Сколько ждать событие подъёма транспорта Turnable (first peer connected), прежде чем считать, что он не поднялся. Пусто — 30 секунд; сама проба после подъёма — 5 секунд.")
+                    Text("Сколько ждать готовность транспорта Turnable — набранный пул пиров (active peers … to=10 wanted=10; страховка — 3 с после первого пира), прежде чем считать, что он не поднялся. Пусто — 30 секунд; сама проба после подъёма — 5 секунд.")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }

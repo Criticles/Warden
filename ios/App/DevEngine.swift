@@ -709,7 +709,7 @@ final class DevEngine: ObservableObject {
             if Self.needsTransport(profile) {
                 let ready = await waitTurnableReady(limit: TimeInterval(Self.turnableWaitSec))
                 if ready {
-                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
                 } else {
                     channel[index].note = "Turnable не поднялся"
                     channel[index].done = true
@@ -1054,10 +1054,10 @@ final class DevEngine: ObservableObject {
                 let waited = String(format: "%.1f", Date().timeIntervalSince(waitStarted))
                 if ready {
                     append("turnable: подъём занял \(waited) с")
-                    // Событие `first peer connected` уже значит, что SRTP-сессия поднята;
-                    // прежняя секунда сверху была перестраховкой. Полсекунды хватает
-                    // маршруту на первый пакет, остальное добирает сама проба.
-                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    // Пул пиров набран (или с первого пира прошло 3 с) — секунда на
+                    // первый пакет: с прежними 0.2 с хендшейк иногда уходил в момент
+                    // перестройки путей и терялся.
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
                 } else {
                     applyOutcome(ProbeResult(ok: false,
                                              error: "Turnable не поднялся за \(Self.turnableWaitSec) с"),
@@ -1069,10 +1069,15 @@ final class DevEngine: ObservableObject {
             // Транспорту тоже +5 с: после VK-авторизации и SRTP хендшейк через TURN
             // не укладывается в T — первый замер падал на ровно 5.0 с.
             let timeout = (transport || ConfigBuilder.isEndpointProfile(profile)) ? base + 5 : base
-            let result = (quick
+            var result = (quick
                 ? await Probe.timedQuick(port: probePort, timeout: timeout, addressOnly: endpointKind)
                 : await Probe.timed(port: probePort, timeout: timeout, addressOnly: endpointKind))
                 ?? ProbeResult(ok: false, error: "таймаут проверки")
+            if transport, !result.ok, (result.error == nil || result.error == "нет ответа") {
+                // Транспорт поднялся, а туннель через него не ответил — это не «не поднялся»:
+                // причина видна сразу, без разбора журнала.
+                result.error = "транспорт поднят, туннель не ответил"
+            }
             applyOutcome(result, at: index, profileID: profile.id)
             stop()
             // `stop()` гасит сервис синхронно; короткая пауза — только чтобы ядро
@@ -1081,17 +1086,18 @@ final class DevEngine: ObservableObject {
         }
     }
 
-    /// Ждём событие подъёма Turnable (`first peer connected`), не таймер.
+    /// Ждём готовность транспорта Turnable, не таймер: пул пиров набран
+    /// (`active peers … to=10 wanted=10`) или с первого пира прошло 3 с.
     /// `limit` — только предел ожидания из настройки (по умолчанию 30 с).
     private func waitTurnableReady(limit: TimeInterval) async -> Bool {
         let deadline = Date().addingTimeInterval(limit)
         while Date() < deadline {
-            if turnable.ready { return true }
+            if turnable.settled { return true }
             if cancelRequested || Task.isCancelled { return false }
             if !turnable.running { return false }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        return turnable.ready
+        return turnable.settled
     }
 
     /// Проверка уже поднятого соединения: IP, страна и пинг без перезапуска ядра.

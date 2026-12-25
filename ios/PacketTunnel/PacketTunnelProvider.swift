@@ -19,14 +19,35 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static var deadSince: [String: Date] = [:]
     private static var aliveStreak: [String: Int] = [:]
     private static let deadLock = NSLock()
-    /// Когда транспорт Turnable прислал `first peer connected` (сброс при старте/стопе).
+    /// Когда транспорт Turnable набрал пул пиров (`active peers … to=10 wanted=10`).
     fileprivate static var turnableReadyAt: Date?
+    /// Когда пришёл `first peer connected` — страховка, если пул не наберётся целиком.
+    fileprivate static var turnableFirstPeerAt: Date?
     private static let turnableReadySink = TurnableReadySink()
 
-    fileprivate static func markTurnableReady() {
+    /// Готовность транспорта по его журналу: ждём пул пиров, а не первый пир —
+    /// в момент `first peer connected` пути (`link added`) ещё добавляются, и первый
+    /// WG-хендшейк, ушедший туда же, теряется: проба получает «нет ответа» ровно
+    /// по таймауту. Сама страховка (3 с после первого пира) — в `measureTransport`.
+    fileprivate static func noteTurnablePeers(_ message: String) {
+        guard let seen = TurnableLog.peers(in: message) else { return }
+        if message.contains("first peer connected"), turnableFirstPeerAt == nil {
+            turnableFirstPeerAt = Date()
+        }
         guard turnableReadyAt == nil else { return }
+        if seen.wanted > 0, seen.peers >= seen.wanted {
+            turnableReadyAt = Date()
+            TunnelLog.write("turnable: транспорт готов (пиров \(seen.peers) из \(seen.wanted))")
+        }
+    }
+
+    /// Страховка готовности: пул не набрался целиком, но с первого пира прошло 3 с —
+    /// часть путей не поднялась, канал через первые пиры есть.
+    fileprivate static func noteTurnableSettle() {
+        guard turnableReadyAt == nil, let first = turnableFirstPeerAt,
+              Date().timeIntervalSince(first) >= 3 else { return }
         turnableReadyAt = Date()
-        TunnelLog.write("turnable: транспорт готов (first peer connected)")
+        TunnelLog.write("turnable: транспорт готов (пул не набран, с первого пира 3 с)")
     }
 
     /// Счётчик смен сети: NWPathMonitor ловит переход Wi-Fi ↔ сотовая, даже когда
@@ -454,13 +475,22 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return .none
     }
 
-    /// Вернуться на сервер выше по приоритету, когда текущий ниже и работает.
-    /// Пользователь не должен застрять на CDN до конца дня: сторож смотрит
-    /// серверы ВЫШЕ текущего — с первого по «Приоритету» — и переезжает на первый,
-    /// который прошёл проверку передачи. Порядок важнее скорости: «лучше» здесь
-    /// не требуется, достаточно «работает» (≤ maxAcceptableMs). Выключается
-    /// настройкой «Возвращаться на сервер выше по приоритету» (meta.preferHigherPriority).
-    private func returnToHigherPriority(meta: TunnelMeta, current: String) async -> FailoverOutcome {
+    /// Итог предложения вернуться на сервер выше по приоритету.
+    private enum HigherOffer {
+        case offered(String)
+        /// Сеть сменилась посреди проверки — бросить и начать заново.
+        case restart
+        case none
+    }
+
+    /// Предложение вернуться на сервер выше по приоритету, когда текущий работает.
+    /// Пользователь не должен застрять на CDN до конца дня: сторож смотрит серверы
+    /// ВЫШЕ текущего — с первого по «Приоритету» — и, если кто-то из них прошёл
+    /// проверку передачей (≤ maxAcceptableMs), показывает баннер с кнопкой «Вернуться».
+    /// Сам не переключает: решение за человеком, кнопка работает без открытия приложения.
+    /// Выключается настройкой «Возвращаться на сервер выше по приоритету»
+    /// (meta.preferHigherPriority).
+    private func offerHigherPriority(meta: TunnelMeta, current: String) async -> HigherOffer {
         let generation = Self.networkGeneration
         let pool = meta.failoverPool
         guard let index = pool.firstIndex(of: current), index > 0 else { return .none }
@@ -470,7 +500,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return .none
         }
         let transportTag = meta.transportTag
-        let currentName = meta.names[current] ?? current
         for candidate in candidates {
             if Self.networkGeneration != generation {
                 TunnelLog.write("сторож: сеть сменилась во время возврата — начинаю заново")
@@ -487,43 +516,24 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let ms: Int? = isTransport
                 ? await Self.measureTransport(candidate)
                 : await Self.measure(candidate)
+            // Транспорт проверен — гасим: 9000 остаётся свободным. Кнопка «Вернуться»
+            // поднимет его заново сама (команда switch).
+            if isTransport { Self.stopTurnableIfRunning() }
             guard let ms, ms <= Self.maxAcceptableMs else {
                 if isTransport {
-                    Self.stopTurnableIfRunning()
                     TunnelLog.write("сторож: Turnable «\(cname)» не ответил — пропускаю, проверю в следующий раз")
-                    continue
+                } else {
+                    Self.quarantineBad(candidate)
+                    TunnelLog.write("сторож: «\(cname)» выше по приоритету не отвечает — пропускаю")
                 }
-                Self.quarantineBad(candidate)
-                TunnelLog.write("сторож: «\(cname)» выше по приоритету не отвечает — пропускаю")
                 continue
             }
-            if Self.networkGeneration != generation {
-                TunnelLog.write("сторож: сеть сменилась во время возврата — начинаю заново")
-                return .restart
-            }
-            guard await ClashApi.select(tag: candidate, in: meta.selector) else {
-                if isTransport { Self.stopTurnableIfRunning() }
-                continue
-            }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            let again = isTransport
-                ? await Self.measureTransport(candidate)
-                : await Self.measure(candidate)
-            if let again, again <= Self.maxAcceptableMs {
-                Self.quarantineGood(candidate)
-                _ = await ClashApi.closeConnections(on: current)
-                if !isTransport, current == transportTag { Self.stopTurnableIfRunning() }
-                TunnelLog.write("сторож: «\(cname)» снова работает (\(again) мс) — вернулся с «\(currentName)»")
-                return .moved(from: currentName, to: cname)
-            }
-            if isTransport {
-                TunnelLog.write("сторож: Turnable «\(cname)» не прошёл проверку после возврата — откат, без карантина")
-            } else {
-                Self.quarantineBad(candidate)
-                TunnelLog.write("сторож: «\(cname)» не прошёл проверку после возврата — откат, карантин")
-            }
-            _ = await ClashApi.select(tag: current, in: meta.selector)
-            if isTransport { Self.stopTurnableIfRunning() }
+            Self.quarantineGood(candidate)
+            TunnelLog.write("сторож: «\(cname)» выше по приоритету отвечает (\(ms) мс) — предлагаю вернуться")
+            Self.notifyReturnOffer(name: cname, tag: candidate,
+                                   title: "Warden: сервер выше по приоритету работает",
+                                   body: "«\(cname)» отвечает. Вернуться на него?")
+            return .offered(cname)
         }
         return .none
     }
@@ -550,6 +560,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         var startError: NSError?
         turnableReadyAt = nil
+        turnableFirstPeerAt = nil
         LibboxTurnableSetLogSink(turnableReadySink)
         guard LibboxTurnableStart(json, "127.0.0.1:9000", &startError) else {
             LibboxTurnableSetLogSink(nil)
@@ -571,12 +582,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             TunnelLog.write("turnable: ошибка остановки — " + (error?.localizedDescription ?? "?"))
         }
         turnableReadyAt = nil
+        turnableFirstPeerAt = nil
         LibboxTurnableSetLogSink(nil)
     }
 
-    /// Замер Turnable: сначала ждём событие подъёма транспорта (`first peer connected`),
-    /// а не таймер; предел ожидания — настройка «Ожидание Turnable» (по умолчанию 30 с).
-    /// После события — секунда устояться и одна проба Google в пределах T (5 с).
+    /// Замер Turnable: ждём готовность транспорта по его журналу — пул пиров
+    /// (`active peers … to=10 wanted=10`), а не первый пир; предел ожидания —
+    /// настройка «Ожидание Turnable» (по умолчанию 30 с). После готовности —
+    /// секунда устояться и проверка передачей (32 КиБ, на сотовой).
     private static func measureTransport(_ tag: String, deadlineSeconds: Double = 0) async -> Int? {
         let meta = TunnelMeta.read()
         let limit = TimeInterval(max(5, meta?.turnableWaitSec ?? 30))
@@ -587,6 +600,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 TunnelLog.write("сторож: Turnable остановлен, не дождавшись подъёма")
                 return nil
             }
+            Self.noteTurnableSettle()
+            if turnableReadyAt != nil { break }
             if Date() >= deadline {
                 TunnelLog.write("сторож: Turnable не поднялся за \(Int(limit)) с")
                 return nil
@@ -931,14 +946,11 @@ private func startWatchdog() {
                    Date().timeIntervalSince(lastSwitchAt) >= 90 {
                     lastUpgradeAt = Date()
                     if await failoverGate.tryEnter() {
-                        let moved = await returnToHigherPriority(meta: meta, current: current)
+                        let offer = await offerHigherPriority(meta: meta, current: current)
                         await failoverGate.exit()
-                        switch moved {
-                        case .moved(let from, let to):
-                            lastSwitchAt = Date()
-                            TunnelLog.write("сторож: вернулся на «\(to)» (выше по приоритету) с «\(from)»")
-                            Self.notifyWatchdog(title: "Warden: возврат на сервер выше",
-                                                body: "«\(to)» снова работает — вернулся с «\(from)»")
+                        switch offer {
+                        case .offered(let to):
+                            TunnelLog.write("сторож: предложил вернуться на «\(to)» (выше по приоритету) — жду кнопку")
                         case .restart:
                             lastNetworkChange = Date()
                             lastRun = Date.distantPast
@@ -1189,14 +1201,17 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
         TunnelEventsStore.append(event)
     }
 
-    /// Предложение вернуться на сервер, выбранный пользователем: кнопка «Вернуться».
-    ///
-    /// Сами не переключаем — решение за человеком. Кнопка отправляет тег приложению,
-    /// оно и меняет выход через селектор.
-    private static func notifyReturnOffer(name: String, tag: String) {
+    /// Предложение вернуться на сервер: баннер с кнопкой «Вернуться» (категория
+    /// `warden.switch`). Сами не переключаем — решение за человеком. Кнопка работает
+    /// без выхода приложения на экран: обработчик в приложении шлёт расширению
+    /// команду `switch` (см. NotificationRouter).
+    private static func notifyReturnOffer(name: String, tag: String,
+                                          title: String = "Warden: свой сервер снова работает",
+                                          body: String? = nil) {
+        let text = body ?? "«\(name)» отвечает. Вернуться на него?"
         let content = UNMutableNotificationContent()
-        content.title = "Warden: свой сервер снова работает"
-        content.body = "«\(name)» отвечает. Вернуться на него?"
+        content.title = title
+        content.body = text
         content.sound = .default
         content.categoryIdentifier = "warden.switch"
         content.userInfo = ["tag": tag]
@@ -1209,7 +1224,7 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
         }
         var event = TunnelEvent()
         event.at = Date()
-        event.title = "Свой сервер снова работает"
+        event.title = title
         event.body = name + " — можно вернуться"
         event.tag = tag
         TunnelEventsStore.append(event)
@@ -1614,8 +1629,8 @@ final class StatsGate {
 final class TurnableReadySink: NSObject, LibboxLibboxLogSinkProtocol {
     func writeLog(_ message: String?) {
         guard let message else { return }
-        if message.contains("first peer connected") {
-            PacketTunnelProvider.markTurnableReady()
-        }
+        // Готовность — по пулу пиров (`active peers … to=10 wanted=10`), а не по
+        // первому пиру: в момент `first peer connected` пути ещё добавляются.
+        PacketTunnelProvider.noteTurnablePeers(message)
     }
 }

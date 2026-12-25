@@ -13,10 +13,23 @@ import Libbox
 final class TurnableEngine: NSObject, LibboxLibboxLogSinkProtocol {
     private let onLog: (String) -> Void
     private(set) var running = false
-    /// Транспорт реально поднялся: пришёл `first peer connected` (VK-авторизация и
-    /// SRTP позади). По этому событию, а не по таймеру, запускается проба Turnable.
+    /// Транспорт реально поднялся: пул пиров набран целиком (`active peers … to=10
+    /// wanted=10`). По этому событию, а не по таймеру, запускается проба Turnable.
     private(set) var ready = false
     private(set) var listenAddress = ""
+    /// Сколько пиров сейчас и сколько хочет транспорт (из его журнала).
+    private(set) var peers = 0
+    private(set) var wantedPeers = 0
+    /// Момент `first peer connected`: страховка, когда пул не набирается целиком.
+    private var firstPeerAt: Date?
+
+    /// Транспорт можно проверять: пул набран или с первого пира прошло 3 с
+    /// (часть путей не встала, но канал через первые пиры есть).
+    var settled: Bool {
+        if ready { return true }
+        guard let firstPeerAt else { return false }
+        return Date().timeIntervalSince(firstPeerAt) >= 3
+    }
 
     init(onLog: @escaping (String) -> Void) {
         self.onLog = onLog
@@ -36,6 +49,9 @@ final class TurnableEngine: NSObject, LibboxLibboxLogSinkProtocol {
     func start(configJSON: String, listen: String) throws {
         if running { stop() }
         ready = false
+        peers = 0
+        wantedPeers = 0
+        firstPeerAt = nil
         LibboxTurnableSetLogSink(self)
 
         var error: NSError?
@@ -63,6 +79,9 @@ final class TurnableEngine: NSObject, LibboxLibboxLogSinkProtocol {
         }
         running = false
         ready = false
+        peers = 0
+        wantedPeers = 0
+        firstPeerAt = nil
         listenAddress = ""
         LibboxTurnableSetLogSink(nil)
     }
@@ -85,7 +104,14 @@ final class TurnableEngine: NSObject, LibboxLibboxLogSinkProtocol {
         if message.contains("udp read failed") || message.contains("socket is not connected") {
             return
         }
-        if !ready, message.contains("first peer connected") { ready = true }
+        // Готовность — по пулу пиров, а не по первому пиру: в момент `first peer connected`
+        // пути ещё добавляются, и первый WG-хендшейк, ушедший туда же, теряется.
+        if let seen = TurnableLog.peers(in: message) {
+            peers = seen.peers
+            if seen.wanted > 0 { wantedPeers = seen.wanted }
+            if firstPeerAt == nil, message.contains("first peer connected") { firstPeerAt = Date() }
+            if !ready, wantedPeers > 0, peers >= wantedPeers { ready = true }
+        }
         onLog("turnable: \(message)")
     }
 }
