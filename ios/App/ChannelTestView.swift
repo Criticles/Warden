@@ -92,8 +92,7 @@ private struct ChannelRowView: View {
             Text(row.badge).font(.caption2).foregroundColor(.secondary)
             if !row.steps.isEmpty {
                 Text(stepsLine)
-                    .font(.caption2)
-                    .monospaced()
+                    .font(.system(.caption2, design: .monospaced))
                     .foregroundColor(.secondary)
             }
             if let note = row.note {
