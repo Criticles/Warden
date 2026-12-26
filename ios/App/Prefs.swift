@@ -300,9 +300,18 @@ final class Prefs: ObservableObject {
     @Published var turnableWaitSec: Int {
         didSet { defaults.set(turnableWaitSec, forKey: "prefs.turnableWaitSec") }
     }
-    /// Объём проверки передачи, КиБ. Пусто — 32 (32 768 байт). Меняется без новой сборки.
+    /// Объём проверки передачи, КиБ. Пусто — 64 (65 536 байт). Меняется без новой сборки.
     @Published var probeKiB: Int {
         didSet { defaults.set(probeKiB, forKey: "prefs.probeKiB") }
+    }
+    /// Время проверки передачи, секунды: сколько даётся на скачивание «Объёма проверки».
+    /// Пусто — 4 (64 КиБ за 4 с = 16 КиБ/с). Хендшейк эндпоинта и путь Turnable сюда не входят.
+    @Published var probeTimeSec: Int {
+        didSet { defaults.set(probeTimeSec, forKey: "prefs.probeTimeSec") }
+    }
+    /// Лестница «Замера канала»: «КиБ:с,…» (например «8:20,16:20,512:20»). Пусто — 8…512 по 20 с.
+    @Published var channelPlan: String {
+        didSet { defaults.set(channelPlan, forKey: "prefs.channelPlan") }
     }
     /// Возвращаться на сервер выше по приоритету, когда текущий ниже и работает.
     @Published var preferHigherPriority: Bool {
@@ -333,6 +342,8 @@ final class Prefs: ObservableObject {
         testTimeoutSec = defaults.object(forKey: "prefs.testTimeoutSec") as? Int ?? 0
         turnableWaitSec = defaults.object(forKey: "prefs.turnableWaitSec") as? Int ?? 0
         probeKiB = defaults.object(forKey: "prefs.probeKiB") as? Int ?? 0
+        probeTimeSec = defaults.object(forKey: "prefs.probeTimeSec") as? Int ?? 0
+        channelPlan = defaults.string(forKey: "prefs.channelPlan") ?? ""
         preferHigherPriority = defaults.object(forKey: "prefs.preferHigherPriority") as? Bool ?? true
         xrayPreference = XrayPreference(rawValue: defaults.string(forKey: "prefs.xray") ?? "") ?? .xhttpAndReality
         sortOrder = SortOrder(rawValue: defaults.string(forKey: "prefs.sort") ?? "") ?? .name

@@ -161,7 +161,7 @@ struct SettingsView: View {
             } label: {
                 SettingsValueRow(icon: "chart.xyaxis.line",
                                  title: "Замер канала",
-                                 value: "8–512 КиБ")
+                                 value: channelSummary)
             }
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { showProtocols = true }
@@ -193,6 +193,13 @@ struct SettingsView: View {
         let seconds = prefs.testTimeoutSec > 0 ? prefs.testTimeoutSec : 5
         let parallel = prefs.pingConcurrency > 0 ? String(prefs.pingConcurrency) : "все"
         return String(seconds) + " с · " + parallel
+    }
+
+    private var channelSummary: String {
+        let stored = DevEngine.parseChannelPlan(prefs.channelPlan)
+        let rungs = stored.isEmpty ? DevEngine.parseChannelPlan(DevEngine.defaultChannelPlan) : stored
+        guard let first = rungs.first?.kib, let last = rungs.last?.kib else { return "—" }
+        return rungs.count == 1 ? String(first) + " КиБ" : String(first) + "–" + String(last) + " КиБ"
     }
 
     /// Считаем только протоколы из списка: `custom` — внутренняя обёртка, а цепочки

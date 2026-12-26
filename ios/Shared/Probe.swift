@@ -92,7 +92,8 @@ enum Probe {
     /// а Cloudflare отдаёт на нём тот же `ip=`/`loc=`.
     /// Одна проба — одна попытка, как в Throne PC: на всю пробу даётся `timeout`
     /// (по умолчанию 5 с из настроек). Успех — пришёл весь проверочный объём
-    /// (`transfer`, 32 КиБ с Cloudflare speed); параллельно идёт trace `1.1.1.1/cdn-cgi/trace`
+    /// (`transfer`, «Объём проверки» с Cloudflare speed, по умолчанию 64 КиБ за 4 с);
+    /// параллельно идёт trace `1.1.1.1/cdn-cgi/trace`
     /// ради IP и страны, но его провал не делает сервер «Недоступным»: без гео
     /// строка просто покажет пинг. Резервные ipinfo/ipwho убраны: они тянулись
     /// до 20 с и только затягивали провал.
@@ -108,25 +109,28 @@ enum Probe {
     }
 
     /// Физический выход сейчас сотовая сеть (pdp_ip*)? Тогда проверка — передачей
-    /// 32 КиБ (в БС короткие ответы проходят, а передача нет). Wi-Fi (en0) и кабель —
+    /// «Объёма проверки» (64 КиБ; в БС короткие ответы проходят, а передача нет). Wi-Fi (en0) и кабель —
     /// прежняя лёгкая проба: trace + Google DoH, без пакетов трафика.
     static var onCellular: Bool {
         (InterfaceList.physicalName() ?? "").hasPrefix("pdp_ip")
     }
 
     static func viaProxy(port: Int, addressOnly: Bool, timeout: TimeInterval) async -> ProbeResult {
-        // Wi-Fi (и кабель): прежняя лёгкая проба — trace + Google DoH, без пакетов
-        // трафика. Проверка передачей (32 КиБ) — только на сотовой (БС): там короткие
-        // ответы проходят, а сама передача нет, и её нужно подтверждать объёмом.
+        // Wi-Fi (и кабель): прежняя лёгкая проба — trace + Google DoH, без пакетов трафика.
+        // Проверка передачей — только на сотовой (БС): там короткие ответы проходят,
+        // а сама передача нет, и её нужно подтверждать объёмом.
         guard onCellular else {
             return await viaProxyQuick(port: port, addressOnly: addressOnly, timeout: timeout)
         }
-        let deadline = Date().addingTimeInterval(max(1.5, timeout))
+        // На скачивание — время проверки плюс надбавки окна (хендшейк/Turnable),
+        // на trace — всё окно: гео не должно отнимать время у передачи.
+        let limit = transferLimit(window: timeout)
+        let deadline = Date().addingTimeInterval(window(timeout))
         // Гео (IP и страна) — только для ручного пинга: сторож зовёт transfer напрямую,
         // без trace. Trace и загрузка идут одновременно: холодный TLS у каждого свой,
         // а друг от друга они не зависят.
         let traceTask = Task { await trace(port: port, timeout: remaining(deadline)) }
-        let moved = await transfer(port: port, timeout: timeout)
+        let moved = await transfer(port: port, timeout: limit)
         guard moved.ok else {
             traceTask.cancel()
             var failed = ProbeResult(ok: false, error: moved.error ?? "нет ответа")
@@ -254,13 +258,35 @@ enum Probe {
         return text.contains("\"Status\"")
     }
 
-    // MARK: - Проверка передачи: 32 КиБ через сервер
+    // MARK: - Проверка передачи: «Объём проверки» (64 КиБ) через сервер
 
     /// Сколько байт скачивать в проверке: настройка «Объём проверки», КиБ,
-    /// по умолчанию 32 (32 768 байт). Меньше 4 КиБ смысла нет, больше 512 — трафик.
+    /// по умолчанию 64 (65 536 байт). Меньше 4 КиБ смысла нет, больше 512 — трафик.
     static var probeBytes: Int {
         let stored = UserDefaults.standard.integer(forKey: "prefs.probeKiB")
-        return (stored > 0 ? min(stored, 512) : 32) * 1024
+        return (stored > 0 ? min(stored, 512) : 64) * 1024
+    }
+
+    /// Время проверки передачи: настройка «Время проверки», секунды, по умолчанию 4.
+    /// Столько даётся на скачивание «Объёма проверки» (64 КиБ за 4 с = 16 КиБ/с).
+    /// Хендшейк эндпоинта и путь Turnable в это время не входят — они добавляются
+    /// сверху по разнице между окном пробы и базовым таймаутом (см. transferLimit).
+    static var transferTimeout: TimeInterval {
+        let stored = UserDefaults.standard.integer(forKey: "prefs.probeTimeSec")
+        return TimeInterval(stored > 0 ? min(stored, 60) : 4)
+    }
+
+    /// Сколько даётся `transfer` при общем окне пробы `window` (то, что передали
+    /// в `timed`/`viaProxy`): время проверки плюс всё, что окно дало сверх базового
+    /// таймаута — надбавки на хендшейк эндпоинта (+5) и на путь Turnable (+10).
+    static func transferLimit(window: TimeInterval) -> TimeInterval {
+        let extra = max(0, window - baseTimeout)
+        return max(1.5, transferTimeout + extra)
+    }
+
+    /// Полное окно пробы: не меньше `window` и не меньше времени передачи.
+    static func window(_ timeout: TimeInterval) -> TimeInterval {
+        max(max(1.5, timeout), transferLimit(window: timeout))
     }
 
     /// Цель проверки передачи — Cloudflare speed: отдаёт ровно `bytes` байт.
@@ -434,8 +460,8 @@ enum Probe {
     }
 
     /// Проба с общим потолком по времени. Внутри одна попытка: проверка передачи
-    /// (32 КиБ) и trace для гео; все запросы укладываются в этот же `timeout`
-    /// (см. viaProxy(timeout:)).
+    /// («Объём проверки», 64 КиБ) и trace для гео; передача получает время проверки
+    /// плюс надбавки окна (см. transferLimit), аварийный выход — чуть позже окна.
     static func timed(port: Int, timeout: Double, addressOnly: Bool = false) async -> ProbeResult? {
         await withTaskGroup(of: ProbeResult?.self) { group in
             group.addTask {
@@ -444,7 +470,7 @@ enum Probe {
             group.addTask {
                 // Аварийный выход чуть позже дедлайна: запросы внутри уже ограничены
                 // оставшимся временем, это только страховка от зависшего сокета.
-                try? await Task.sleep(nanoseconds: UInt64((timeout + 1.5) * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64((window(timeout) + 1.5) * 1_000_000_000))
                 return nil
             }
             let first = await group.next() ?? nil
@@ -470,15 +496,16 @@ enum Probe {
         }
     }
 
-    /// «Жив ли сервер» для сторожа: на сотовой — проверка передачей (32 КиБ),
+    /// «Жив ли сервер» для сторожа: на сотовой — проверка передачей («Объём проверки»,
+    /// 64 КиБ; `limit` — время проверки 4 с, уже вместе с надбавкой на хендшейк),
     /// на Wi-Fi/кабеле — прежняя лёгкая проба (trace + Google DoH), без загрузки.
     /// Возвращает пинг (мс) или nil, если сервер проверку не прошёл.
-    static func aliveMillis(port: Int, timeout: TimeInterval, bytes: Int) async -> Int? {
+    static func aliveMillis(port: Int, limit: TimeInterval, bytes: Int) async -> Int? {
         if onCellular {
-            let moved = await transfer(port: port, timeout: timeout, bytes: bytes)
+            let moved = await transfer(port: port, timeout: limit, bytes: bytes)
             return moved.ok ? moved.millis : nil
         }
-        let result = await timedQuick(port: port, timeout: timeout, addressOnly: true)
+        let result = await timedQuick(port: port, timeout: limit, addressOnly: true)
         return result?.ok == true ? result?.millis : nil
     }
 

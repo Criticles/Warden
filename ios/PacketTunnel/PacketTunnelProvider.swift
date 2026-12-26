@@ -589,7 +589,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Замер Turnable: ждём готовность транспорта по его журналу — пул пиров
     /// (`active peers … to=10 wanted=10`), а не первый пир; предел ожидания —
     /// настройка «Ожидание Turnable» (по умолчанию 30 с). После готовности —
-    /// секунда устояться и проверка передачей (32 КиБ, на сотовой).
+    /// секунда устояться и проверка передачей («Объём проверки», 64 КиБ, на сотовой)
+    /// с временем проверки (4 с) + 10 с на холодный хендшейк через Turnable.
     private static func measureTransport(_ tag: String, deadlineSeconds: Double = 0) async -> Int? {
         let meta = TunnelMeta.read()
         let limit = TimeInterval(max(5, meta?.turnableWaitSec ?? 30))
@@ -611,9 +612,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         TunnelLog.write("сторож: Turnable готов, подъём занял "
             + String(format: "%.1f", Date().timeIntervalSince(started)) + " с")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        if let port = TunnelMeta.read()?.ports[tag] {
-            return await Probe.aliveMillis(port: port, timeout: Probe.baseTimeout,
-                                           bytes: Self.probeVolume(TunnelMeta.read()))
+        if let port = meta?.ports[tag] {
+            // Время проверки + 10 с: холодный путь Turnable (хендшейк WG через TURN
+            // 5.4–6.2 с, худший 10.7 с) сверху, как и у пробы Turnable в приложении.
+            return await Probe.aliveMillis(port: port, limit: Self.probeTime(meta) + 10,
+                                           bytes: Self.probeVolume(meta))
         }
         return nil
     }
@@ -661,23 +664,32 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     /// Отклик через сервер — той же проверкой передачи, что у кнопки «Пинг»
-    /// (32 КиБ с Cloudflare speed + HEAD по keep-alive), но без trace: сторожу
-    /// гео не нужно. Одна попытка за цикл — на провал сторож повторит через 15 с.
+    /// («Объём проверки», 64 КиБ с Cloudflare speed + HEAD по keep-alive, время
+    /// проверки 4 с), но без trace: сторожу гео не нужно. Одна попытка за цикл —
+    /// на провал сторож повторит через 15 с.
     /// Нет пробного входа (старая мета) — прежний ClashApi.delay.
     private static func measure(_ tag: String) async -> Int? {
         let meta = TunnelMeta.read()
         if let port = meta?.ports[tag] {
-            return await Probe.aliveMillis(port: port, timeout: Probe.baseTimeout,
+            return await Probe.aliveMillis(port: port, limit: Self.probeTime(meta),
                                            bytes: Self.probeVolume(meta))
         }
         return await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000)
     }
 
     /// Объём проверки передачи: из меты (настройка «Объём проверки»), иначе
-    /// значение по умолчанию (32 КиБ). В расширении UserDefaults приложения не видны.
+    /// значение по умолчанию (64 КиБ). В расширении UserDefaults приложения не видны.
     private static func probeVolume(_ meta: TunnelMeta?) -> Int {
         if let stored = meta?.probeBytes, stored >= 4096 { return stored }
         return Probe.probeBytes
+    }
+
+    /// Время проверки передачи: из меты (настройка «Время проверки»), иначе
+    /// значение по умолчанию (4 с). В расширении UserDefaults приложения не видны,
+    /// поэтому настройка едет в мете вместе с объёмом.
+    private static func probeTime(_ meta: TunnelMeta?) -> TimeInterval {
+        if let stored = meta?.probeTimeSec, stored > 0 { return TimeInterval(min(stored, 60)) }
+        return Probe.transferTimeout
     }
 
     /// Новый сервер должен быть заметно лучше текущего, иначе переезд не стоит
@@ -1083,7 +1095,9 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
 
     private static func aliveOnce(tag: String, meta: TunnelMeta) async -> Bool {
         if let port = meta.ports[tag] {
-            return await Probe.aliveMillis(port: port, timeout: 10, bytes: Self.probeVolume(meta)) != nil
+            // Время проверки + 5 с на хендшейк (было окно 10 с — примерно то же).
+            return await Probe.aliveMillis(port: port, limit: Self.probeTime(meta) + 5,
+                                           bytes: Self.probeVolume(meta)) != nil
         }
         let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace", timeout: 10_000)
         return delay != nil

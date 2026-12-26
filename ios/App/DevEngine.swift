@@ -630,10 +630,50 @@ final class DevEngine: ObservableObject {
 
     // MARK: - Замер канала (лестница объёмов)
 
-    /// Лестница объёмов «Замера канала», КиБ: 8 → 16 → 32 → 64 → 128 → 256 → 512.
-    static let channelLadder = [8, 16, 32, 64, 128, 256, 512]
-    /// Таймаут одного шага: щедрый, чтобы «не успел» не путать с «оборвало».
-    static let channelStepTimeout: TimeInterval = 20
+    /// Одна ступень лестницы «Замера канала»: объём (КиБ) и свой предел времени (с).
+    struct ChannelRung: Identifiable, Equatable {
+        let id: UUID
+        var kib: Int
+        var seconds: Int
+
+        init(id: UUID = UUID(), kib: Int, seconds: Int) {
+            self.id = id
+            self.kib = kib
+            self.seconds = seconds
+        }
+    }
+
+    /// Лестница по умолчанию — прежняя: 8 → 16 → 32 → 64 → 128 → 256 → 512 КиБ, по 20 с.
+    static let defaultChannelPlan = "8:20,16:20,32:20,64:20,128:20,256:20,512:20"
+
+    /// Лестница объёмов из настройки «Замер канала» («КиБ:с,…»); пусто — по умолчанию.
+    static var channelLadder: [ChannelRung] {
+        let stored = UserDefaults.standard.string(forKey: "prefs.channelPlan") ?? ""
+        let rungs = parseChannelPlan(stored)
+        return rungs.isEmpty ? parseChannelPlan(defaultChannelPlan) : rungs
+    }
+
+    /// «8:20,16:20» → ступени. Мусор пропускается, объём 1…10 240 КиБ,
+    /// предел времени 2…300 с (пусто — 20 с). Предел щедрый: «не успел» не должен
+    /// путаться с «оборвало».
+    static func parseChannelPlan(_ raw: String) -> [ChannelRung] {
+        var out: [ChannelRung] = []
+        for part in raw.split(separator: ",") {
+            let fields = part.split(separator: ":")
+            guard let kib = Int(fields.first ?? ""), kib > 0 else { continue }
+            let stored = fields.count > 1 ? (Int(fields[1]) ?? 0) : 0
+            let seconds = min(max(stored > 0 ? stored : 20, 2), 300)
+            out.append(ChannelRung(kib: min(kib, 10240), seconds: seconds))
+        }
+        return out
+    }
+
+    /// Ступени → строка настройки «КиБ:с,…» (для «prefs.channelPlan»).
+    static func channelPlanText(_ rungs: [ChannelRung]) -> String {
+        rungs.filter { $0.kib > 0 }
+            .map { "\(min($0.kib, 10240)):\(min(max($0.seconds, 2), 300))" }
+            .joined(separator: ",")
+    }
     /// Пауза между серверами: после залпа на сотовой канал просаживается на десятки секунд.
     static let channelPause: TimeInterval = 3
 
@@ -691,7 +731,7 @@ final class DevEngine: ObservableObject {
     private func channelTest(profiles: [Profile]) async {
         channelRunning = true
         channel = profiles.map { ChannelRow(id: $0.id, name: $0.name, badge: $0.kind.title) }
-        append("канал: старт, серверов \(profiles.count), лестница \(Self.channelLadder.map(String.init).joined(separator: "/")) КиБ")
+        append("канал: старт, серверов \(profiles.count), лестница \(Self.channelLadder.map { String($0.kib) }.joined(separator: "/")) КиБ")
         for (index, profile) in profiles.enumerated() {
             if cancelRequested || Task.isCancelled { break }
             channel[index].note = "идёт…"
@@ -717,9 +757,10 @@ final class DevEngine: ObservableObject {
                     continue
                 }
             }
-            for size in Self.channelLadder {
+            for rung in Self.channelLadder {
                 if cancelRequested || Task.isCancelled { break }
-                let step = await Probe.channelStep(port: probePort, timeout: Self.channelStepTimeout,
+                let size = rung.kib
+                let step = await Probe.channelStep(port: probePort, timeout: TimeInterval(rung.seconds),
                                                    bytes: size * 1024)
                 channel[index].steps.append(step)
                 let ms = step.millis ?? 0
@@ -1066,9 +1107,18 @@ final class DevEngine: ObservableObject {
                     continue
                 }
             }
-            // Транспорту тоже +5 с: после VK-авторизации и SRTP хендшейк через TURN
-            // не укладывается в T — первый замер падал на ровно 5.0 с.
-            let timeout = (transport || ConfigBuilder.isEndpointProfile(profile)) ? base + 5 : base
+            // Транспорту +10 с: после VK-авторизации и SRTP хендшейк через TURN не
+            // укладывается в T — первый замер падал на ровно 5.0 с, а холодный путь
+            // Turnable на ПК доходил до 10.7 с (ретрансмит WG-хендшейка через 5 с).
+            // Время проверки передачи (4 с) в этот запас не входит: оно сверху.
+            let timeout: TimeInterval
+            if transport {
+                timeout = base + 10
+            } else if ConfigBuilder.isEndpointProfile(profile) {
+                timeout = base + 5
+            } else {
+                timeout = base
+            }
             var result = (quick
                 ? await Probe.timedQuick(port: probePort, timeout: timeout, addressOnly: endpointKind)
                 : await Probe.timed(port: probePort, timeout: timeout, addressOnly: endpointKind))
@@ -1111,7 +1161,15 @@ final class DevEngine: ObservableObject {
             _ = await waitTurnableReady(limit: TimeInterval(Self.turnableWaitSec))
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
-        let timeout = (transport || ConfigBuilder.isEndpointProfile(profile)) ? base + 5 : base
+        // Как в одиночном пинге: Turnable +10 с (холодный путь/хендшейк), эндпоинтам +5 с.
+        let timeout: TimeInterval
+        if transport {
+            timeout = base + 10
+        } else if ConfigBuilder.isEndpointProfile(profile) {
+            timeout = base + 5
+        } else {
+            timeout = base
+        }
         let result = await Probe.timed(port: port, timeout: timeout,
                                        addressOnly: ConfigBuilder.isEndpointProfile(profile))
             ?? ProbeResult(ok: false, error: "нет ответа")

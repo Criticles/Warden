@@ -1,11 +1,14 @@
 import SwiftUI
 
-/// «Замер канала»: лестница объёмов (8 → 512 КиБ) через каждый сервер по очереди
-/// и срезы потока по времени (каждые 250 мс). Только вручную: кнопка «Запустить».
+/// «Замер канала»: лестница объёмов (из настроек, по умолчанию 8 → 512 КиБ) через
+/// каждый сервер по очереди и срезы потока по времени (каждые 250 мс). Только вручную.
 struct ChannelTestView: View {
     @EnvironmentObject private var store: ProfileStore
     @EnvironmentObject private var engine: DevEngine
+    @EnvironmentObject private var prefs: Prefs
     @State private var exportItem: ExportFile?
+    /// Ступени лестницы в редакторе; сохраняются в prefs.channelPlan («КиБ:с,…»).
+    @State private var rungs: [DevEngine.ChannelRung] = []
 
     var body: some View {
         List {
@@ -27,7 +30,45 @@ struct ChannelTestView: View {
             } header: {
                 Text("Проверка")
             } footer: {
-                Text("Подряд все серверы: 8 → 16 → 32 → 64 → 128 → 256 → 512 КиБ. Каждый шаг — отдельное соединение через сервер; внутри шага поток пишется срезами каждые 250 мс. Таймаут шага 20 с (чтобы «не успел» не путать с «оборвало»), пауза 3 с между серверами. Трафик — до ~1 МиБ на сервер.")
+                Text("Подряд все серверы по лестнице ниже. Каждый шаг — отдельное соединение через сервер; внутри шага поток пишется срезами каждые 250 мс. Пауза 3 с между серверами.")
+            }
+
+            Section {
+                ForEach($rungs) { $rung in
+                    HStack(spacing: 6) {
+                        TextField("КиБ", value: $rung.kib, formatter: Self.intFormat)
+                            .keyboardType(.numberPad)
+                            .font(.system(.subheadline, design: .monospaced))
+                            .frame(width: 72)
+                        Text("КиБ").font(.caption).foregroundColor(.secondary)
+                        Spacer(minLength: 8)
+                        TextField("с", value: $rung.seconds, formatter: Self.intFormat)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .font(.system(.subheadline, design: .monospaced))
+                            .frame(width: 56)
+                        Text("с").font(.caption).foregroundColor(.secondary)
+                    }
+                }
+                .onDelete { offsets in
+                    rungs.remove(atOffsets: offsets)
+                }
+                Button {
+                    let last = rungs.last?.kib ?? 64
+                    rungs.append(DevEngine.ChannelRung(kib: min(last * 2, 10240), seconds: 20))
+                } label: {
+                    Label("Добавить объём", systemImage: "plus")
+                }
+                Button {
+                    rungs = DevEngine.parseChannelPlan(DevEngine.defaultChannelPlan)
+                    prefs.channelPlan = ""
+                } label: {
+                    Label("Вернуть 8 → 512 КиБ", systemImage: "arrow.counterclockwise")
+                }
+            } header: {
+                Text("Лестница объёмов")
+            } footer: {
+                Text("Шаги идут сверху вниз; у каждого объёма свой предел времени (2–300 с): столько даётся на скачивание, иначе шаг считается обрывом. Сдвиг влево — удалить ступень. Пусто — лестница по умолчанию 8 → 512 КиБ по 20 с.")
             }
 
             if !engine.channel.isEmpty {
@@ -53,7 +94,14 @@ struct ChannelTestView: View {
             }
         }
         .navigationTitle("Замер канала")
-        .onAppear { engine.loadChannelHistory() }
+        .onAppear {
+            engine.loadChannelHistory()
+            let stored = DevEngine.parseChannelPlan(prefs.channelPlan)
+            rungs = stored.isEmpty ? DevEngine.parseChannelPlan(DevEngine.defaultChannelPlan) : stored
+        }
+        .onChange(of: rungs) { newRungs in
+            prefs.channelPlan = DevEngine.channelPlanText(newRungs)
+        }
         .sheet(item: $exportItem) { item in
             ShareSheet(items: [item.url])
         }
@@ -74,6 +122,13 @@ struct ChannelTestView: View {
     private static let stamp: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmm"
+        return formatter
+    }()
+
+    private static let intFormat: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.maximumFractionDigits = 0
         return formatter
     }()
 }
@@ -104,7 +159,7 @@ private struct ChannelRowView: View {
     private var status: String {
         if !row.done { return row.steps.isEmpty ? "ожидает" : "идёт…" }
         if let broken = row.brokenAt { return "обрыв на \(broken) КиБ" }
-        return "до 512 КиБ"
+        return row.steps.isEmpty ? "—" : "вся лестница"
     }
 
     private var statusColor: Color {

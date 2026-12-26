@@ -18,13 +18,25 @@ struct PingSettingsView: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Объём проверки, КиБ").font(.caption).foregroundColor(.secondary)
-                    TextField("32", text: Binding(
+                    TextField("64", text: Binding(
                         get: { prefs.probeKiB > 0 ? String(prefs.probeKiB) : "" },
                         set: { prefs.probeKiB = min(Int($0.filter { $0.isNumber }.prefix(3)) ?? 0, 512) }
                     ))
                     .keyboardType(.numberPad)
                     .font(.system(.footnote, design: .monospaced))
-                    Text("Сколько скачивать через сервер, чтобы считать его работающим. Пусто — 32 КиБ. Пинг — отклик HEAD после загрузки, время скачивания в него не входит.")
+                    Text("Сколько скачивать через сервер, чтобы считать его работающим. Пусто — 64 КиБ. Меньше 4 КиБ смысла нет, максимум 512.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Время проверки, с").font(.caption).foregroundColor(.secondary)
+                    TextField("4", text: Binding(
+                        get: { prefs.probeTimeSec > 0 ? String(prefs.probeTimeSec) : "" },
+                        set: { prefs.probeTimeSec = min(Int($0.filter { $0.isNumber }.prefix(2)) ?? 0, 60) }
+                    ))
+                    .keyboardType(.numberPad)
+                    .font(.system(.footnote, design: .monospaced))
+                    Text("Сколько даётся на скачивание «Объёма проверки». Пусто — 4 с: 64 КиБ за 4 с = 16 КиБ/с (128 кбит/с) — порог «сервер работает». Хендшейк эндпоинта и путь Turnable сюда не входят, они сверху.")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
@@ -36,7 +48,7 @@ struct PingSettingsView: View {
                     ))
                     .keyboardType(.numberPad)
                     .font(.system(.footnote, design: .monospaced))
-                    Text("Сколько ждать готовность транспорта Turnable — набранный пул пиров (active peers … to=10 wanted=10; страховка — 3 с после первого пира), прежде чем считать, что он не поднялся. Пусто — 30 секунд; сама проба после подъёма — 5 секунд.")
+                    Text("Сколько ждать готовность транспорта Turnable — набранный пул пиров (active peers … to=10 wanted=10; страховка — 3 с после первого пира), прежде чем считать, что он не поднялся. Пусто — 30 секунд; сама проба после подъёма — таймаут проверки + 10 секунд.")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
@@ -55,7 +67,7 @@ struct PingSettingsView: View {
             } header: {
                 Text("Замер")
             } footer: {
-                Text("Таймаут одной пробы, секунды (по умолчанию 5). Одна попытка на сервер. Проба — скачать «Объём проверки» с Cloudflare speed через сервер; пинг — отклик HEAD по тому же соединению после загрузки. Для ручного пинга параллельно идёт trace 1.1.1.1 ради IP и страны, сторож его не делает. Для WireGuard/AmneziaWG-эндпоинтов первый запрос — плюс 5 секунд на хендшейк. Для Turnable это время не подъём: сначала ждём событие подключения транспорта (см. выше), потом проба 5 секунд.")
+                Text("Таймаут одной пробы, секунды (по умолчанию 5): это окно всего ручного пинга. Одна попытка на сервер. Проба — скачать «Объём проверки» с Cloudflare speed через сервер; на скачивание даётся «Время проверки» (по умолчанию 4 с: 64 КиБ за 4 с = 16 КиБ/с) плюс запас на хендшейк: +5 с для WireGuard/AmneziaWG-эндпоинтов и +10 с для Turnable (окно Turnable-пробы = таймаут + 10). Пинг — отклик HEAD после загрузки по тому же соединению, время скачивания в него не входит. Для ручного пинга параллельно идёт trace 1.1.1.1 ради IP и страны, сторож его не делает. «Объём проверки» и «Время проверки» действуют и для сторожа. Для Turnable таймаут не подъём: сначала ждём событие подключения транспорта (см. выше), потом проба.")
             }
 
             Section {
