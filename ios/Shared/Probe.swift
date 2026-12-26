@@ -61,6 +61,24 @@ struct TransferResult {
     var error: String?
 }
 
+/// Срез потока для «Замера канала»: сколько байт пришло к этому моменту (мс от старта).
+struct ChannelSample: Codable {
+    var ms: Int
+    var bytes: Int
+}
+
+/// Один шаг лестницы «Замера канала»: скачиваем `sizeKiB` КиБ одним запросом через сервер.
+struct ChannelStep: Codable {
+    var sizeKiB: Int
+    var ok = false
+    var received = 0
+    var millis: Int?
+    var ttfb: Int?
+    var error: String?
+    /// Как шёл поток (каждые 250 мс) — видно, рвётся по объёму или падает скорость со временем.
+    var samples: [ChannelSample] = []
+}
+
 /// Проверка выхода в интернет через локальный mixed-инбаунд ядра.
 enum Probe {
     /// Основной источник — Cloudflare trace: отдаёт `ip=` и `loc=`, живёт на CDN,
@@ -320,6 +338,70 @@ enum Probe {
             }
             return TransferResult(ok: false, expected: expected, error: "нет ответа")
         }
+    }
+
+    /// Шаг «Замера канала»: качаем `bytes` с Cloudflare speed через сервер и записываем,
+    /// как шёл поток: время до первого байта, общее время, сколько дошло и срезы каждые 250 мс.
+    /// Таймаут здесь щедрый (вызывает код): «не успел» не должен путаться с «оборвало».
+    static func channelStep(port: Int, timeout: TimeInterval, bytes: Int) async -> ChannelStep {
+        let sizeKiB = bytes / 1024
+        guard let url = downloadURL(bytes: bytes) else {
+            return ChannelStep(sizeKiB: sizeKiB, error: "неверный адрес проверки")
+        }
+        let limit = max(2.0, timeout)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = limit
+        configuration.timeoutIntervalForResource = limit
+        configuration.httpMaximumConnectionsPerHost = 1
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.connectionProxyDictionary = proxySettings(port: port)
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: limit)
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let clock = Date()
+        var step = ChannelStep(sizeKiB: sizeKiB)
+        var lastSample = clock
+        do {
+            let (stream, response) = try await session.bytes(for: request)
+            step.ttfb = Int(Date().timeIntervalSince(clock) * 1000)
+            guard let http = response as? HTTPURLResponse else {
+                step.millis = Int(Date().timeIntervalSince(clock) * 1000)
+                step.error = "нет ответа"
+                return step
+            }
+            guard http.statusCode == 200 else {
+                step.millis = Int(Date().timeIntervalSince(clock) * 1000)
+                step.error = "HTTP \(http.statusCode)"
+                return step
+            }
+            do {
+                for try await _ in stream {
+                    step.received += 1
+                    let now = Date()
+                    if now.timeIntervalSince(lastSample) >= 0.25 {
+                        lastSample = now
+                        step.samples.append(ChannelSample(ms: Int(now.timeIntervalSince(clock) * 1000),
+                                                          bytes: step.received))
+                    }
+                }
+            } catch {
+                step.millis = Int(Date().timeIntervalSince(clock) * 1000)
+                step.samples.append(ChannelSample(ms: step.millis ?? 0, bytes: step.received))
+                step.error = step.received > 0 ? "обрыв на \(step.received) Б" : "нет ответа"
+                return step
+            }
+            step.millis = Int(Date().timeIntervalSince(clock) * 1000)
+            step.samples.append(ChannelSample(ms: step.millis ?? 0, bytes: step.received))
+            step.ok = step.received >= bytes
+            if !step.ok { step.error = "дошло \(step.received) из \(bytes) Б" }
+        } catch {
+            step.millis = Int(Date().timeIntervalSince(clock) * 1000)
+            step.error = step.received > 0 ? "обрыв на \(step.received) Б" : "нет ответа"
+        }
+        return step
     }
 
     /// Настройки локального прокси для URLSession: адрес, порт и, если включено, авторизация.
