@@ -309,6 +309,11 @@ final class Prefs: ObservableObject {
     @Published var probeTimeSec: Int {
         didSet { defaults.set(probeTimeSec, forKey: "prefs.probeTimeSec") }
     }
+    /// Проверка передачей на сотовой (64 КиБ через сервер). Выключено — и ручной
+    /// пинг, и сторож проверяют сервер только ответом trace 1.1.1.1, без загрузки.
+    @Published var probeTransferEnabled: Bool {
+        didSet { defaults.set(probeTransferEnabled, forKey: "prefs.probeTransfer") }
+    }
     /// Возвращаться на сервер выше по приоритету, когда текущий ниже и работает.
     @Published var preferHigherPriority: Bool {
         didSet { defaults.set(preferHigherPriority, forKey: "prefs.preferHigherPriority") }
@@ -339,6 +344,7 @@ final class Prefs: ObservableObject {
         turnableWaitSec = defaults.object(forKey: "prefs.turnableWaitSec") as? Int ?? 0
         probeKiB = defaults.object(forKey: "prefs.probeKiB") as? Int ?? 0
         probeTimeSec = defaults.object(forKey: "prefs.probeTimeSec") as? Int ?? 0
+        probeTransferEnabled = defaults.object(forKey: "prefs.probeTransfer") as? Bool ?? true
         preferHigherPriority = defaults.object(forKey: "prefs.preferHigherPriority") as? Bool ?? true
         xrayPreference = XrayPreference(rawValue: defaults.string(forKey: "prefs.xray") ?? "") ?? .xhttpAndReality
         sortOrder = SortOrder(rawValue: defaults.string(forKey: "prefs.sort") ?? "") ?? .name

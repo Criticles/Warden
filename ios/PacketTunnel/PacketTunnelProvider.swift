@@ -629,7 +629,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             // холодный путь Turnable (хендшейк WG через TURN 5.4–6.2 с, худший 10.7 с;
             // на телефоне judith turnable доходил до 16 с), как и в пробе приложения.
             return await Probe.aliveMillis(port: port, limit: Self.probeTime(meta),
-                                           bytes: Self.probeVolume(meta), setup: 15)
+                                           bytes: Self.probeVolume(meta), setup: 15,
+                                           viaTransfer: meta?.probeTransfer ?? true)
         }
         return nil
     }
@@ -697,7 +698,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 margin = 0
             }
             return await Probe.aliveMillis(port: port, limit: Self.probeTime(meta),
-                                           bytes: Self.probeVolume(meta), setup: margin)
+                                           bytes: Self.probeVolume(meta), setup: margin,
+                                           viaTransfer: meta?.probeTransfer ?? true)
         }
         return await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000)
     }
@@ -1122,7 +1124,8 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
         if let port = meta.ports[tag] {
             // Время проверки + 5 с на хендшейк (было окно 10 с — примерно то же).
             return await Probe.aliveMillis(port: port, limit: Self.probeTime(meta),
-                                           bytes: Self.probeVolume(meta), setup: 5) != nil
+                                           bytes: Self.probeVolume(meta), setup: 5,
+                                           viaTransfer: meta.probeTransfer ?? true) != nil
         }
         let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace", timeout: 10_000)
         return delay != nil

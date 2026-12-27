@@ -28,6 +28,7 @@ enum TunnelSetup {
             meta.ports = [built.tag: built.probePort]
             meta.priority = [built.tag]
             meta.failoverEnabled = false
+            meta.probeTransfer = prefs.probeTransferEnabled
             TunnelMeta.write(meta)
             TunnelLog.write("туннель: цепочка \(profile.name), выход \(built.tag)")
             return built.json
@@ -139,6 +140,7 @@ enum TunnelSetup {
         meta.preferHigherPriority = prefs.preferHigherPriority
         meta.probeBytes = (prefs.probeKiB > 0 ? min(prefs.probeKiB, 512) : 64) * 1024
         meta.probeTimeSec = prefs.probeTimeSec > 0 ? min(prefs.probeTimeSec, 60) : 4
+        meta.probeTransfer = prefs.probeTransferEnabled
         meta.offlineBannerMinutes = max(0, prefs.offlineBannerMinutes)
         TunnelMeta.write(meta)
         TunnelLog.write("туннель: пул \(pool.count) серверов, селектор \(built.selector)")
@@ -168,6 +170,7 @@ enum TunnelSetup {
         meta.preferHigherPriority = prefs.preferHigherPriority
         meta.probeBytes = (prefs.probeKiB > 0 ? min(prefs.probeKiB, 512) : 64) * 1024
         meta.probeTimeSec = prefs.probeTimeSec > 0 ? min(prefs.probeTimeSec, 60) : 4
+        meta.probeTransfer = prefs.probeTransferEnabled
         meta.offlineBannerMinutes = max(0, prefs.offlineBannerMinutes)
         meta.turnableWaitSec = prefs.turnableWaitSec > 0 ? min(prefs.turnableWaitSec, 120) : 30
         TunnelMeta.write(meta)

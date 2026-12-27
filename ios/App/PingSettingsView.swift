@@ -1,115 +1,113 @@
 import SwiftUI
 
-/// «Пинг и скорость»: таймаут пробы, сколько серверов проверять разом, адреса замеров.
+/// «Пинг и скорость»: параметры пробы, ожидание Turnable и адреса замеров.
 struct PingSettingsView: View {
     @EnvironmentObject private var prefs: Prefs
 
     var body: some View {
         Form {
-            Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Таймаут проверки, с").font(.caption).foregroundColor(.secondary)
-                    TextField("5", text: Binding(
-                        get: { prefs.testTimeoutSec > 0 ? String(prefs.testTimeoutSec) : "" },
-                        set: { prefs.testTimeoutSec = Int($0.filter { $0.isNumber }.prefix(2)) ?? 0 }
-                    ))
-                    .keyboardType(.numberPad)
-                    .font(.system(.footnote, design: .monospaced))
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Объём проверки, КиБ").font(.caption).foregroundColor(.secondary)
-                    TextField("64", text: Binding(
-                        get: { prefs.probeKiB > 0 ? String(prefs.probeKiB) : "" },
-                        set: { prefs.probeKiB = min(Int($0.filter { $0.isNumber }.prefix(3)) ?? 0, 512) }
-                    ))
-                    .keyboardType(.numberPad)
-                    .font(.system(.footnote, design: .monospaced))
-                    Text("Сколько скачивать через сервер, чтобы считать его работающим. Пусто — 64 КиБ. Меньше 4 КиБ смысла нет, максимум 512.")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Время проверки, с").font(.caption).foregroundColor(.secondary)
-                    TextField("4", text: Binding(
-                        get: { prefs.probeTimeSec > 0 ? String(prefs.probeTimeSec) : "" },
-                        set: { prefs.probeTimeSec = min(Int($0.filter { $0.isNumber }.prefix(2)) ?? 0, 60) }
-                    ))
-                    .keyboardType(.numberPad)
-                    .font(.system(.footnote, design: .monospaced))
-                    Text("Сколько даётся на скачивание «Объёма проверки». Пусто — 4 с: 64 КиБ за 4 с = 16 КиБ/с (128 кбит/с) — порог «сервер работает». Хендшейк эндпоинта и путь Turnable сюда не входят, они сверху.")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Ожидание Turnable, с").font(.caption).foregroundColor(.secondary)
-                    TextField("30", text: Binding(
-                        get: { prefs.turnableWaitSec > 0 ? String(prefs.turnableWaitSec) : "" },
-                        set: { prefs.turnableWaitSec = Int($0.filter { $0.isNumber }.prefix(3)) ?? 0 }
-                    ))
-                    .keyboardType(.numberPad)
-                    .font(.system(.footnote, design: .monospaced))
-                    Text("Сколько ждать готовность транспорта Turnable — набранный пул пиров (active peers … to=10 wanted=10; страховка — 3 с после первого пира), прежде чем считать, что он не поднялся. Пусто — 30 секунд; сама проба после подъёма — таймаут проверки + 15 секунд.")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Одновременных замеров").font(.caption).foregroundColor(.secondary)
-                    TextField("все", text: Binding(
-                        get: { prefs.pingConcurrency > 0 ? String(prefs.pingConcurrency) : "" },
-                        set: { prefs.pingConcurrency = min(Int($0.filter { $0.isNumber }.prefix(2)) ?? 0, 50) }
-                    ))
-                    .keyboardType(.numberPad)
-                    .font(.system(.footnote, design: .monospaced))
-                    Text("Пусто — все серверы сразу. Максимум 50.")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-            } header: {
-                Text("Замер")
-            } footer: {
-                Text("Таймаут одной пробы, секунды (по умолчанию 5): это окно всего ручного пинга. Одна попытка на сервер. Проба — скачать «Объём проверки» с Cloudflare speed через сервер; на скачивание даётся «Время проверки» после первого байта (по умолчанию 4 с: 64 КиБ за 4 с = 16 КиБ/с — порог один для всех серверов); запас на установку соединения идёт сверх этого: +5 с для WireGuard/AmneziaWG-эндпоинтов и +15 с для Turnable (окно Turnable-пробы = таймаут + 15), на скорость он не влияет. Пинг — отклик HEAD после загрузки по тому же соединению, время скачивания в него не входит. Для ручного пинга параллельно идёт trace 1.1.1.1 ради IP и страны, сторож его не делает. «Объём проверки» и «Время проверки» действуют и для сторожа. Для Turnable таймаут не подъём: сначала ждём событие подключения транспорта (см. выше), потом проба. Если VK отказал в TURN-аллокации (`allocate turn relay`), вместо «туннель не ответил» строка покажет «квота TURN исчерпана — подождите ~2 минуты»: лимит на IP, старые аллокации живут ~10 минут. Если транспорт потерял все пиры (0), проба один раз перезапустит его сама.")
-            }
-
-            Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Адрес для пинга").font(.caption).foregroundColor(.secondary)
-                    TextField("https://1.1.1.1/cdn-cgi/trace", text: $prefs.pingTarget)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                        .font(.system(.footnote, design: .monospaced))
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Скачивание").font(.caption).foregroundColor(.secondary)
-                    TextField("https://speed.cloudflare.com/__down", text: $prefs.speedURL)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                        .font(.system(.footnote, design: .monospaced))
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Отправка").font(.caption).foregroundColor(.secondary)
-                    TextField("https://speed.cloudflare.com/__up", text: $prefs.speedUploadURL)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                        .font(.system(.footnote, design: .monospaced))
-                }
-                Stepper(value: $prefs.speedMegabytes, in: 3...50, step: 1) {
-                    HStack {
-                        Text("Объём теста скорости")
-                        Spacer()
-                        Text(String(prefs.speedMegabytes) + " МБ").foregroundColor(.secondary)
-                    }
-                }
-            } header: {
-                Text("Адреса")
-            } footer: {
-                Text("Адрес, по которому меряется задержка; с него же берётся выходной IP и страна.")
-            }
+            probeSection
+            turnableSection
+            addressesSection
         }
         .navigationTitle("Пинг и скорость")
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear { TunnelSetup.syncFailover(prefs: prefs) }
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) { DrawerButton() }
+        }
+    }
+
+    // MARK: - Проба
+
+    private var probeSection: some View {
+        Section {
+            numberField(title: "Таймаут проверки, с", placeholder: "5",
+                        text: Binding(
+                            get: { prefs.testTimeoutSec > 0 ? String(prefs.testTimeoutSec) : "" },
+                            set: { prefs.testTimeoutSec = Int($0.filter { $0.isNumber }.prefix(2)) ?? 0 }))
+            Toggle("Проверка передачей", isOn: $prefs.probeTransferEnabled)
+            numberField(title: "Объём проверки, КиБ", placeholder: "64",
+                        text: Binding(
+                            get: { prefs.probeKiB > 0 ? String(prefs.probeKiB) : "" },
+                            set: { prefs.probeKiB = min(Int($0.filter { $0.isNumber }.prefix(3)) ?? 0, 512) }))
+                .disabled(!prefs.probeTransferEnabled)
+                .opacity(prefs.probeTransferEnabled ? 1 : 0.4)
+            numberField(title: "Время проверки, с", placeholder: "4",
+                        text: Binding(
+                            get: { prefs.probeTimeSec > 0 ? String(prefs.probeTimeSec) : "" },
+                            set: { prefs.probeTimeSec = min(Int($0.filter { $0.isNumber }.prefix(2)) ?? 0, 60) }))
+                .disabled(!prefs.probeTransferEnabled)
+                .opacity(prefs.probeTransferEnabled ? 1 : 0.4)
+            numberField(title: "Одновременных замеров", placeholder: "все",
+                        text: Binding(
+                            get: { prefs.pingConcurrency > 0 ? String(prefs.pingConcurrency) : "" },
+                            set: { prefs.pingConcurrency = min(Int($0.filter { $0.isNumber }.prefix(2)) ?? 0, 50) }))
+        } header: {
+            Text("Проба")
+        } footer: {
+            Text("Одна попытка на сервер; пустые поля — значения по умолчанию (5 с, 64 КиБ, 4 с, все серверы, не больше 50).\n\n«Проверка передачей» — на сотовой скачивать «Объём проверки» через сервер и считать сервер живым, только если объём пришёл целиком за «Время проверки» после первого байта (64 КиБ за 4 с = 16 КиБ/с — порог один для всех). Запас на установку соединения идёт сверх этого и на скорость не влияет: +5 с для WireGuard/AmneziaWG, +15 с для Turnable. Выключено — проба и на сотовой, и на Wi-Fi одна: ответ trace 1.1.1.1, без загрузки. Сторож проверяет тем же способом; «Объём» и «Время» действуют и для него. Пинг — отклик HEAD после загрузки по тому же соединению, время скачивания в него не входит.")
+        }
+    }
+
+    // MARK: - Turnable
+
+    private var turnableSection: some View {
+        Section {
+            numberField(title: "Ожидание Turnable, с", placeholder: "30",
+                        text: Binding(
+                            get: { prefs.turnableWaitSec > 0 ? String(prefs.turnableWaitSec) : "" },
+                            set: { prefs.turnableWaitSec = Int($0.filter { $0.isNumber }.prefix(3)) ?? 0 }))
+        } header: {
+            Text("Turnable")
+        } footer: {
+            Text("Сколько ждать готовность транспорта — набранный пул пиров (active peers … to=10 wanted=10; страховка — 3 с после первого пира), прежде чем считать, что он не поднялся. Пусто — 30 с. Таймаут — не подъём: сначала ждём событие подключения, потом проба (её окно — таймаут проверки + 15 с). Если VK отказал в TURN-аллокации, вместо «туннель не ответил» строка покажет «квота TURN исчерпана — подождите ~2 минуты» (лимит на IP, старые аллокации живут ~10 минут). Если транспорт потерял все пиры (0), проба один раз перезапустит его сама.")
+        }
+    }
+
+    // MARK: - Адреса
+
+    private var addressesSection: some View {
+        Section {
+            urlField(title: "Адрес для пинга", text: $prefs.pingTarget,
+                     placeholder: "https://1.1.1.1/cdn-cgi/trace")
+            urlField(title: "Скачивание", text: $prefs.speedURL,
+                     placeholder: "https://speed.cloudflare.com/__down")
+            urlField(title: "Отправка", text: $prefs.speedUploadURL,
+                     placeholder: "https://speed.cloudflare.com/__up")
+            Stepper(value: $prefs.speedMegabytes, in: 3...50, step: 1) {
+                HStack {
+                    Text("Объём теста скорости")
+                    Spacer()
+                    Text(String(prefs.speedMegabytes) + " МБ").foregroundColor(.secondary)
+                }
+            }
+        } header: {
+            Text("Адреса")
+        } footer: {
+            Text("Адрес, по которому меряется задержка; с него же берутся выходной IP и страна. «Скачивание» и «Отправка» — для теста скорости.")
+        }
+    }
+
+    // MARK: - Поля
+
+    /// Числовое поле с подписью сверху — как во всех остальных настройках приложения.
+    private func numberField(title: String, placeholder: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundColor(.secondary)
+            TextField(placeholder, text: text)
+                .keyboardType(.numberPad)
+                .font(.system(.footnote, design: .monospaced))
+        }
+    }
+
+    private func urlField(title: String, text: Binding<String>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundColor(.secondary)
+            TextField(placeholder, text: text)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .font(.system(.footnote, design: .monospaced))
         }
     }
 }

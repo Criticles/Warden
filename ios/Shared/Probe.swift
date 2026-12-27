@@ -97,11 +97,18 @@ enum Probe {
         (InterfaceList.physicalName() ?? "").hasPrefix("pdp_ip")
     }
 
+    /// Настройка «Проверка передачей» (настройки → «Пинг и скорость»). Выключено —
+    /// и на сотовой проба идёт прежней лёгкой: один trace 1.1.1.1, без загрузки.
+    /// Расширение настройку не видит: оно получает её метой (`TunnelMeta.probeTransfer`).
+    static var transferEnabled: Bool {
+        UserDefaults.standard.object(forKey: "prefs.probeTransfer") as? Bool ?? true
+    }
+
     static func viaProxy(port: Int, addressOnly: Bool, timeout: TimeInterval) async -> ProbeResult {
         // Wi-Fi (и кабель): прежняя лёгкая проба — только trace 1.1.1.1, без пакетов трафика.
         // Проверка передачей — только на сотовой (БС): там короткие ответы проходят,
         // а сама передача нет, и её нужно подтверждать объёмом.
-        guard onCellular else {
+        guard onCellular, Self.transferEnabled else {
             return await viaProxyQuick(port: port, addressOnly: addressOnly, timeout: timeout)
         }
         // На передачу — «Время проверки» после первого байта, одинаковое для всех
@@ -391,8 +398,8 @@ enum Probe {
     /// на Wi-Fi/кабеле — прежняя лёгкая проба (только trace 1.1.1.1), без загрузки.
     /// Возвращает пинг (мс) или nil, если сервер проверку не прошёл.
     static func aliveMillis(port: Int, limit: TimeInterval, bytes: Int,
-                            setup: TimeInterval = 0) async -> Int? {
-        if onCellular {
+                            setup: TimeInterval = 0, viaTransfer: Bool = true) async -> Int? {
+        if viaTransfer, onCellular {
             let moved = await transfer(port: port, timeout: limit, bytes: bytes, setup: setup)
             return moved.ok ? moved.millis : nil
         }

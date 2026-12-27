@@ -25,7 +25,7 @@ struct SettingsView: View {
                 updateSection
                 connectionSection
                 serversSection
-                failoverSection
+                checksSection
                 subscriptionsSection
                 appearanceSection
                 coreDataSection
@@ -145,17 +145,11 @@ struct SettingsView: View {
         prefs.dnsMode.title + " · " + prefs.tunStack.title
     }
 
-    // MARK: - Серверы и замеры
+    // MARK: - Серверы
 
     private var serversSection: some View {
         Section {
-            NavigationLink {
-                PingSettingsView()
-            } label: {
-                SettingsValueRow(icon: "waveform.path.ecg",
-                                 title: "Пинг и скорость",
-                                 value: pingSummary)
-            }
+            Toggle("Автовыбор быстрейшего", isOn: $prefs.autoFastest)
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { showProtocols = true }
             } label: {
@@ -174,11 +168,22 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
-            Toggle("Автовыбор быстрейшего", isOn: $prefs.autoFastest)
+            NavigationLink {
+                PriorityView()
+            } label: {
+                // Считаем только существующие серверы: после удаления подписки
+                // в списке остаются «призраки», и счётчик врал («2 шт.» при пустом списке).
+                let alive = priority.order.filter { id in
+                    store.profiles.contains(where: { $0.id == id })
+                }
+                SettingsValueRow(icon: "list.number",
+                                 title: "Приоритет серверов",
+                                 value: "\(alive.count) шт.")
+            }
         } header: {
-            Text("Серверы и замеры")
+            Text("Серверы")
         } footer: {
-            Text("«Автовыбор» подключает сервер с лучшим пингом после серии проверок. В «Протоколах» отмечается, что принимать из подписки: выключенное не импортируется.")
+            Text("«Автовыбор» подключает сервер с лучшим пингом после серии проверок. В «Протоколах» отмечается, что принимать из подписки: выключенное не импортируется. «Приоритет серверов» — порядок, по которому сторож переключается при обрыве.")
         }
     }
 
@@ -196,28 +201,23 @@ struct SettingsView: View {
         return allowed >= total ? "все " + String(total) : String(allowed) + " из " + String(total)
     }
 
-    // MARK: - Отказоустойчивость
+    // MARK: - Проверки и сторож
 
-    private var failoverSection: some View {
+    private var checksSection: some View {
         Section {
+            NavigationLink {
+                PingSettingsView()
+            } label: {
+                SettingsValueRow(icon: "waveform.path.ecg",
+                                 title: "Пинг и скорость",
+                                 value: pingSummary)
+            }
             Toggle("Переключаться при обрыве", isOn: $prefs.autoFailover)
             Toggle("Возвращаться на сервер выше по приоритету", isOn: $prefs.preferHigherPriority)
-            NavigationLink {
-                PriorityView()
-            } label: {
-                // Считаем только существующие серверы: после удаления подписки
-                // в списке остаются «призраки», и счётчик врал («2 шт.» при пустом списке).
-                let alive = priority.order.filter { id in
-                    store.profiles.contains(where: { $0.id == id })
-                }
-                SettingsValueRow(icon: "list.number",
-                                 title: "Приоритет серверов",
-                                 value: "\(alive.count) шт.")
-            }
         } header: {
-            Text("Отказоустойчивость")
+            Text("Проверки и сторож")
         } footer: {
-            Text("«Переключаться при обрыве» следит за трафиком: если данные уходят через сервер, а обратно не возвращаются, сторож проверяет сервер и уходит на следующий из «Приоритета серверов» — только из него, остальные серверы подписки не трогает. Пустой приоритет — переключения не будет. «Возвращаться на сервер выше по приоритету»: если работаешь на сервере из 2-го, 3-го и т.д., сторож раз в ~10 минут смотрит серверы выше — начиная с первого — и переезжает на первый, который реально передаёт данные; выключи, если хочешь остаться на выбранном вручную.")
+            Text("«Пинг и скорость» — таймаут, объём и время пробы, проверка передачей, ожидание Turnable и адреса замеров. «Переключаться при обрыве»: если данные уходят через сервер, а обратно не возвращаются, сторож проверяет сервер и уходит на следующий из «Приоритета серверов» — только из него, остальные серверы подписки не трогает; пустой приоритет — переключения не будет. Выключено — сторож не проверяет и не переключает. «Возвращаться на сервер выше по приоритету»: если работаешь на сервере из 2-го, 3-го и т.д., сторож раз в ~10 минут смотрит серверы выше — начиная с первого — и переезжает на первый, который реально передаёт данные; выключи, если хочешь остаться на выбранном вручную.")
         }
     }
 
