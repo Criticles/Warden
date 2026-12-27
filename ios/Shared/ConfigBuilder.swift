@@ -1652,10 +1652,7 @@ enum ConfigBuilder {
 
     /// DNS-over-HTTPS по адресу, а не по имени: имя резолвить нечем — резолвер и есть проблема.
     private static func resolveHostDoH(_ host: String) -> String? {
-        let endpoints = [
-            "https://1.1.1.1/dns-query?name=\(host)&type=A",
-            "https://8.8.8.8/resolve?name=\(host)&type=A",
-        ]
+        let endpoints = ["https://1.1.1.1/dns-query?name=\(host)&type=A"]
         for endpoint in endpoints {
             guard let url = URL(string: endpoint) else { continue }
             var request = URLRequest(url: url)

@@ -309,10 +309,6 @@ final class Prefs: ObservableObject {
     @Published var probeTimeSec: Int {
         didSet { defaults.set(probeTimeSec, forKey: "prefs.probeTimeSec") }
     }
-    /// Лестница «Замера канала»: «КиБ:с,…» (например «8:20,16:20,512:20»). Пусто — 8…512 по 20 с.
-    @Published var channelPlan: String {
-        didSet { defaults.set(channelPlan, forKey: "prefs.channelPlan") }
-    }
     /// Возвращаться на сервер выше по приоритету, когда текущий ниже и работает.
     @Published var preferHigherPriority: Bool {
         didSet { defaults.set(preferHigherPriority, forKey: "prefs.preferHigherPriority") }
@@ -343,7 +339,6 @@ final class Prefs: ObservableObject {
         turnableWaitSec = defaults.object(forKey: "prefs.turnableWaitSec") as? Int ?? 0
         probeKiB = defaults.object(forKey: "prefs.probeKiB") as? Int ?? 0
         probeTimeSec = defaults.object(forKey: "prefs.probeTimeSec") as? Int ?? 0
-        channelPlan = defaults.string(forKey: "prefs.channelPlan") ?? ""
         preferHigherPriority = defaults.object(forKey: "prefs.preferHigherPriority") as? Bool ?? true
         xrayPreference = XrayPreference(rawValue: defaults.string(forKey: "prefs.xray") ?? "") ?? .xhttpAndReality
         sortOrder = SortOrder(rawValue: defaults.string(forKey: "prefs.sort") ?? "") ?? .name

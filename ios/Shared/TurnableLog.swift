@@ -9,6 +9,16 @@ import Foundation
 /// набирается — страховка по времени: с первого пира прошло 3 с, значит часть путей
 /// не поднялась, но канал есть.
 enum TurnableLog {
+    /// Квота VK на TURN-аллокации исчерпана: новую релей-сессию не выдали.
+    /// На ПК это ловилось строкой `failed to allocate turn relay: all retransmissions
+    /// failed` — лимит VK (10 подключений на каждый из двух TURN-серверов с IP),
+    /// старые аллокации живут ~10 минут, помогает пауза ~2 минуты. В журнале
+    /// приложения такие строки видны как `turnable: …` (лог-сивок транспорта).
+    static func quotaDenied(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("allocate turn relay") || lower.contains("allocation quota")
+    }
+
     /// Сколько пиров сейчас и сколько хочет транспорт. nil — строка не про пиры.
     /// Строки движка: `first peer connected session=… wanted_peers=10` и
     /// `active peers changed from=1 to=10 wanted=10`.

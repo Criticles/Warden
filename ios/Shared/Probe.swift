@@ -61,24 +61,6 @@ struct TransferResult {
     var error: String?
 }
 
-/// Срез потока для «Замера канала»: сколько байт пришло к этому моменту (мс от старта).
-struct ChannelSample: Codable {
-    var ms: Int
-    var bytes: Int
-}
-
-/// Один шаг лестницы «Замера канала»: скачиваем `sizeKiB` КиБ одним запросом через сервер.
-struct ChannelStep: Codable {
-    var sizeKiB: Int
-    var ok = false
-    var received = 0
-    var millis: Int?
-    var ttfb: Int?
-    var error: String?
-    /// Как шёл поток (каждые 250 мс) — видно, рвётся по объёму или падает скорость со временем.
-    var samples: [ChannelSample] = []
-}
-
 /// Проверка выхода в интернет через локальный mixed-инбаунд ядра.
 enum Probe {
     /// Основной источник — Cloudflare trace: отдаёт `ip=` и `loc=`, живёт на CDN,
@@ -110,27 +92,29 @@ enum Probe {
 
     /// Физический выход сейчас сотовая сеть (pdp_ip*)? Тогда проверка — передачей
     /// «Объёма проверки» (64 КиБ; в БС короткие ответы проходят, а передача нет). Wi-Fi (en0) и кабель —
-    /// прежняя лёгкая проба: trace + Google DoH, без пакетов трафика.
+    /// прежняя лёгкая проба: только trace 1.1.1.1, без пакетов трафика.
     static var onCellular: Bool {
         (InterfaceList.physicalName() ?? "").hasPrefix("pdp_ip")
     }
 
     static func viaProxy(port: Int, addressOnly: Bool, timeout: TimeInterval) async -> ProbeResult {
-        // Wi-Fi (и кабель): прежняя лёгкая проба — trace + Google DoH, без пакетов трафика.
+        // Wi-Fi (и кабель): прежняя лёгкая проба — только trace 1.1.1.1, без пакетов трафика.
         // Проверка передачей — только на сотовой (БС): там короткие ответы проходят,
         // а сама передача нет, и её нужно подтверждать объёмом.
         guard onCellular else {
             return await viaProxyQuick(port: port, addressOnly: addressOnly, timeout: timeout)
         }
-        // На скачивание — время проверки плюс надбавки окна (хендшейк/Turnable),
-        // на trace — всё окно: гео не должно отнимать время у передачи.
-        let limit = transferLimit(window: timeout)
+        // На передачу — «Время проверки» после первого байта, одинаковое для всех
+        // серверов; надбавка окна (хендшейк эндпоинта/Turnable) — только на установку
+        // соединения. Trace идёт параллельно в пределах всего окна: гео не должно
+        // отнимать время у передачи.
+        let setup = setupMargin(window: timeout)
         let deadline = Date().addingTimeInterval(window(timeout))
         // Гео (IP и страна) — только для ручного пинга: сторож зовёт transfer напрямую,
         // без trace. Trace и загрузка идут одновременно: холодный TLS у каждого свой,
         // а друг от друга они не зависят.
         let traceTask = Task { await trace(port: port, timeout: remaining(deadline)) }
-        let moved = await transfer(port: port, timeout: limit)
+        let moved = await transfer(port: port, timeout: transferTimeout, setup: setup)
         guard moved.ok else {
             traceTask.cancel()
             var failed = ProbeResult(ok: false, error: moved.error ?? "нет ответа")
@@ -147,22 +131,13 @@ enum Probe {
         return result
     }
 
-    /// Облегчённая проба для массового «Пинга всех» — как было до проверки передачи:
-    /// trace `1.1.1.1/cdn-cgi/trace` (IP, страна, пинг) и Google DoH
-    /// `8.8.8.8/resolve` (прогрев + keep-alive, минимум). Ничего не скачивает:
-    /// на 23 серверах 32 КиБ на каждый — лишние 736 КиБ за серию.
+    /// Облегчённая проба: Wi-Fi/кабель и массовый «Пинг всех» — только trace
+    /// `1.1.1.1/cdn-cgi/trace` (IP, страна, пинг), один запрос без пакетов трафика.
     static func viaProxyQuick(port: Int, addressOnly: Bool, timeout: TimeInterval) async -> ProbeResult {
         let deadline = Date().addingTimeInterval(max(1.5, timeout))
-        let traceTask = Task { await trace(port: port, timeout: remaining(deadline)) }
-        let googleTask = Task { await googleProbe(port: port, deadline: deadline) }
-        guard var result = await traceTask.value else {
-            googleTask.cancel()
+        guard let result = await trace(port: port, timeout: remaining(deadline)) else {
             return ProbeResult(ok: false, error: "нет ответа")
         }
-        guard let ms = await googleTask.value else {
-            return ProbeResult(ok: false, error: "1.1.1.1 отвечает, но Google не открывается")
-        }
-        result.millis = ms
         return result
     }
 
@@ -211,53 +186,6 @@ enum Probe {
         }
     }
 
-    // MARK: - Быстрая проба (массовый «Пинг всех»): Google DoH
-
-    /// Google-цель быстрой пробы: DoH JSON `resolve` на IP-литерале 8.8.8.8 —
-    /// сертификат на адрес валидный, DNS не нужен, в ответе видно данные
-    /// (Status/Answer), а не пустота `generate_204`. Первый запрос прогревает TLS
-    /// (может включать хендшейк), второй идёт по keep-alive; в результат — минимум.
-    static let googleURL = URL(string: "https://8.8.8.8/resolve?name=example.com&type=A")!
-
-    /// Отклик до Google через локальный вход в пределах общего дедлайна пробы.
-    /// nil — не прошло (сервер не выпустил трафик).
-    static func googleProbe(port: Int, deadline: Date) async -> Int? {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = remaining(deadline)
-        configuration.timeoutIntervalForResource = remaining(deadline)
-        configuration.httpMaximumConnectionsPerHost = 1
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.connectionProxyDictionary = proxySettings(port: port)
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-        var best: Int?
-        for _ in 0..<2 {
-            let left = deadline.timeIntervalSinceNow
-            guard left > 0.6 else { break }
-            let request = URLRequest(url: googleURL, cachePolicy: .reloadIgnoringLocalCacheData,
-                                     timeoutInterval: left)
-            let clock = Date()
-            guard let (data, response) = try? await session.data(for: request),
-                  googleAnswerOK(data, response) else {
-                return best
-            }
-            let millis = Int(Date().timeIntervalSince(clock) * 1000)
-            if millis > 0 { best = min(best ?? millis, millis) }
-        }
-        return best
-    }
-
-    /// Ответ Google засчитан, только если статус 2xx/3xx и в теле есть поле
-    /// `"Status"` из DoH JSON: так 200 от подменного портала или страница-заглушка
-    /// не выдаются за живой Google.
-    private static func googleAnswerOK(_ data: Data, _ response: URLResponse?) -> Bool {
-        guard let status = (response as? HTTPURLResponse)?.statusCode,
-              (200..<400).contains(status),
-              let text = String(data: data, encoding: .utf8) else { return false }
-        return text.contains("\"Status\"")
-    }
-
     // MARK: - Проверка передачи: «Объём проверки» (64 КиБ) через сервер
 
     /// Сколько байт скачивать в проверке: настройка «Объём проверки», КиБ,
@@ -276,12 +204,18 @@ enum Probe {
         return TimeInterval(stored > 0 ? min(stored, 60) : 4)
     }
 
-    /// Сколько даётся `transfer` при общем окне пробы `window` (то, что передали
-    /// в `timed`/`viaProxy`): время проверки плюс всё, что окно дало сверх базового
-    /// таймаута — надбавки на хендшейк эндпоинта (+5) и на путь Turnable (+10).
+    /// Надбавка на установку соединения и хендшейк: всё, что окно пробы `window`
+    /// дало сверх базового таймаута — эндпоинтам +5 с, Turnable +15 с.
+    /// На саму передачу она не идёт: объём всегда должен прийти за `transferTimeout`,
+    /// поэтому порог у всех серверов один (64 КиБ за 4 с = 16 КиБ/с).
+    static func setupMargin(window: TimeInterval) -> TimeInterval {
+        max(0, window - baseTimeout)
+    }
+
+    /// Полный предел запроса `transfer` при окне пробы `window`: время проверки
+    /// плюс надбавка на хендшейк (`setupMargin`).
     static func transferLimit(window: TimeInterval) -> TimeInterval {
-        let extra = max(0, window - baseTimeout)
-        return max(1.5, transferTimeout + extra)
+        max(1.5, transferTimeout + setupMargin(window: window))
     }
 
     /// Полное окно пробы: не меньше `window` и не меньше времени передачи.
@@ -303,12 +237,18 @@ enum Probe {
     /// «пинг»: время скачивания в него не входит, оно зависит от размера проверки.
     /// `ok` — дошёл весь объём. Частично пришедшие байты — отдельная ошибка
     /// («передача прервалась: N из M Б»), а не «нет ответа».
-    static func transfer(port: Int, timeout: TimeInterval, bytes: Int? = nil) async -> TransferResult {
+    /// `timeout` — окно самой передачи после первого байта (одно для всех серверов);
+    /// `setup` — надбавка на установку соединения и хендшейк (эндпоинты +5 с,
+    /// Turnable +15 с). Раньше надбавка шла в общий бюджет скачивания, и порог
+    /// выходил разный: Turnable проходил уже на 3,4 КиБ/с.
+    static func transfer(port: Int, timeout: TimeInterval, bytes: Int? = nil,
+                         setup: TimeInterval = 0) async -> TransferResult {
         let expected = bytes ?? probeBytes
         guard let url = downloadURL(bytes: expected) else {
             return TransferResult(ok: false, expected: expected, error: "неверный адрес проверки")
         }
-        let limit = max(1.5, timeout)
+        let budget = max(1.5, timeout)
+        let limit = budget + max(0, setup)
         let deadline = Date().addingTimeInterval(limit)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = limit
@@ -335,13 +275,27 @@ enum Probe {
                 return TransferResult(ok: false, millis: firstByte, expected: expected,
                                       error: "HTTP \(http.statusCode)")
             }
+            // Передача засчитывается, только если весь объём пришёл за `budget` с
+            // после первого байта: надбавка `setup` — на хендшейк, не на скорость.
+            let bodyDeadline = Date().addingTimeInterval(budget)
+            var slow = false
             do {
-                for try await _ in stream { received += 1 }
+                for try await _ in stream {
+                    received += 1
+                    if Date() > bodyDeadline {
+                        slow = true
+                        break
+                    }
+                }
             } catch {
                 return TransferResult(ok: false, millis: firstByte, received: received, expected: expected,
                                       error: "передача прервалась: \(received) из \(expected) Б")
             }
             guard received >= expected else {
+                if slow {
+                    return TransferResult(ok: false, millis: firstByte, received: received, expected: expected,
+                                          error: "не уложилась в \(Int(budget.rounded())) с: \(received) из \(expected) Б")
+                }
                 return TransferResult(ok: false, millis: firstByte, received: received, expected: expected,
                                       error: "передача прервалась: \(received) из \(expected) Б")
             }
@@ -364,70 +318,6 @@ enum Probe {
             }
             return TransferResult(ok: false, expected: expected, error: "нет ответа")
         }
-    }
-
-    /// Шаг «Замера канала»: качаем `bytes` с Cloudflare speed через сервер и записываем,
-    /// как шёл поток: время до первого байта, общее время, сколько дошло и срезы каждые 250 мс.
-    /// Таймаут здесь щедрый (вызывает код): «не успел» не должен путаться с «оборвало».
-    static func channelStep(port: Int, timeout: TimeInterval, bytes: Int) async -> ChannelStep {
-        let sizeKiB = bytes / 1024
-        guard let url = downloadURL(bytes: bytes) else {
-            return ChannelStep(sizeKiB: sizeKiB, error: "неверный адрес проверки")
-        }
-        let limit = max(2.0, timeout)
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = limit
-        configuration.timeoutIntervalForResource = limit
-        configuration.httpMaximumConnectionsPerHost = 1
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.connectionProxyDictionary = proxySettings(port: port)
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
-                                 timeoutInterval: limit)
-        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        let clock = Date()
-        var step = ChannelStep(sizeKiB: sizeKiB)
-        var lastSample = clock
-        do {
-            let (stream, response) = try await session.bytes(for: request)
-            step.ttfb = Int(Date().timeIntervalSince(clock) * 1000)
-            guard let http = response as? HTTPURLResponse else {
-                step.millis = Int(Date().timeIntervalSince(clock) * 1000)
-                step.error = "нет ответа"
-                return step
-            }
-            guard http.statusCode == 200 else {
-                step.millis = Int(Date().timeIntervalSince(clock) * 1000)
-                step.error = "HTTP \(http.statusCode)"
-                return step
-            }
-            do {
-                for try await _ in stream {
-                    step.received += 1
-                    let now = Date()
-                    if now.timeIntervalSince(lastSample) >= 0.25 {
-                        lastSample = now
-                        step.samples.append(ChannelSample(ms: Int(now.timeIntervalSince(clock) * 1000),
-                                                          bytes: step.received))
-                    }
-                }
-            } catch {
-                step.millis = Int(Date().timeIntervalSince(clock) * 1000)
-                step.samples.append(ChannelSample(ms: step.millis ?? 0, bytes: step.received))
-                step.error = step.received > 0 ? "обрыв на \(step.received) Б" : "нет ответа"
-                return step
-            }
-            step.millis = Int(Date().timeIntervalSince(clock) * 1000)
-            step.samples.append(ChannelSample(ms: step.millis ?? 0, bytes: step.received))
-            step.ok = step.received >= bytes
-            if !step.ok { step.error = "дошло \(step.received) из \(bytes) Б" }
-        } catch {
-            step.millis = Int(Date().timeIntervalSince(clock) * 1000)
-            step.error = step.received > 0 ? "обрыв на \(step.received) Б" : "нет ответа"
-        }
-        return step
     }
 
     /// Настройки локального прокси для URLSession: адрес, порт и, если включено, авторизация.
@@ -479,7 +369,7 @@ enum Probe {
         }
     }
 
-    /// То же, что `timed`, но облегчённой пробой (trace + Google DoH) — для
+    /// То же, что `timed`, но облегчённой пробой (только trace 1.1.1.1) — для
     /// массового «Пинга всех»: он не скачивает проверочный объём.
     static func timedQuick(port: Int, timeout: Double, addressOnly: Bool = false) async -> ProbeResult? {
         await withTaskGroup(of: ProbeResult?.self) { group in
@@ -497,15 +387,16 @@ enum Probe {
     }
 
     /// «Жив ли сервер» для сторожа: на сотовой — проверка передачей («Объём проверки»,
-    /// 64 КиБ; `limit` — время проверки 4 с, уже вместе с надбавкой на хендшейк),
-    /// на Wi-Fi/кабеле — прежняя лёгкая проба (trace + Google DoH), без загрузки.
+    /// 64 КиБ; `limit` — время самой передачи, `setup` — надбавка на хендшейк),
+    /// на Wi-Fi/кабеле — прежняя лёгкая проба (только trace 1.1.1.1), без загрузки.
     /// Возвращает пинг (мс) или nil, если сервер проверку не прошёл.
-    static func aliveMillis(port: Int, limit: TimeInterval, bytes: Int) async -> Int? {
+    static func aliveMillis(port: Int, limit: TimeInterval, bytes: Int,
+                            setup: TimeInterval = 0) async -> Int? {
         if onCellular {
-            let moved = await transfer(port: port, timeout: limit, bytes: bytes)
+            let moved = await transfer(port: port, timeout: limit, bytes: bytes, setup: setup)
             return moved.ok ? moved.millis : nil
         }
-        let result = await timedQuick(port: port, timeout: limit, addressOnly: true)
+        let result = await timedQuick(port: port, timeout: limit + setup, addressOnly: true)
         return result?.ok == true ? result?.millis : nil
     }
 

@@ -23,6 +23,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     fileprivate static var turnableReadyAt: Date?
     /// Когда пришёл `first peer connected` — страховка, если пул не наберётся целиком.
     fileprivate static var turnableFirstPeerAt: Date?
+    /// Квота VK на TURN-аллокации исчерпана (`failed to allocate turn relay`):
+    /// транспорт живёт, но новую релей-сессию не выдали — нужна пауза ~2 минуты.
+    fileprivate static var turnableQuotaExhausted = false
     private static let turnableReadySink = TurnableReadySink()
 
     /// Готовность транспорта по его журналу: ждём пул пиров, а не первый пир —
@@ -30,6 +33,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// WG-хендшейк, ушедший туда же, теряется: проба получает «нет ответа» ровно
     /// по таймауту. Сама страховка (3 с после первого пира) — в `measureTransport`.
     fileprivate static func noteTurnablePeers(_ message: String) {
+        if !turnableQuotaExhausted, TurnableLog.quotaDenied(message) {
+            turnableQuotaExhausted = true
+            TunnelLog.write("сторож: Turnable: квота TURN исчерпана — нужна пауза ~2 минуты")
+        }
         guard let seen = TurnableLog.peers(in: message) else { return }
         if message.contains("first peer connected"), turnableFirstPeerAt == nil {
             turnableFirstPeerAt = Date()
@@ -561,6 +568,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         var startError: NSError?
         turnableReadyAt = nil
         turnableFirstPeerAt = nil
+        turnableQuotaExhausted = false
         LibboxTurnableSetLogSink(turnableReadySink)
         guard LibboxTurnableStart(json, "127.0.0.1:9000", &startError) else {
             LibboxTurnableSetLogSink(nil)
@@ -590,13 +598,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// (`active peers … to=10 wanted=10`), а не первый пир; предел ожидания —
     /// настройка «Ожидание Turnable» (по умолчанию 30 с). После готовности —
     /// секунда устояться и проверка передачей («Объём проверки», 64 КиБ, на сотовой)
-    /// с временем проверки (4 с) + 10 с на холодный хендшейк через Turnable.
+    /// с временем проверки (4 с) + 15 с на холодный хендшейк через Turnable.
     private static func measureTransport(_ tag: String, deadlineSeconds: Double = 0) async -> Int? {
         let meta = TunnelMeta.read()
         let limit = TimeInterval(max(5, meta?.turnableWaitSec ?? 30))
         let started = Date()
         let deadline = started.addingTimeInterval(limit)
         while turnableReadyAt == nil {
+            if turnableQuotaExhausted {
+                TunnelLog.write("сторож: Turnable: квота TURN исчерпана — нужна пауза ~2 минуты")
+                return nil
+            }
             if !LibboxTurnableIsRunning() {
                 TunnelLog.write("сторож: Turnable остановлен, не дождавшись подъёма")
                 return nil
@@ -613,10 +625,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             + String(format: "%.1f", Date().timeIntervalSince(started)) + " с")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         if let port = meta?.ports[tag] {
-            // Время проверки + 10 с: холодный путь Turnable (хендшейк WG через TURN
-            // 5.4–6.2 с, худший 10.7 с) сверху, как и у пробы Turnable в приложении.
-            return await Probe.aliveMillis(port: port, limit: Self.probeTime(meta) + 10,
-                                           bytes: Self.probeVolume(meta))
+            // Время проверки (4 с) — на передачу, +15 с — на установку соединения:
+            // холодный путь Turnable (хендшейк WG через TURN 5.4–6.2 с, худший 10.7 с;
+            // на телефоне judith turnable доходил до 16 с), как и в пробе приложения.
+            return await Probe.aliveMillis(port: port, limit: Self.probeTime(meta),
+                                           bytes: Self.probeVolume(meta), setup: 15)
         }
         return nil
     }
@@ -629,7 +642,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let maxAcceptableMs = 500
     /// Отклик, при котором текущий сервер уже «плох» (не мёртв, но жить неприятно).
     private static let poorMs = 500
-    private static let latencyURL = "https://8.8.8.8/resolve?name=example.com&type=A"
+    private static let latencyURL = "https://1.1.1.1/cdn-cgi/trace"
 
     private static var quarantine: [String: (until: Date, level: Int)] = [:]
     private static let quarantineLock = NSLock()
@@ -668,11 +681,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// проверки 4 с), но без trace: сторожу гео не нужно. Одна попытка за цикл —
     /// на провал сторож повторит через 15 с.
     /// Нет пробного входа (старая мета) — прежний ClashApi.delay.
+    /// Запас на хендшейк тот же, что у кандидатов (`aliveOnce`, `measureTransport`)
+    /// и у пробы приложения: Turnable +15 с, эндпоинты WG/AWG +5 с. Без него
+    /// активный Turnable мерился базовым окном (4 с) и живой сервер успевал
+    /// «не ответить» на ровном месте — сторож перебирал «Приоритет» и возвращался.
     private static func measure(_ tag: String) async -> Int? {
         let meta = TunnelMeta.read()
         if let port = meta?.ports[tag] {
+            let margin: TimeInterval
+            if tag == meta?.transportTag {
+                margin = 15
+            } else if meta?.endpointTags.contains(tag) == true {
+                margin = 5
+            } else {
+                margin = 0
+            }
             return await Probe.aliveMillis(port: port, limit: Self.probeTime(meta),
-                                           bytes: Self.probeVolume(meta))
+                                           bytes: Self.probeVolume(meta), setup: margin)
         }
         return await ClashApi.delay(tag: tag, url: latencyURL, timeout: 6000)
     }
@@ -1096,8 +1121,8 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
     private static func aliveOnce(tag: String, meta: TunnelMeta) async -> Bool {
         if let port = meta.ports[tag] {
             // Время проверки + 5 с на хендшейк (было окно 10 с — примерно то же).
-            return await Probe.aliveMillis(port: port, limit: Self.probeTime(meta) + 5,
-                                           bytes: Self.probeVolume(meta)) != nil
+            return await Probe.aliveMillis(port: port, limit: Self.probeTime(meta),
+                                           bytes: Self.probeVolume(meta), setup: 5) != nil
         }
         let delay = await ClashApi.delay(tag: tag, url: "https://1.1.1.1/cdn-cgi/trace", timeout: 10_000)
         return delay != nil
@@ -1577,6 +1602,7 @@ private static func directAlive(_ host: String, _ port: Int) async -> Bool {
                    meta.tags[meta.selectedID] == transportTag {
                     var startError: NSError?
                     Self.turnableReadyAt = nil
+                    Self.turnableQuotaExhausted = false
                     LibboxTurnableSetLogSink(Self.turnableReadySink)
                     if LibboxTurnableStart(turnableJSON, "127.0.0.1:9000", &startError) {
                         TunnelLog.write("turnable: транспорт поднят в расширении (127.0.0.1:9000)")
