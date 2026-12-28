@@ -439,7 +439,7 @@ struct ProfilesView: View {
         }
         // Замер этого сеанса не сохранился (приложение перезапустилось), но прошлый
         // есть на диске: показываем его с пометкой давности вместо голого «подключено».
-        if let profile = store.selected, let cached = ProbeCache.result(for: profile.id) {
+        if let profile = store.selected, let cached = ProbeCache.result(for: profile.id), cached.ok {
             return probeLineText(cached, ageMinutes: ProbeCache.ageMinutes(for: profile.id))
         }
         // Туннель поднят, но замер ещё не пришёл — это не «нет соединения».

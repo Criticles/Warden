@@ -1,17 +1,23 @@
 import Foundation
 
-/// Последний удачный замер сервера — переживает перезапуск приложения.
+/// Последний замер сервера — переживает перезапуск приложения: и удачный
+/// (страна, IP, пинг), и провальный («Недоступен» с причиной).
 ///
 /// Замеры живут только в памяти. После возврата в приложение (или его убийства
 /// системой) карточка активного сервера показывала голое «подключено»: страна,
 /// выходной IP и пинг исчезали до следующей проверки. Кэш возвращает их сразу,
-/// с пометкой, насколько давно они сняты.
+/// с пометкой, насколько давно они сняты. Провалы раньше не сохранялись вовсе —
+/// и после перезапуска строки с «Недоступен» снова выглядели непроверенными.
 enum ProbeCache {
     struct Entry: Codable {
         var ip: String?
         var country: String?
         var countryCode: String?
         var millis: Int?
+        /// Optional: старые записи без поля читаются как удачный замер.
+        var ok: Bool?
+        /// Причина провала (для ok == false).
+        var error: String?
         var at = Date()
     }
 
@@ -22,14 +28,17 @@ enum ProbeCache {
     /// и список заметно подвисал во время «Пинг всех».
     private static var memo: [String: Entry]?
 
+    /// Записать итог замера — и удачный, и провальный («Недоступен» с причиной),
+    /// чтобы после перезапуска строка показывала тот же статус.
     static func store(_ id: UUID, result: ProbeResult) {
-        guard result.ok else { return }
         var all = load()
         var entry = Entry()
         entry.ip = result.ip
         entry.country = result.country
         entry.countryCode = result.countryCode
         entry.millis = result.millis
+        entry.ok = result.ok
+        entry.error = result.ok ? nil : ((result.error?.isEmpty == false) ? result.error : "нет ответа")
         entry.at = Date()
         all[id.uuidString] = entry
         save(all)
@@ -57,11 +66,12 @@ enum ProbeCache {
     static func result(for id: UUID) -> ProbeResult? {
         guard let entry = entry(for: id) else { return nil }
         var result = ProbeResult()
-        result.ok = true
+        result.ok = entry.ok ?? true
         result.ip = entry.ip
         result.country = entry.country
         result.countryCode = entry.countryCode
         result.millis = entry.millis
+        result.error = entry.error
         return result
     }
 

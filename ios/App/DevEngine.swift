@@ -231,6 +231,8 @@ final class DevEngine: ObservableObject {
             bulk[index].result = failed
             bulk[index].failed = false
             bulk[index].note = reason
+            // Провал тоже в кэш: после перезапуска строка покажет тот же «Недоступен».
+            ProbeCache.store(profileID, result: failed)
             append("пинг: \(bulk[index].name) → \(ProbeResult.unavailable): \(reason)")
         }
         bulk[index].done = true
