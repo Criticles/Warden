@@ -1060,11 +1060,9 @@ struct ProfilesView: View {
         }
         if let row = map[profile.id] {
             if !row.done {
-                // Фаза Turnable: он ещё пингуется — на самый верх, остальные
-                // серверы (уже с пингом) сортируются по пингу.
-                if engine.seriesRunning {
-                    return DevEngine.needsTransport(profile) ? Int.min : Int.max
-                }
+                // Фаза Turnable: он ещё пингуется — не поднимаем наверх и не держим
+                // отдельно, просто в конец списка, пока не придёт результат.
+                if engine.seriesRunning { return Int.max }
                 // Одиночный пинг: пока идёт тест, строка держит прежнее место.
                 return placeAnchor[profile.id] ?? Int.max
             }
