@@ -270,13 +270,25 @@ enum Probe {
         max(max(1.5, timeout), transferLimit(window: timeout))
     }
 
-    /// Цель проверки передачи — Cloudflare speed: отдаёт ровно `bytes` байт.
-    /// Домен, а не IP-литерал: 32 КиБ с 1.1.1.1/8.8.8.8 не отдаёт ни один их путь.
-    /// Резолвится он DNS-сервером пробного входа (см. ConfigBuilder: resolve-правило
-    /// для `probe-<tag>` идёт через сам проверяемый сервер), поэтому мёртвый
-    /// выбранный сервер не мешает проверять кандидатов.
+    /// Цель проверки передачи по умолчанию — файл на Google CDN (Chrome .deb):
+    /// отдаёт любой кусок по Range (206, `Accept-Ranges: bytes`), без челленджей.
+    /// Раньше был зашит speed.cloudflare.com, но Cloudflare отдаёт его «под челленджем»
+    /// (403 «Just a moment…») через выходы WARP — Turnable краснел, хотя туннель жив.
+    /// Адрес меняется в настройках: «Пинг и скорость» → «Адрес проверки».
+    static let defaultProbeURL = "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"
+
+    /// Адрес проверки передачи из настроек; пусто — по умолчанию (Google CDN).
+    static var probeURLString: String {
+        let stored = (UserDefaults.standard.string(forKey: "prefs.probeURL") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return stored.isEmpty ? defaultProbeURL : stored
+    }
+
+    /// Цель проверки передачи. Кусок в `bytes` байт режется заголовком Range (dl.google.com
+    /// и подобные ему отдают 206 ровно столько, сколько просишь). Если в адресе есть
+    /// `{bytes}` — подставляем размер (для целей вроде speed.cloudflare.com/__down?bytes={bytes}).
     static func downloadURL(bytes: Int) -> URL? {
-        URL(string: "https://speed.cloudflare.com/__down?bytes=\(bytes)")
+        URL(string: probeURLString.replacingOccurrences(of: "{bytes}", with: String(bytes)))
     }
 
     /// Браузерный User-Agent для запросов пробы: Cloudflare speed отдаёт 403
@@ -284,10 +296,16 @@ enum Probe {
     /// а CFNetwork по умолчанию представляется «Warden/… CFNetwork/…».
     static let probeUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
-    /// Подписывает запрос пробы как браузерный: UA всегда, Referer — для speed-хоста.
+    /// Подписывает запрос пробы как браузерный: UA всегда, Referer — для цели проверки
+    /// (корень того же хоста). UA остался с тех пор, когда цель была на Cloudflare.
     static func probeHeaders(_ request: inout URLRequest, referer: Bool) {
         request.setValue(probeUserAgent, forHTTPHeaderField: "User-Agent")
-        if referer { request.setValue("https://speed.cloudflare.com/", forHTTPHeaderField: "Referer") }
+        guard referer, let url = request.url,
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+        parts.path = "/"
+        parts.query = nil
+        parts.fragment = nil
+        if let base = parts.url { request.setValue(base.absoluteString, forHTTPHeaderField: "Referer") }
     }
 
     /// Проверка передачи: скачать `bytes` байт через проверяемый сервер, затем
@@ -321,6 +339,9 @@ enum Probe {
                                  timeoutInterval: limit)
         // Без сжатия: иначе Cloudflare отдаст gzip и «32 КиБ» сожмутся в мелочь.
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        // Кусок ровно в `expected` байт: dl.google.com и подобные отдают 206 по Range;
+        // цель, которая Range игнорирует (200), всё равно обрывается на `expected` ниже.
+        request.setValue("bytes=0-\(expected - 1)", forHTTPHeaderField: "Range")
         probeHeaders(&request, referer: true)
         let clock = Date()
         var received = 0
@@ -330,7 +351,7 @@ enum Probe {
             guard let http = response as? HTTPURLResponse else {
                 return TransferResult(ok: false, millis: firstByte, expected: expected, error: "нет ответа")
             }
-            guard http.statusCode == 200 else {
+            guard http.statusCode == 200 || http.statusCode == 206 else {
                 return TransferResult(ok: false, millis: firstByte, expected: expected,
                                       error: "HTTP \(http.statusCode)")
             }
@@ -341,6 +362,8 @@ enum Probe {
             do {
                 for try await _ in stream {
                     received += 1
+                    // Цель без Range (200) пришлёт весь файл — дальше `expected` не читаем.
+                    if received >= expected { break }
                     if Date() > bodyDeadline {
                         slow = true
                         break
@@ -401,6 +424,7 @@ enum Probe {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
                                  timeoutInterval: limit)
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        request.setValue("bytes=0-\(bytes - 1)", forHTTPHeaderField: "Range")
         probeHeaders(&request, referer: true)
         let clock = Date()
         var step = ChannelStep(sizeKiB: sizeKiB)
@@ -413,7 +437,7 @@ enum Probe {
                 step.error = "нет ответа"
                 return step
             }
-            guard http.statusCode == 200 else {
+            guard http.statusCode == 200 || http.statusCode == 206 else {
                 step.millis = Int(Date().timeIntervalSince(clock) * 1000)
                 step.error = "HTTP \(http.statusCode)"
                 return step
@@ -421,6 +445,7 @@ enum Probe {
             do {
                 for try await _ in stream {
                     step.received += 1
+                    if step.received >= bytes { break }
                     let now = Date()
                     if now.timeIntervalSince(lastSample) >= 0.25 {
                         lastSample = now

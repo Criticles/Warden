@@ -318,6 +318,11 @@ final class Prefs: ObservableObject {
     @Published var probeTransferEnabled: Bool {
         didSet { defaults.set(probeTransferEnabled, forKey: "prefs.probeTransfer") }
     }
+    /// Адрес проверки передачей (кусок режется Range). Пусто — Google CDN по умолчанию
+    /// (`Probe.defaultProbeURL`); можно вписать свой, с `{bytes}` для подстановки размера.
+    @Published var probeURL: String {
+        didSet { defaults.set(probeURL, forKey: "prefs.probeURL") }
+    }
     /// Возвращаться на сервер выше по приоритету, когда текущий ниже и работает.
     @Published var preferHigherPriority: Bool {
         didSet { defaults.set(preferHigherPriority, forKey: "prefs.preferHigherPriority") }
@@ -350,6 +355,7 @@ final class Prefs: ObservableObject {
         probeTimeSec = defaults.object(forKey: "prefs.probeTimeSec") as? Int ?? 0
         channelPlan = defaults.string(forKey: "prefs.channelPlan") ?? ""
         probeTransferEnabled = defaults.object(forKey: "prefs.probeTransfer") as? Bool ?? true
+        probeURL = defaults.string(forKey: "prefs.probeURL") ?? ""
         preferHigherPriority = defaults.object(forKey: "prefs.preferHigherPriority") as? Bool ?? true
         xrayPreference = XrayPreference(rawValue: defaults.string(forKey: "prefs.xray") ?? "") ?? .xhttpAndReality
         sortOrder = SortOrder(rawValue: defaults.string(forKey: "prefs.sort") ?? "") ?? .name

@@ -69,6 +69,8 @@ struct PingSettingsView: View {
 
     private var addressesSection: some View {
         Section {
+            urlField(title: "Адрес проверки", text: $prefs.probeURL,
+                     placeholder: Probe.defaultProbeURL)
             urlField(title: "Адрес для пинга", text: $prefs.pingTarget,
                      placeholder: "https://1.1.1.1/cdn-cgi/trace")
             urlField(title: "Скачивание", text: $prefs.speedURL,
@@ -85,7 +87,7 @@ struct PingSettingsView: View {
         } header: {
             Text("Адреса")
         } footer: {
-            Text("Адрес, по которому меряется задержка; с него же берутся выходной IP и страна. «Скачивание» и «Отправка» — для теста скорости.")
+            Text("«Адрес проверки» — откуда скачивается «Объём проверки» куском в этот объём (заголовок Range, ответ 200 или 206). Пусто — Google CDN: dl.google.com, Chrome .deb, отдаёт ровно сколько просишь и без челленджей. Раньше был speed.cloudflare.com, но Cloudflare отдаёт его под проверкой «Just a moment…» (403) через выходы WARP — смените адрес, если новая цель начнёт так же отвечать; в адрес можно вставить {bytes} — подставится размер куска. «Адрес для пинга» — по нему меряется задержка, с него же берутся выходной IP и страна. «Скачивание» и «Отправка» — для теста скорости.")
         }
     }
 
