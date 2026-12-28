@@ -301,13 +301,10 @@ struct ProfilesView: View {
 
     var body: some View {
         NavigationView {
-            // Всё, что выше списка серверов (соединение, быстрый сервер, папки и
-            // шапка списка), — закреплённая шапка ВНЕ списка: её фон идёт на всю
-            // ширину и до самого верха, прокручиваются только строки серверов.
-            VStack(spacing: 0) {
-                pinnedHeader
-                serverList
-            }
+            // Шапка снова внутри списка (заголовок секции): экран листается целиком,
+            // строки уходят под шапку. Поля списка у заголовка снимает listRowInsets —
+            // иначе фон шапки рисовался «квадратом» с полосами по краям.
+            serverList
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .onReceive(NotificationCenter.default.publisher(for: .throneOpenGroups)) { _ in
                 sheet = .subscriptions
@@ -728,13 +725,21 @@ struct ProfilesView: View {
         let list = visible
         let size = nameFontSize
         return List {
-            if list.isEmpty {
-                Text(emptyText)
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
-            ForEach(list) { profile in
-                row(profile, map: map, size: size)
+            Section {
+                if list.isEmpty {
+                    Text(emptyText)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+                ForEach(list) { profile in
+                    row(profile, map: map, size: size)
+                }
+            } header: {
+                // Шапка — заголовок секции: List закрепляет её сверху, а строки идут
+                // под ней (листается весь экран). listRowInsets снимает поля списка
+                // у заголовка — фон шапки от края до края, без полос по бокам.
+                pinnedHeader
+                    .listRowInsets(EdgeInsets())
             }
         }
         .listStyle(.plain)
