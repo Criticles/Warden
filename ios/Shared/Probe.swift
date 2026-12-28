@@ -138,11 +138,15 @@ enum Probe {
         return result
     }
 
-    /// Облегчённая проба: Wi-Fi/кабель и массовый «Пинг всех» — только trace
-    /// `1.1.1.1/cdn-cgi/trace` (IP, страна, пинг), один запрос без пакетов трафика.
+    /// Облегчённая проба: Wi-Fi/кабель и массовый «Пинг всех» — trace
+    /// `1.1.1.1/cdn-cgi/trace` (IP, страна, пинг), без пакетов трафика.
+    /// Два запроса по одному keep-alive-соединению, в пинг — минимум из двух:
+    /// первый прогревает TLS (и хендшейк эндпоинта), второй даёт тёплый RTT.
+    /// Раньше это делала Google-проба; без неё в цифру попадал холодный TLS,
+    /// и пинг выходил в 4–5 раз больше, чем у Throne.
     static func viaProxyQuick(port: Int, addressOnly: Bool, timeout: TimeInterval) async -> ProbeResult {
         let deadline = Date().addingTimeInterval(max(1.5, timeout))
-        guard let result = await trace(port: port, timeout: remaining(deadline)) else {
+        guard let result = await trace(port: port, timeout: remaining(deadline), warm: true) else {
             return ProbeResult(ok: false, error: "нет ответа")
         }
         return result
@@ -161,36 +165,52 @@ enum Probe {
 
     // MARK: - Cloudflare trace
 
-    private static func trace(port: Int, timeout: TimeInterval) async -> ProbeResult? {
+    /// `warm` — сделать второй запрос по тому же (keep-alive) соединению и взять
+    /// минимум из двух: первый прогревает TLS (и хендшейк эндпоинта), второй даёт
+    /// тёплый отклик. Так раньше работала Google-проба; без неё в пинг попадал
+    /// холодный TLS, и цифры выходили в 4–5 раз больше, чем у Throne.
+    private static func trace(port: Int, timeout: TimeInterval, warm: Bool = false) async -> ProbeResult? {
         guard let url = target(addressOnly: true) else { return nil }
+        let total = max(1.5, timeout)
+        let deadline = Date().addingTimeInterval(total)
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = timeout
-        configuration.timeoutIntervalForResource = timeout
+        configuration.timeoutIntervalForRequest = total
+        configuration.timeoutIntervalForResource = total
         configuration.connectionProxyDictionary = proxySettings(port: port)
         let session = URLSession(configuration: configuration)
         // Без invalidate сессия и её соединение с локальным входом жили до выгрузки процесса:
         // на мёртвых серверах такие пробы шли серией и копили память и дескрипторы расширения.
         defer { session.invalidateAndCancel() }
-        let clock = Date()
-        do {
-            let (data, response) = try await session.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200,
-                  let text = String(data: data, encoding: .utf8)
-            else { return nil }
+        var geo: ProbeResult?
+        var best: Int?
+        for _ in 0..<(warm ? 2 : 1) {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0.6 else { break }
+            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                     timeoutInterval: left)
+            let clock = Date()
+            guard let (data, response) = try? await session.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let text = String(data: data, encoding: .utf8) else { break }
             var fields: [String: String] = [:]
             for line in text.split(separator: "\n") {
                 let parts = line.split(separator: "=", maxSplits: 1)
                 if parts.count == 2 { fields[String(parts[0])] = String(parts[1]) }
             }
-            guard let ip = fields["ip"], !ip.isEmpty else { return nil }
+            guard let ip = fields["ip"], !ip.isEmpty else { break }
             let code = fields["loc"]
-            return ProbeResult(ok: true, ip: ip,
-                               country: countryName(code: code, fallback: nil),
-                               countryCode: code,
-                               millis: Int(Date().timeIntervalSince(clock) * 1000))
-        } catch {
-            return nil
+            let millis = Int(Date().timeIntervalSince(clock) * 1000)
+            if geo == nil {
+                geo = ProbeResult(ok: true, ip: ip,
+                                  country: countryName(code: code, fallback: nil),
+                                  countryCode: code,
+                                  millis: millis)
+            }
+            best = min(best ?? millis, millis)
         }
+        guard var result = geo else { return nil }
+        if let best = best { result.millis = best }
+        return result
     }
 
     // MARK: - Проверка передачи: «Объём проверки» (64 КиБ) через сервер
