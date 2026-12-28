@@ -193,6 +193,13 @@ struct SettingsView: View {
         return String(seconds) + " с · " + parallel
     }
 
+    private var channelSummary: String {
+        let stored = DevEngine.parseChannelPlan(prefs.channelPlan)
+        let rungs = stored.isEmpty ? DevEngine.parseChannelPlan(DevEngine.defaultChannelPlan) : stored
+        guard let first = rungs.first?.kib, let last = rungs.last?.kib else { return "—" }
+        return rungs.count == 1 ? String(first) + " КиБ" : String(first) + "–" + String(last) + " КиБ"
+    }
+
     /// Считаем только протоколы из списка: `custom` — внутренняя обёртка, а цепочки
     /// и Turnable из подписки не приходят. Из-за них счётчик раньше читался как «15 из 12».
     private var protocolsSummary: String {
@@ -211,6 +218,13 @@ struct SettingsView: View {
                 SettingsValueRow(icon: "waveform.path.ecg",
                                  title: "Пинг и скорость",
                                  value: pingSummary)
+            }
+            NavigationLink {
+                ChannelTestView()
+            } label: {
+                SettingsValueRow(icon: "chart.xyaxis.line",
+                                 title: "Замер канала",
+                                 value: channelSummary)
             }
             Toggle("Переключаться при обрыве", isOn: $prefs.autoFailover)
             Toggle("Возвращаться на сервер выше по приоритету", isOn: $prefs.preferHigherPriority)
