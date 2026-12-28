@@ -204,8 +204,10 @@ enum Probe {
         for _ in 0..<(warm ? 2 : 1) {
             let left = deadline.timeIntervalSinceNow
             guard left > 0.6 else { break }
-            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
                                      timeoutInterval: left)
+            // Тот же браузерный UA, что и у speed-запроса: единый почерк пробы.
+            probeHeaders(&request, referer: false)
             let clock = Date()
             guard let (data, response) = try? await session.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200,
@@ -277,6 +279,17 @@ enum Probe {
         URL(string: "https://speed.cloudflare.com/__down?bytes=\(bytes)")
     }
 
+    /// Браузерный User-Agent для запросов пробы: Cloudflare speed отдаёт 403
+    /// не-браузерным UA на больших ответах (известный случай в cloudflare/speedtest),
+    /// а CFNetwork по умолчанию представляется «Warden/… CFNetwork/…».
+    static let probeUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+    /// Подписывает запрос пробы как браузерный: UA всегда, Referer — для speed-хоста.
+    static func probeHeaders(_ request: inout URLRequest, referer: Bool) {
+        request.setValue(probeUserAgent, forHTTPHeaderField: "User-Agent")
+        if referer { request.setValue("https://speed.cloudflare.com/", forHTTPHeaderField: "Referer") }
+    }
+
     /// Проверка передачи: скачать `bytes` байт через проверяемый сервер, затем
     /// коротким HEAD по тому же (keep-alive) соединению измерить отклик — это и есть
     /// «пинг»: время скачивания в него не входит, оно зависит от размера проверки.
@@ -308,6 +321,7 @@ enum Probe {
                                  timeoutInterval: limit)
         // Без сжатия: иначе Cloudflare отдаст gzip и «32 КиБ» сожмутся в мелочь.
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        probeHeaders(&request, referer: true)
         let clock = Date()
         var received = 0
         do {
@@ -349,6 +363,7 @@ enum Probe {
             var head = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
                                   timeoutInterval: max(1.0, deadline.timeIntervalSinceNow))
             head.httpMethod = "HEAD"
+            probeHeaders(&head, referer: true)
             let pingClock = Date()
             if let (_, headResponse) = try? await session.data(for: head),
                let code = (headResponse as? HTTPURLResponse)?.statusCode, (200..<400).contains(code) {
@@ -386,6 +401,7 @@ enum Probe {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
                                  timeoutInterval: limit)
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        probeHeaders(&request, referer: true)
         let clock = Date()
         var step = ChannelStep(sizeKiB: sizeKiB)
         var lastSample = clock
