@@ -394,8 +394,10 @@ struct ProfilesView: View {
                 Spacer(minLength: 0)
                 // Кнопка питания не блокируется на время «Пинга всех»: нажатие
                 // останавливает замер (см. toggle), а не переключает VPN.
+                // Во время пинга/замера скорости на кнопке крутится индикатор —
+                // видно, что замер идёт; нажатие его и прекращает, VPN не трогая.
                 PowerButton(on: engine.running || tunnel.isActive,
-                            busy: tunnel.isConnecting) {
+                            busy: engine.bulkRunning || engine.speedRunning != nil || tunnel.isConnecting) {
                     Task { await toggle() }
                 }
             }
