@@ -528,7 +528,7 @@ struct ProfilesView: View {
                 .buttonStyle(.plain)
             }
             .padding(.vertical, 2)
-            .padding(.horizontal, 2)
+            .padding(.horizontal, 16)
         }
         .padding(.vertical, 2)
     }
@@ -577,8 +577,16 @@ struct ProfilesView: View {
             // серверов — всё, что выше них, остаётся на месте.
             VStack(alignment: .leading, spacing: 0) {
                 connectionBlock
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                Divider().padding(.leading, 16)
                 fastestBlock
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                // Вокруг папок — без разделителей: только отступ, сверху чуть больше.
                 folderBlock
+                    .padding(.top, 18)
+                    .padding(.bottom, 14)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         // Заголовок папки тоже переносится, если не влезает в строку.
@@ -631,9 +639,14 @@ struct ProfilesView: View {
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
-                .padding(.top, 4)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
             }
+            // Заголовок секции идёт с боковыми отступами списка (16 pt) и своим
+            // вертикальным полем: компенсируем их, чтобы фон был на всю ширину
+            // и строки не просвечивали по краям при прокрутке.
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, -16)
             .background(Color(uiColor: .systemBackground))
         }
     }
