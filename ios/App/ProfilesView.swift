@@ -1090,17 +1090,21 @@ struct ProfilesView: View {
 
     // MARK: - Действия
 
+    /// Место провалившегося замера в списке: после всех, у кого пинг есть,
+    /// но до тех, что ещё пингуются (у них Int.max — самый низ).
+    private static let unavailableRank = 1_000_000_000
+
     private func ping(_ profile: Profile, _ map: [UUID: DevEngine.BulkRow]) -> Int {
         if let row = map[profile.id] {
             if !row.done {
-                // «Пинг всех»: сортируем сразу по приходящим результатам,
-                // недомеренные строки — в конец, ничего не ждём.
+                // «Пинг всех»: сортируем сразу по приходящим результатам;
+                // те, что ещё пингуются, — в самом низу, ниже «Недоступен».
                 if engine.seriesRunning { return Int.max }
                 // Одиночный пинг: пока идёт тест, строка держит прежнее место.
                 return placeAnchor[profile.id] ?? Int.max
             }
-            if row.failed { return Int.max }
-            return row.result?.millis ?? Int.max
+            if row.failed { return Self.unavailableRank }
+            return row.result?.millis ?? Self.unavailableRank
         }
         return Int.max
     }
