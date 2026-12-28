@@ -38,8 +38,9 @@ struct ChannelTestView: View {
                     HStack(spacing: 6) {
                         TextField("КиБ", value: $rung.kib, formatter: Self.intFormat)
                             .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
                             .font(.system(.subheadline, design: .monospaced))
-                            .frame(width: 72)
+                            .frame(width: 56)
                         Text("КиБ").font(.caption).foregroundColor(.secondary)
                         Spacer(minLength: 8)
                         TextField("с", value: $rung.seconds, formatter: Self.intFormat)
@@ -74,7 +75,19 @@ struct ChannelTestView: View {
             if !engine.channel.isEmpty {
                 Section("Результаты") {
                     ForEach(engine.channel) { row in
-                        ChannelRowView(row: row)
+                        HStack(alignment: .top, spacing: 8) {
+                            ChannelRowView(row: row)
+                            // Перетест одного сервера: лестница заново только для него.
+                            Button {
+                                retest(row)
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.subheadline.weight(.medium))
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(engine.channelRunning)
+                            .accessibilityLabel("Перетестировать " + row.name)
+                        }
                     }
                 }
             }
@@ -105,6 +118,11 @@ struct ChannelTestView: View {
         .sheet(item: $exportItem) { item in
             ShareSheet(items: [item.url])
         }
+    }
+
+    private func retest(_ row: DevEngine.ChannelRow) {
+        guard let profile = store.profiles.first(where: { $0.id == row.id }) else { return }
+        engine.retestChannel(profile: profile)
     }
 
     private func exportCSV() {

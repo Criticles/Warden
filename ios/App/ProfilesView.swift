@@ -1,10 +1,59 @@
 import SwiftUI
+import UIKit
 
-/// Смещение верха списка серверов в его собственных координатах: 0 — наверху,
-/// отрицательное — прокручено вниз. По нему сворачивается закреплённая шапка.
-private struct ScrollOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+/// Доносит вертикальную прокрутку списка до SwiftUI. List — это UICollectionView,
+/// то есть UIScrollView: подписываемся на его contentOffset через KVO. Прежний
+/// способ с GeometryReader-строкой внутри списка не работал на iOS 15 — свёртка
+/// шапки не срабатывала никогда.
+private struct ScrollOffsetObserver: UIViewRepresentable {
+    let onChange: (CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: .zero)
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        context.coordinator.attach(to: view)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.onChange = onChange
+        context.coordinator.attach(to: uiView)
+    }
+
+    final class Coordinator: NSObject {
+        var onChange: (CGFloat) -> Void
+        private weak var scrollView: UIScrollView?
+        private var observation: NSKeyValueObservation?
+
+        init(onChange: @escaping (CGFloat) -> Void) { self.onChange = onChange }
+
+        func attach(to view: UIView) {
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, let found = view.enclosingScrollView() else { return }
+                guard self.scrollView !== found else { return }
+                self.scrollView = found
+                self.observation = found.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
+                    let y = scroll.contentOffset.y
+                    DispatchQueue.main.async { self?.onChange(y) }
+                }
+            }
+        }
+    }
+}
+
+private extension UIView {
+    /// Ближайший объемлющий UIScrollView (у List это UICollectionView).
+    func enclosingScrollView() -> UIScrollView? {
+        var current: UIView? = superview
+        while let view = current {
+            if let scroll = view as? UIScrollView { return scroll }
+            current = view.superview
+        }
+        return nil
+    }
 }
 
 /// Главный экран: подключение, быстрый сервер, папки и список серверов.
@@ -30,6 +79,11 @@ struct ProfilesView: View {
     /// Список прокручен вниз: шапка свернулась до карточки соединения и кнопки
     /// «Подключиться к быстрому» включительно.
     @State private var headerCollapsed = false
+    /// Content offset списка, когда он был наверху (отсчёт сворачивания шапки).
+    @State private var scrollBaseline: CGFloat?
+    /// Порядок строк, замороженный на время одиночного пинга: пока результата нет,
+    /// список по пингу не пересортировывается — строка, которую меряем, стоит на месте.
+    @State private var frozenOrder: [UUID]?
     /// Один лист на экран: iOS 15 держит только последний `.sheet` из цепочки, остальные
     /// молча не открываются.
     private enum Sheet: Identifiable {
@@ -140,7 +194,15 @@ struct ProfilesView: View {
         case .ping:
             // Автосортировка: строка в замере держит прежнее место (кружок вместо
             // числа), результат пришёл — встаёт на своё место по новому пингу.
-            ordered.sort { ping($0, map) < ping($1, map) }
+            // На время одиночного пинга порядок заморожен: строка, которую меряем,
+            // не переезжает, пока не придёт результат.
+            if let frozen = frozenOrder, !frozen.isEmpty {
+                ordered.sort {
+                    (frozen.firstIndex(of: $0.id) ?? Int.max) < (frozen.firstIndex(of: $1.id) ?? Int.max)
+                }
+            } else {
+                ordered.sort { ping($0, map) < ping($1, map) }
+            }
         case .country:
             ordered.sort { country($0, map) < country($1, map) }
         }
@@ -269,6 +331,11 @@ struct ProfilesView: View {
             }
             .onChange(of: prefs.sortOrder) { _ in
                 placeAnchor = [:]
+            }
+            // Серия или одиночный пинг закончились — снимаем заморозку порядка,
+            // список пересобирается по свежим пингам.
+            .onChange(of: engine.bulkRunning) { running in
+                if !running { frozenOrder = nil }
             }
             .searchable(text: $query, prompt: "Сервер или протокол")
             .toolbar { toolbarContent }
@@ -491,20 +558,18 @@ struct ProfilesView: View {
                     }
                     .buttonStyle(.plain)
 
-                    // При прокрутке шапка сворачивается до самой кнопки — подпись
-                    // быстрого сервера и всё ниже уже не показываем.
-                    if !headerCollapsed {
-                        HStack(spacing: 6) {
-                            Text(fastest.name).font(.caption.weight(.medium)).lineLimit(1)
-                            ProtocolBadge(text: fastest.badge ?? fastest.kind.title)
-                        }
-                        HStack(spacing: 6) {
-                            Text(Probe.countryName(code: result.countryCode, fallback: result.country) ?? "—")
-                                .font(.caption2)
-                            Text((result.millis.map { String($0) + " мс" } ?? ""))
-                                .font(.caption2.weight(.medium))
-                                .foregroundColor(Theme.pingColor(result.millis))
-                        }
+                    // Подпись быстрого сервера (имя, страна, пинг) видна и в свёрнутой
+                    // шапке: при прокрутке остаются карточка, кнопка и этот сервер.
+                    HStack(spacing: 6) {
+                        Text(fastest.name).font(.caption.weight(.medium)).lineLimit(1)
+                        ProtocolBadge(text: fastest.badge ?? fastest.kind.title)
+                    }
+                    HStack(spacing: 6) {
+                        Text(Probe.countryName(code: result.countryCode, fallback: result.country) ?? "—")
+                            .font(.caption2)
+                        Text((result.millis.map { String($0) + " мс" } ?? ""))
+                            .font(.caption2.weight(.medium))
+                            .foregroundColor(Theme.pingColor(result.millis))
                     }
                 }
                 .padding(.vertical, 2)
@@ -663,17 +728,6 @@ struct ProfilesView: View {
         let list = visible
         let size = nameFontSize
         return List {
-            // Невидимая строка-«датчик»: её minY в координатах списка и есть величина
-            // прокрутки (0 — верх, отрицательная — прокручено вниз).
-            GeometryReader { geo in
-                Color.clear
-                    .preference(key: ScrollOffsetKey.self,
-                                value: geo.frame(in: .named("serverList")).minY)
-            }
-            .frame(height: 0)
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
             if list.isEmpty {
                 Text(emptyText)
                     .font(.footnote)
@@ -685,11 +739,13 @@ struct ProfilesView: View {
         }
         .listStyle(.plain)
         .background(Color(uiColor: .systemBackground))
-        .coordinateSpace(name: "serverList")
-        .onPreferenceChange(ScrollOffsetKey.self) { y in
-            let collapsed = y < -24
+        // Прокрутку ловим у самого UIScrollView списка (KVO по contentOffset):
+        // по ней закреплённая шапка сворачивается до кнопки «Подключиться к быстрому».
+        .background(ScrollOffsetObserver { y in
+            if scrollBaseline == nil { scrollBaseline = y }
+            let collapsed = y - (scrollBaseline ?? y) > 24
             if collapsed != headerCollapsed { headerCollapsed = collapsed }
-        }
+        })
     }
 
     private func row(_ profile: Profile, map: [UUID: DevEngine.BulkRow], size: CGFloat) -> some View {
@@ -1275,6 +1331,7 @@ struct ProfilesView: View {
     private func tunnelPing(_ profile: Profile) async {
         // Пока идёт замер, строка держит прежнее место в сортировке по пингу.
         rememberPlace(profile)
+        freezeOrderForSinglePing()
         await engine.checkOne(profile: profile)
     }
 
@@ -1285,7 +1342,15 @@ struct ProfilesView: View {
             return
         }
         rememberPlace(profile)
+        freezeOrderForSinglePing()
         engine.runCheck(profile: profile)
+    }
+
+    /// Одиночный пинг: пока результата нет, порядок списка (при сортировке по пингу)
+    /// не пересобирается — строка, которую меряем, остаётся на своём месте.
+    private func freezeOrderForSinglePing() {
+        guard prefs.sortOrder == .ping, frozenOrder == nil else { return }
+        frozenOrder = visible.map { $0.id }
     }
 
     /// Тап по серверу: выбираем его, а если VPN уже поднят — сразу переключаем выход.

@@ -730,21 +730,45 @@ final class DevEngine: ObservableObject {
 
     /// По очереди все серверы, каждый — лестница объёмов через свой пробный вход.
     /// Как одиночный пинг: своё ядро, привязка к физсети, VPN можно не выключать.
-    private func channelTest(profiles: [Profile]) async {
+    /// Перетест одной строки «Замера канала» (кнопка у сервера): лестница заново
+    /// только для него, остальные строки остаются как были.
+    func retestChannel(profile: Profile) {
+        guard !channelRunning else { return }
+        cancelRequested = false
+        measurementTask?.cancel()
+        measurementTask = Task { [weak self] in
+            await self?.channelTest(profiles: [profile], retest: true)
+        }
+    }
+
+    private func channelTest(profiles: [Profile], retest: Bool = false) async {
         channelRunning = true
-        channel = profiles.map { ChannelRow(id: $0.id, name: $0.name, badge: $0.kind.title) }
+        if retest {
+            // Только эту строку — заново; остальные результаты не трогаем.
+            for profile in profiles {
+                if let existing = channel.firstIndex(where: { $0.id == profile.id }) {
+                    channel[existing] = ChannelRow(id: profile.id, name: profile.name, badge: profile.kind.title)
+                } else {
+                    channel.append(ChannelRow(id: profile.id, name: profile.name, badge: profile.kind.title))
+                }
+            }
+        } else {
+            channel = profiles.map { ChannelRow(id: $0.id, name: $0.name, badge: $0.kind.title) }
+        }
         append("канал: старт, серверов \(profiles.count), лестница \(Self.channelLadder.map { String($0.kib) }.joined(separator: "/")) КиБ")
         for (index, profile) in profiles.enumerated() {
             if cancelRequested || Task.isCancelled { break }
-            channel[index].note = "идёт…"
+            // Строку ищем по id: при перетесте порядок channel не совпадает с profiles.
+            guard let row = channel.firstIndex(where: { $0.id == profile.id }) else { continue }
+            channel[row].note = "идёт…"
             // Проба не нуждается в маршрутизации — как одиночный пинг.
             routePlan = nil
             routeQuickPlan = nil
             routeRuleSetPaths = [:]
             start(profile: profile, probing: true)
             guard await waitListening() else {
-                channel[index].note = lastError ?? "ядро не слушает"
-                channel[index].done = true
+                channel[row].note = lastError ?? "ядро не слушает"
+                channel[row].done = true
                 stop()
                 continue
             }
@@ -753,8 +777,8 @@ final class DevEngine: ObservableObject {
                 if ready {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                 } else {
-                    channel[index].note = "Turnable не поднялся"
-                    channel[index].done = true
+                    channel[row].note = "Turnable не поднялся"
+                    channel[row].done = true
                     stop()
                     continue
                 }
@@ -764,20 +788,20 @@ final class DevEngine: ObservableObject {
                 let size = rung.kib
                 let step = await Probe.channelStep(port: probePort, timeout: TimeInterval(rung.seconds),
                                                    bytes: size * 1024)
-                channel[index].steps.append(step)
+                channel[row].steps.append(step)
                 let ms = step.millis ?? 0
                 let secs = Double(ms) / 1000
                 let kbps = ms > 0 ? step.received * 1000 / ms / 1024 : 0
                 if step.ok {
                     append("канал: \(profile.name) — \(size) КиБ за \(String(format: "%.2f", secs)) с, \(kbps) КиБ/с")
                 } else {
-                    channel[index].brokenAt = size
+                    channel[row].brokenAt = size
                     append("канал: \(profile.name) — \(size) КиБ: \(step.error ?? "нет ответа") (дошло \(step.received) Б за \(String(format: "%.2f", secs)) с)")
                     break
                 }
             }
-            channel[index].note = nil
-            channel[index].done = true
+            channel[row].note = nil
+            channel[row].done = true
             stop()
             try? await Task.sleep(nanoseconds: 100_000_000)
             if index < profiles.count - 1 && !cancelRequested && !Task.isCancelled {
@@ -787,7 +811,8 @@ final class DevEngine: ObservableObject {
         append("канал: готово")
         channelRunning = false
         if cancelRequested || Task.isCancelled { return }
-        saveChannelHistory()
+        // Перетест одной строки в историю не пишем: это не новый прогон.
+        if !retest { saveChannelHistory() }
     }
 
     private static var channelHistoryFile: URL? {
