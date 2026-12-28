@@ -1,5 +1,12 @@
 import SwiftUI
 
+/// Смещение верха списка серверов в его собственных координатах: 0 — наверху,
+/// отрицательное — прокручено вниз. По нему сворачивается закреплённая шапка.
+private struct ScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 /// Главный экран: подключение, быстрый сервер, папки и список серверов.
 struct ProfilesView: View {
     @EnvironmentObject private var store: ProfileStore
@@ -20,6 +27,9 @@ struct ProfilesView: View {
     /// в тесте, она держится по якорю (кружок вместо числа, не прыгает вниз);
     /// результат пришёл — сортируется по новому пингу.
     @State private var placeAnchor: [UUID: Int] = [:]
+    /// Список прокручен вниз: шапка свернулась до карточки соединения и кнопки
+    /// «Подключиться к быстрому» включительно.
+    @State private var headerCollapsed = false
     /// Один лист на экран: iOS 15 держит только последний `.sheet` из цепочки, остальные
     /// молча не открываются.
     private enum Sheet: Identifiable {
@@ -481,20 +491,24 @@ struct ProfilesView: View {
                     }
                     .buttonStyle(.plain)
 
-                    HStack(spacing: 6) {
-                        Text(fastest.name).font(.caption.weight(.medium)).lineLimit(1)
-                        ProtocolBadge(text: fastest.badge ?? fastest.kind.title)
-                    }
-                    HStack(spacing: 6) {
-                        Text(Probe.countryName(code: result.countryCode, fallback: result.country) ?? "—")
-                            .font(.caption2)
-                        Text((result.millis.map { String($0) + " мс" } ?? ""))
-                            .font(.caption2.weight(.medium))
-                            .foregroundColor(Theme.pingColor(result.millis))
+                    // При прокрутке шапка сворачивается до самой кнопки — подпись
+                    // быстрого сервера и всё ниже уже не показываем.
+                    if !headerCollapsed {
+                        HStack(spacing: 6) {
+                            Text(fastest.name).font(.caption.weight(.medium)).lineLimit(1)
+                            ProtocolBadge(text: fastest.badge ?? fastest.kind.title)
+                        }
+                        HStack(spacing: 6) {
+                            Text(Probe.countryName(code: result.countryCode, fallback: result.country) ?? "—")
+                                .font(.caption2)
+                            Text((result.millis.map { String($0) + " мс" } ?? ""))
+                                .font(.caption2.weight(.medium))
+                                .foregroundColor(Theme.pingColor(result.millis))
+                        }
                     }
                 }
                 .padding(.vertical, 2)
-            } else {
+            } else if !headerCollapsed {
                 Text("быстрый сервер появится после проверки — нажмите «Пинг всех»")
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -573,6 +587,9 @@ struct ProfilesView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                 // Вокруг папок — без разделителей: только отступ, сверху чуть больше.
+                // При прокрутке всё, что ниже кнопки «Подключиться к быстрому»
+                // (подпись, папки, шапка списка), убирается — шапка ниже.
+                if !headerCollapsed {
                 folderBlock
                     .padding(.top, 18)
                     .padding(.bottom, 14)
@@ -630,9 +647,11 @@ struct ProfilesView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: .systemBackground))
+            .animation(.easeInOut(duration: 0.15), value: headerCollapsed)
     }
 
     /// Строки серверов — единственное, что прокручивается.
@@ -644,6 +663,17 @@ struct ProfilesView: View {
         let list = visible
         let size = nameFontSize
         return List {
+            // Невидимая строка-«датчик»: её minY в координатах списка и есть величина
+            // прокрутки (0 — верх, отрицательная — прокручено вниз).
+            GeometryReader { geo in
+                Color.clear
+                    .preference(key: ScrollOffsetKey.self,
+                                value: geo.frame(in: .named("serverList")).minY)
+            }
+            .frame(height: 0)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
             if list.isEmpty {
                 Text(emptyText)
                     .font(.footnote)
@@ -655,6 +685,11 @@ struct ProfilesView: View {
         }
         .listStyle(.plain)
         .background(Color(uiColor: .systemBackground))
+        .coordinateSpace(name: "serverList")
+        .onPreferenceChange(ScrollOffsetKey.self) { y in
+            let collapsed = y < -24
+            if collapsed != headerCollapsed { headerCollapsed = collapsed }
+        }
     }
 
     private func row(_ profile: Profile, map: [UUID: DevEngine.BulkRow], size: CGFloat) -> some View {
