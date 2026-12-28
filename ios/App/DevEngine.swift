@@ -627,6 +627,10 @@ final class DevEngine: ObservableObject {
     /// Идёт именно «Пинг всех» (серия), а не одиночный замер: список сортируется
     /// сразу по приходящим результатам, а ещё не проверенные строки уходят в конец.
     @Published private(set) var seriesRunning = false
+    /// Серия дошла до Turnable: все остальные уже пропингованы, идут долгие
+    /// последовательные проверки транспорта. С этого момента список сортируется:
+    /// Turnable, который ещё пингуется, — на самый верх, остальные — по пингу.
+    @Published private(set) var transportPhase = false
 
     /// Профили, задержку которых можно спросить прямо в живом конфиге: у каждого свой пробный
     /// вход, а route.rules ссылается и на outbound, и на endpoint — то есть WireGuard тоже.
@@ -648,10 +652,11 @@ final class DevEngine: ObservableObject {
         guard !bulkRunning, !profiles.isEmpty else { return }
         bulkRunning = true
         seriesRunning = true
+        transportPhase = false
         probing = true
         quickSeries = true
         cancelRequested = false
-        defer { bulkRunning = false; seriesRunning = false; probing = false; quickSeries = false }
+        defer { bulkRunning = false; seriesRunning = false; transportPhase = false; probing = false; quickSeries = false }
         // Прошлые результаты сохраняем: на время серии строка показывает кружок,
         // а если замер не удался/прервался — старое значение не теряется.
         let old = bulk
@@ -687,6 +692,9 @@ final class DevEngine: ObservableObject {
 
         await checkSequential(plain)
         await checkSequential(xray)
+        // Все, кроме Turnable, пропингованы: дальше идут долгие проверки транспорта,
+        // и список сортируется — незавершённый Turnable наверху, остальные по пингу.
+        transportPhase = true
         await checkSequential(turnable, limitTransport: true)
         append("проверка всех серверов завершена")
     }

@@ -229,10 +229,10 @@ struct ProfilesView: View {
 
     var body: some View {
         NavigationView {
+            // Всё, что выше списка серверов (соединение, быстрый сервер, папки и шапка
+            // списка), — закреплённая шапка единственной секции: она остаётся на месте,
+            // прокручиваются только сами строки серверов.
             List {
-                connectionSection
-                fastestSection
-                folderSection
                 serverSection
             }
             .listStyle(.plain)
@@ -362,8 +362,10 @@ struct ProfilesView: View {
 
     // MARK: - Подключение
 
-    private var connectionSection: some View {
-        Section {
+    /// Карточка соединения: имя, протокол, строка состояния, трафик и кнопка питания.
+    /// Часть закреплённой шапки списка, поэтому не Section, а обычный блок.
+    private var connectionBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 14) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(store.selected?.name ?? "Не подключено")
@@ -390,11 +392,12 @@ struct ProfilesView: View {
                         .foregroundColor(.secondary)
                 }
                 Spacer(minLength: 0)
+                // Кнопка питания не блокируется на время «Пинга всех»: нажатие
+                // останавливает замер (см. toggle), а не переключает VPN.
                 PowerButton(on: engine.running || tunnel.isActive,
-                            busy: engine.bulkRunning || tunnel.isConnecting) {
+                            busy: tunnel.isConnecting) {
                     Task { await toggle() }
                 }
-                .disabled(engine.bulkRunning)
             }
             .padding(.vertical, 6)
 
@@ -455,8 +458,8 @@ struct ProfilesView: View {
 
     // MARK: - Быстрый сервер
 
-    private var fastestSection: some View {
-        Section {
+    private var fastestBlock: some View {
+        VStack(alignment: .leading, spacing: 7) {
             if let fastest, let result = rowsByID[fastest.id]?.result, result.ok {
                 VStack(alignment: .leading, spacing: 7) {
                     Button {
@@ -498,40 +501,36 @@ struct ProfilesView: View {
 
     // MARK: - Папки и кнопки
 
-    private var folderSection: some View {
-        Section {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    FolderChip(title: "Все", count: store.profiles.count, selected: folderID == nil) {
-                        folderID = nil
-                    }
-                    ForEach(store.folders) { item in
-                        FolderChip(title: item.name,
-                                   count: store.count(in: item.id),
-                                   selected: folderID == item.id) {
-                            folderID = item.id
-                        }
-                    }
-                    Button {
-                        folderName = ""
-                        sheet = .newFolder
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(Theme.accent)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(Color(uiColor: .tertiarySystemFill)))
-                    }
-                    .buttonStyle(.plain)
+    private var folderBlock: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                FolderChip(title: "Все", count: store.profiles.count, selected: folderID == nil) {
+                    folderID = nil
                 }
-                .padding(.vertical, 2)
-                .padding(.horizontal, 2)
+                ForEach(store.folders) { item in
+                    FolderChip(title: item.name,
+                               count: store.count(in: item.id),
+                               selected: folderID == item.id) {
+                        folderID = item.id
+                    }
+                }
+                Button {
+                    folderName = ""
+                    sheet = .newFolder
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Theme.accent)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(Color(uiColor: .tertiarySystemFill)))
+                }
+                .buttonStyle(.plain)
             }
-            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+            .padding(.vertical, 2)
+            .padding(.horizontal, 2)
         }
+        .padding(.vertical, 2)
     }
 
     /// Что показать вместо пустого списка: пустая папка, пустой поиск или вообще нет серверов.
@@ -573,58 +572,69 @@ struct ProfilesView: View {
                 row(profile, map: map, size: size)
             }
         } header: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    // Заголовок папки тоже переносится, если не влезает в строку.
-                    Text(folderID == nil ? "Все серверы" : store.folderName(folderID))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(String(list.count) + "/" + String(aliveCount(map)))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Spacer(minLength: 4)
-                    if engine.bulkRunning || engine.speedRunning != nil {
-                        HeaderButton(icon: "xmark", tint: .red) {
-                            engine.cancelMeasurements()
-                            probeLine = ""
-                        }
-                    } else {
-                        HeaderButton(icon: "speedometer", tint: Theme.accent) {
-                            speedAll()
-                        }
-                        .disabled(visible.isEmpty)
-                        HeaderButton(icon: "waveform.path.ecg", tint: Theme.accent) {
-                            checkAll()
-                        }
-                        .disabled(visible.isEmpty)
-                    }
-                    HeaderButton(icon: "arrow.clockwise", tint: Theme.accent) {
-                        Task { await refreshCurrent() }
-                    }
-                    .disabled(store.subscriptions.isEmpty || store.loading)
-                    Menu {
-                        Picker("Сортировка", selection: $prefs.sortOrder) {
-                            ForEach(Prefs.SortOrder.allCases) { order in
-                                Text(order.title).tag(order)
+            // Закреплённая шапка: соединение, быстрый сервер, папки и шапка списка
+            // (счётчик, кнопки, подписка, трафик). Прокручиваются только строки
+            // серверов — всё, что выше них, остаётся на месте.
+            VStack(alignment: .leading, spacing: 0) {
+                connectionBlock
+                fastestBlock
+                folderBlock
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        // Заголовок папки тоже переносится, если не влезает в строку.
+                        Text(folderID == nil ? "Все серверы" : store.folderName(folderID))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(String(list.count) + "/" + String(aliveCount(map)))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Spacer(minLength: 4)
+                        if engine.bulkRunning || engine.speedRunning != nil {
+                            HeaderButton(icon: "xmark", tint: .red) {
+                                engine.cancelMeasurements()
+                                probeLine = ""
                             }
+                        } else {
+                            HeaderButton(icon: "speedometer", tint: Theme.accent) {
+                                speedAll()
+                            }
+                            .disabled(visible.isEmpty)
+                            HeaderButton(icon: "waveform.path.ecg", tint: Theme.accent) {
+                                checkAll()
+                            }
+                            .disabled(visible.isEmpty)
                         }
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.caption.weight(.semibold))
-                            .frame(width: 26, height: 26)
+                        HeaderButton(icon: "arrow.clockwise", tint: Theme.accent) {
+                            Task { await refreshCurrent() }
+                        }
+                        .disabled(store.subscriptions.isEmpty || store.loading)
+                        Menu {
+                            Picker("Сортировка", selection: $prefs.sortOrder) {
+                                ForEach(Prefs.SortOrder.allCases) { order in
+                                    Text(order.title).tag(order)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .font(.caption.weight(.semibold))
+                                .frame(width: 26, height: 26)
+                        }
                     }
-                }
-                if !subscriptionSummary.isEmpty {
-                    Text(subscriptionSummary)
+                    if !subscriptionSummary.isEmpty {
+                        Text(subscriptionSummary)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+                    Text("Трафик за всё время: ↑ " + Self.size(folderTraffic.up)
+                         + " · ↓ " + Self.size(folderTraffic.down))
                         .font(.caption2)
                         .foregroundColor(.secondary)
-                        .lineLimit(1)
                 }
-                Text("Трафик за всё время: ↑ " + Self.size(folderTraffic.up)
-                     + " · ↓ " + Self.size(folderTraffic.down))
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                .padding(.top, 4)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .systemBackground))
         }
     }
 
@@ -1027,10 +1037,19 @@ struct ProfilesView: View {
     // MARK: - Действия
 
     private func ping(_ profile: Profile, _ map: [UUID: DevEngine.BulkRow]) -> Int {
+        // «Пинг всех» до фазы Turnable: строки держат прежние места — сортировка
+        // делается, когда все, кроме Turnable, уже пропингованы, поэтому список
+        // не прыгает на каждом пришедшем результате.
+        if engine.seriesRunning, !engine.transportPhase {
+            return placeAnchor[profile.id] ?? Int.max
+        }
         if let row = map[profile.id] {
             if !row.done {
-                // «Пинг всех»: сортируем сразу, недомеренные строки — в самый конец.
-                if engine.seriesRunning { return Int.max }
+                // Фаза Turnable: он ещё пингуется — на самый верх, остальные
+                // серверы (уже с пингом) сортируются по пингу.
+                if engine.seriesRunning {
+                    return DevEngine.needsTransport(profile) ? Int.min : Int.max
+                }
                 // Одиночный пинг: пока идёт тест, строка держит прежнее место.
                 return placeAnchor[profile.id] ?? Int.max
             }
@@ -1452,6 +1471,13 @@ struct ProfilesView: View {
     }
 
     private func toggle() async {
+        // Идёт «Пинг всех» или тест скорости — кнопка питания останавливает замер,
+        // а не переключает VPN (раньше на время серии она была заблокирована).
+        if engine.bulkRunning || engine.speedRunning != nil {
+            engine.cancelMeasurements()
+            probeLine = ""
+            return
+        }
         // Ядро в приложении и туннель не живут вместе: гасим одно, поднимаем другое.
         if engine.running { engine.stop() }
         if tunnel.isConnected {
