@@ -1056,16 +1056,10 @@ struct ProfilesView: View {
     // MARK: - Действия
 
     private func ping(_ profile: Profile, _ map: [UUID: DevEngine.BulkRow]) -> Int {
-        // «Пинг всех» до фазы Turnable: строки держат прежние места — сортировка
-        // делается, когда все, кроме Turnable, уже пропингованы, поэтому список
-        // не прыгает на каждом пришедшем результате.
-        if engine.seriesRunning, !engine.transportPhase {
-            return placeAnchor[profile.id] ?? Int.max
-        }
         if let row = map[profile.id] {
             if !row.done {
-                // Фаза Turnable: он ещё пингуется — не поднимаем наверх и не держим
-                // отдельно, просто в конец списка, пока не придёт результат.
+                // «Пинг всех»: сортируем сразу по приходящим результатам,
+                // недомеренные строки — в конец, ничего не ждём.
                 if engine.seriesRunning { return Int.max }
                 // Одиночный пинг: пока идёт тест, строка держит прежнее место.
                 return placeAnchor[profile.id] ?? Int.max
