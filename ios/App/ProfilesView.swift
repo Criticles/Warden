@@ -229,13 +229,14 @@ struct ProfilesView: View {
 
     var body: some View {
         NavigationView {
-            // Всё, что выше списка серверов (соединение, быстрый сервер, папки и шапка
-            // списка), — закреплённая шапка единственной секции: она остаётся на месте,
-            // прокручиваются только сами строки серверов.
-            List {
-                serverSection
+            // Всё, что выше списка серверов (соединение, быстрый сервер, папки и
+            // шапка списка), — закреплённая шапка ВНЕ списка: её фон идёт на всю
+            // ширину и до самого верха, прокручиваются только строки серверов.
+            VStack(spacing: 0) {
+                pinnedHeader
+                serverList
             }
-            .listStyle(.plain)
+            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .onReceive(NotificationCenter.default.publisher(for: .throneOpenGroups)) { _ in
                 sheet = .subscriptions
             }
@@ -557,27 +558,13 @@ struct ProfilesView: View {
         return name + " · " + (days <= 0 ? "истекла" : String(days) + " дн.")
     }
 
-    private var serverSection: some View {
-        // Карта строк и размер шрифта считаются один раз на отрисовку: до этого каждая
-        // строка пересчитывала их заново (25 строк × 25 серверов), и при «Пинг всех»,
-        // когда список пересобирается на каждом результате, интерфейс заметно подвисал.
+    /// Закреплённая шапка: соединение, быстрый сервер, папки и шапка списка
+    /// (счётчик, кнопки, подписка, трафик). Живёт вне List — поэтому фон идёт
+    /// на всю ширину и до самого верха, а прокручиваются только строки.
+    private var pinnedHeader: some View {
         let map = rowsByID
         let list = visible
-        let size = nameFontSize
-        return Section {
-            if list.isEmpty {
-                Text(emptyText)
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
-            ForEach(list) { profile in
-                row(profile, map: map, size: size)
-            }
-        } header: {
-            // Закреплённая шапка: соединение, быстрый сервер, папки и шапка списка
-            // (счётчик, кнопки, подписка, трафик). Прокручиваются только строки
-            // серверов — всё, что выше них, остаётся на месте.
-            VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
                 connectionBlock
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
@@ -644,13 +631,30 @@ struct ProfilesView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
             }
-            // Заголовок секции идёт с боковыми отступами списка (16 pt) и своим
-            // вертикальным полем: компенсируем их, чтобы фон был на всю ширину
-            // и строки не просвечивали по краям при прокрутке.
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, -16)
             .background(Color(uiColor: .systemBackground))
+    }
+
+    /// Строки серверов — единственное, что прокручивается.
+    private var serverList: some View {
+        // Карта строк и размер шрифта считаются один раз на отрисовку: до этого каждая
+        // строка пересчитывала их заново (25 строк × 25 серверов), и при «Пинг всех»,
+        // когда список пересобирается на каждом результате, интерфейс заметно подвисал.
+        let map = rowsByID
+        let list = visible
+        let size = nameFontSize
+        return List {
+            if list.isEmpty {
+                Text(emptyText)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+            ForEach(list) { profile in
+                row(profile, map: map, size: size)
+            }
         }
+        .listStyle(.plain)
+        .background(Color(uiColor: .systemBackground))
     }
 
     private func row(_ profile: Profile, map: [UUID: DevEngine.BulkRow], size: CGFloat) -> some View {
