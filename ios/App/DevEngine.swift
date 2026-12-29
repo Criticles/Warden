@@ -1251,7 +1251,11 @@ final class DevEngine: ObservableObject {
         speedRunning = profile.id
         defer { speedRunning = nil }
         let wasActive = activeProfileID == profile.id
-        start(profile: profile)
+        // При поднятом VPN — своё ядро рядом с туннелем (как у пинга): сокеты
+        // привязаны к физической сети, замер идёт мимо туннеля и не рвёт активное
+        // соединение. Без VPN — обычный запуск профиля.
+        let alongsideTunnel = LinkState.shared.tunnelConnected
+        start(profile: profile, probing: alongsideTunnel)
         guard await waitListening() else {
             lastError = "скорость: ядро не слушает \(socksAddress)"
             return
@@ -1265,6 +1269,9 @@ final class DevEngine: ObservableObject {
             if !wasActive { stop() }
             return
         }
+        // Скачивание готово — показываем сразу, не дожидаясь отдачи.
+        speed[profile.id] = SpeedResult(downMbps: download.mbps, upMbps: 0,
+                                        bytes: download.bytes, seconds: download.seconds)
         let upload = await Self.upload(megabytes: max(megabytes / 2, 1), port: port)
         speed[profile.id] = SpeedResult(downMbps: download.mbps,
                                         upMbps: upload?.mbps ?? 0,

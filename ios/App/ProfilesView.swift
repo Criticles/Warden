@@ -84,6 +84,12 @@ struct ProfilesView: View {
     /// Порядок строк, замороженный на время одиночного пинга: пока результата нет,
     /// список по пингу не пересортировывается — строка, которую меряем, стоит на месте.
     @State private var frozenOrder: [UUID]?
+    /// Активный сервер, поднятый наверх после запуска приложения (выше избранных).
+    /// Снимается, когда список начинает сортироваться сам (пинг, смена сортировки).
+    @State private var launchTop: UUID?
+    /// Ставим активный сервер наверх один раз за запуск процесса: статик переживает
+    /// пересоздание экрана внутри одной сессии, а после полного закрытия — сбрасывается.
+    private static var launchTopApplied = false
     /// Один лист на экран: iOS 15 держит только последний `.sheet` из цепочки, остальные
     /// молча не открываются.
     private enum Sheet: Identifiable {
@@ -209,6 +215,12 @@ struct ProfilesView: View {
         if prefs.favoriteFirst {
             ordered.sort { $0.favorite && !$1.favorite }
         }
+        // После запуска приложения активный сервер — выше всех, даже избранных.
+        // Флаг снимается, как только список начинает сортироваться сам.
+        if let top = launchTop, let index = ordered.firstIndex(where: { $0.id == top }) {
+            let item = ordered.remove(at: index)
+            ordered.insert(item, at: 0)
+        }
         return ordered
     }
 
@@ -282,11 +294,6 @@ struct ProfilesView: View {
         return best
     }
 
-    private var activeRow: DevEngine.BulkRow? {
-        guard let id = store.selectedID else { return nil }
-        return rowsByID[id]
-    }
-
     /// Трафик выбранной папки: сумма по всем её серверам («Все» — по всем серверам).
     private var folderTraffic: (up: Int64, down: Int64) {
         var up: Int64 = 0
@@ -306,6 +313,13 @@ struct ProfilesView: View {
             // иначе фон шапки рисовался «квадратом» с полосами по краям.
             serverList
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+            // После полного перезапуска приложения активный сервер поднимается
+            // в самый верх списка (выше избранных) — один раз за запуск процесса.
+            .onAppear {
+                guard !Self.launchTopApplied else { return }
+                Self.launchTopApplied = true
+                launchTop = store.selectedID
+            }
             .onReceive(NotificationCenter.default.publisher(for: .throneOpenGroups)) { _ in
                 sheet = .subscriptions
             }
@@ -328,10 +342,12 @@ struct ProfilesView: View {
             }
             .onChange(of: prefs.sortOrder) { _ in
                 placeAnchor = [:]
+                launchTop = nil
             }
             // Серия или одиночный пинг закончились — снимаем заморозку порядка,
             // список пересобирается по свежим пингам.
             .onChange(of: engine.bulkRunning) { running in
+                if running { launchTop = nil }
                 if !running { frozenOrder = nil }
             }
             .searchable(text: $query, prompt: "Сервер или протокол")
@@ -441,31 +457,9 @@ struct ProfilesView: View {
     /// Часть закреплённой шапки списка, поэтому не Section, а обычный блок.
     private var connectionBlock: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 14) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(store.selected?.name ?? "Не подключено")
-                        .font(.headline)
-                        .lineLimit(2)
-                    if let profile = store.selected {
-                        ProtocolBadge(text: profile.badge ?? profile.kind.title)
-                    }
-                    // IP замазан: нажатие открывает его целиком и так же закрывает обратно.
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.12)) { revealIP.toggle() }
-                    } label: {
-                        Text(connectionLine)
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
-                    .buttonStyle(.plain)
-                    // Здесь — что происходит сейчас, а не накопленное: рядом кнопка питания.
-                    Text("↓ " + Format.rate(sampler.currentDown) + " · ↑ " + Format.rate(sampler.currentUp)
-                         + (engine.running ? " · " + Self.duration(engine.uptime) : ""))
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
+            // Активный сервер: здесь только кнопка питания, по центру. Имя, выходной
+            // IP, скорость и трафик переехали в его строку списка серверов.
+            HStack {
                 Spacer(minLength: 0)
                 // Кнопка питания не блокируется на время «Пинга всех»: нажатие
                 // останавливает замер (см. toggle), а не переключает VPN.
@@ -475,8 +469,19 @@ struct ProfilesView: View {
                             busy: engine.bulkRunning || engine.speedRunning != nil || tunnel.isConnecting) {
                     Task { await toggle() }
                 }
+                Spacer(minLength: 0)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
+
+            // Короткие сообщения о ходе действий («туннель поднимается…», «меряю выход…»)
+            // остались здесь — показываются, только пока непустые.
+            if !probeLine.isEmpty {
+                Text(probeLine)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .multilineTextAlignment(.center)
+            }
 
             if let problem = tunnelProblem {
                 VStack(alignment: .leading, spacing: 6) {
@@ -504,33 +509,6 @@ struct ProfilesView: View {
                 }
             }
         }
-    }
-
-    /// Пинг и страна активного сервера вместо «Подключено».
-    private var connectionLine: String {
-        if !probeLine.isEmpty { return probeLine }
-        if let result = activeRow?.result, result.ok {
-            return probeLineText(result, ageMinutes: nil)
-        }
-        // Замер этого сеанса не сохранился (приложение перезапустилось), но прошлый
-        // есть на диске: показываем его с пометкой давности вместо голого «подключено».
-        if let profile = store.selected, let cached = ProbeCache.result(for: profile.id), cached.ok {
-            return probeLineText(cached, ageMinutes: ProbeCache.ageMinutes(for: profile.id))
-        }
-        // Туннель поднят, но замер ещё не пришёл — это не «нет соединения».
-        if tunnel.isConnected { return "подключено" }
-        return "нет соединения"
-    }
-
-    /// Строка «страна · IP · пинг» из результата замера.
-    private func probeLineText(_ result: ProbeResult, ageMinutes: Int?) -> String {
-        let country = Probe.countryName(code: result.countryCode, fallback: result.country) ?? ""
-        let millis = result.millis.map { String($0) + " мс" } ?? ""
-        let raw = result.ip ?? ""
-        let ip = raw.isEmpty ? "" : (revealIP ? raw : masked(raw))
-        var parts = [country, ip, millis].filter { !$0.isEmpty }
-        if let ageMinutes, ageMinutes >= 3 { parts.append("замер \(ageMinutes) мин назад") }
-        return parts.joined(separator: " · ")
     }
 
     // MARK: - Быстрый сервер
@@ -754,13 +732,34 @@ struct ProfilesView: View {
     }
 
     private func row(_ profile: Profile, map: [UUID: DevEngine.BulkRow], size: CGFloat) -> some View {
-        ServerRow(profile: profile,
-                  selected: store.selectedID == profile.id,
+        // Активный сервер: его данные переехали из карточки в эту строку.
+        let active = store.selectedID == profile.id
+        let result = map[profile.id]?.result
+        let activeIP: String? = {
+            guard active, let raw = result?.ip, !raw.isEmpty else { return nil }
+            return revealIP ? raw : masked(raw)
+        }()
+        let liveSpeed: String? = {
+            guard active, tunnel.isActive || engine.running else { return nil }
+            return "↓ " + Format.rate(sampler.currentDown) + " · ↑ " + Format.rate(sampler.currentUp)
+        }()
+        let traffic: String? = {
+            guard active else { return nil }
+            let total = stats.total(profile: profile.name)
+            return "↑ " + Self.size(total.up) + " · ↓ " + Self.size(total.down)
+        }()
+        return ServerRow(profile: profile,
+                  selected: active,
                   bulk: map[profile.id],
                   speed: engine.speed[profile.id],
                   busy: engine.bulkRunning || engine.speedRunning != nil,
                   nameSize: size,
-                  onPing: { ping(profile) })
+                  onPing: { ping(profile) },
+                  ipText: activeIP,
+                  speedText: liveSpeed,
+                  trafficText: traffic,
+                  speedBusy: engine.speedRunning == profile.id,
+                  onIP: { withAnimation(.easeInOut(duration: 0.12)) { revealIP.toggle() } })
             // Строка во всю ширину телефона: без отступов карточки, как в настройках iOS.
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
@@ -1682,33 +1681,10 @@ struct ProfilesView: View {
         }
     }
 
-    /// Тест скорости по всем серверам папки — по очереди, каждый требует своего туннеля.
-    /// При поднятом системном туннеле мерим только активный сервер: приложение и так
-    /// ходит через него, а переключать выход под замер — значит рвать трафик.
+    /// Тест скорости по всем серверам папки — по очереди, своим ядром (при поднятом
+    /// VPN — рядом с туннелем, привязка к физсети). Результат строки появляется
+    /// сразу, как только сервер отработал, — не ждём конца серии.
     private func speedAll() {
-        if tunnel.isConnected {
-            guard let profile = store.selected else { return }
-            let megabytes = prefs.speedMegabytes > 0 ? prefs.speedMegabytes : 10
-            let others = visible.filter { $0.id != profile.id }
-            Task {
-                // Активный сервер — загрузкой через системный туннель.
-                await engine.measureTunnelSpeed(profile: profile, megabytes: megabytes)
-                guard !others.isEmpty, let url = DevEngine.speedURL(megabytes: megabytes) else { return }
-                // Остальные — своим пробным входом: выход не переключаем, трафик не рвём.
-                for item in others {
-                    guard let tag = TunnelMeta.read()?.tags[item.id.uuidString] else { continue }
-                    let reply = await tunnel.send(["cmd": "speed", "tag": tag,
-                                                   "url": url, "timeout": 120_000],
-                                                  timeout: 135)
-                    guard let reply, reply["ok"] as? Bool == true else { continue }
-                    engine.setSpeed(item,
-                                    mbps: (reply["mbps"] as? NSNumber)?.doubleValue ?? 0,
-                                    bytes: (reply["bytes"] as? NSNumber)?.intValue ?? 0,
-                                    seconds: (reply["seconds"] as? NSNumber)?.doubleValue ?? 0)
-                }
-            }
-            return
-        }
         engine.runSpeedAll(profiles: visible)
     }
 
@@ -1756,6 +1732,15 @@ struct ServerRow: View {
     /// Размер шрифта названия — общий для всего списка (считается в ProfilesView).
     let nameSize: CGFloat
     let onPing: () -> Void
+    /// Строка активного сервера: подпись выходного IP (замазана) рядом со страной,
+    /// скорость — сверху от пинга, трафик за всё время этого сервера — снизу.
+    let ipText: String?
+    let speedText: String?
+    let trafficText: String?
+    /// Идёт тест скорости именно этого сервера — в строке крутится индикатор.
+    let speedBusy: Bool
+    /// Тап по выходному IP активного сервера — открыть/спрятать адрес.
+    let onIP: () -> Void
 
     /// Плашка «Пинг» и результат замера — один и тот же размер: иначе строка «дёргается».
     static let pillWidth: CGFloat = 68
@@ -1801,11 +1786,24 @@ struct ServerRow: View {
                 // Третья строка — итог последней попытки: страна при успехе, «Пинг не удался»
                 // при сорвавшемся замере (прежний пинг остаётся в плашке) или «Недоступен».
                 if let line = statusText {
-                    Text(line)
-                        .font(.caption2.weight(.medium))
-                        .foregroundColor(statusOk ? .secondary : .red)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 4) {
+                        Text(line)
+                            .font(.caption2.weight(.medium))
+                            .foregroundColor(statusOk ? .secondary : .red)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        // У активного сервера справа от страны — выходной IP (замазан);
+                        // тап по нему открывает адрес целиком и прячет обратно.
+                        if let ipText, statusOk {
+                            Button(action: onIP) {
+                                Text("· " + ipText)
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
                 }
             }
 
@@ -1817,8 +1815,29 @@ struct ServerRow: View {
                         .font(.caption2)
                         .foregroundColor(.yellow)
                 }
-            VStack(alignment: .trailing, spacing: 4) {
+            // У активного сервера колонка centred: скорость сверху, пинг по центру,
+            // трафик за всё время этого сервера снизу.
+            VStack(alignment: trafficText == nil ? .trailing : .center, spacing: 4) {
+                if speedBusy {
+                    ProgressView()
+                        .scaleEffect(0.55)
+                        .frame(height: 12)
+                }
+                if let speedText {
+                    Text(speedText)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.green)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
                 pingControl
+                if let trafficText {
+                    Text(trafficText)
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
                 if let speed {
                     Text(String(format: "↓ %.1f · ↑ %.1f", speed.downMbps, speed.upMbps))
                         .font(.system(size: 10, weight: .medium))
