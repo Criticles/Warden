@@ -358,7 +358,8 @@ final class Prefs: ObservableObject {
         probeURL = defaults.string(forKey: "prefs.probeURL") ?? ""
         preferHigherPriority = defaults.object(forKey: "prefs.preferHigherPriority") as? Bool ?? true
         xrayPreference = XrayPreference(rawValue: defaults.string(forKey: "prefs.xray") ?? "") ?? .xhttpAndReality
-        sortOrder = SortOrder(rawValue: defaults.string(forKey: "prefs.sort") ?? "") ?? .name
+        // По умолчанию список — по пингу (самый быстрый сверху); «по имени» — если выбрал сам.
+        sortOrder = SortOrder(rawValue: defaults.string(forKey: "prefs.sort") ?? "") ?? .ping
         favoriteFirst = defaults.object(forKey: "prefs.favoriteFirst") as? Bool ?? true
         autoFastest = defaults.object(forKey: "prefs.autoFastest") as? Bool ?? false
         autoEndpoint = defaults.object(forKey: "prefs.autoEndpoint") as? Bool ?? true

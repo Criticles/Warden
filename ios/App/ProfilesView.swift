@@ -518,7 +518,11 @@ struct ProfilesView: View {
             if let fastest, let result = rowsByID[fastest.id]?.result, result.ok {
                 VStack(alignment: .leading, spacing: 7) {
                     Button {
-                        Task { await connect(fastest) }
+                        Task {
+                            await connect(fastest)
+                            // Активный (быстрейший) сервер сразу встаёт в самый верх списка.
+                            launchTop = fastest.id
+                        }
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "bolt.horizontal.circle.fill")
@@ -622,10 +626,14 @@ struct ProfilesView: View {
                 connectionBlock
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
-                Divider().padding(.leading, 16)
-                fastestBlock
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                // «Подключиться к быстрому» — для всех сортировок, кроме «по пингу»:
+                // там быстрейший и так вверху списка, блок не нужен.
+                if prefs.sortOrder != .ping {
+                    Divider().padding(.leading, 16)
+                    fastestBlock
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                }
                 // Вокруг папок — без разделителей: только отступ, сверху чуть больше.
                 // При прокрутке всё, что ниже кнопки «Подключиться к быстрому»
                 // (подпись, папки, шапка списка), убирается — шапка ниже.
