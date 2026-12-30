@@ -268,7 +268,16 @@ final class DevEngine: ObservableObject {
     }
 
     @Published private(set) var speed: [UUID: SpeedResult] = [:]
+    /// Живой ход теста скорости (байт/с): пока идёт замер, число в строке растёт,
+    /// как в спид-тесте. Ноль в направлении — его ещё не мерили (сначала вниз, потом вверх).
+    @Published private(set) var speedLive: [UUID: SpeedLive] = [:]
     @Published private(set) var speedRunning: UUID?
+
+    /// Текущая скорость по направлениям во время замера, байт/с.
+    struct SpeedLive {
+        var down: Double
+        var up: Double
+    }
 
     /// Локальный прокси активного ядра: sing-box — 7891, Xray — 7892.
     @Published private(set) var proxyPort: Int = ConfigBuilder.inboundPort
@@ -1253,7 +1262,10 @@ final class DevEngine: ObservableObject {
         guard speedRunning == nil else { return }
         cancelRequested = false
         speedRunning = profile.id
-        defer { speedRunning = nil }
+        defer {
+            speedRunning = nil
+            speedLive[profile.id] = nil
+        }
         let wasActive = activeProfileID == profile.id
         // При поднятом VPN — своё ядро рядом с туннелем (как у пинга): сокеты
         // привязаны к физической сети, замер идёт мимо туннеля и не рвёт активное
@@ -1267,8 +1279,16 @@ final class DevEngine: ObservableObject {
         }
         let port = probePort
         let megabytes = Self.speedMegabytes
+        // Живой ход замера: пока идёт скачивание, в строке растёт ↓ (как в спид-тесте),
+        // затем во время отдачи — ↑ рядом с итоговым ↓.
+        speedLive[profile.id] = SpeedLive(down: 0, up: 0)
 
-        guard let download = await Self.download(megabytes: megabytes, port: port) else {
+        guard let download = await Self.download(megabytes: megabytes, port: port,
+                                                 onProgress: { [weak self] rate in
+            Task { @MainActor [weak self] in
+                self?.speedLive[profile.id] = SpeedLive(down: rate, up: 0)
+            }
+        }) else {
             // Ноль трафика — ещё не приговор серверу: пинг отделяет «мёртв» от «живой, но не пропускает».
             await reportNoTraffic(profile: profile, port: port)
             if !wasActive { stop() }
@@ -1277,7 +1297,13 @@ final class DevEngine: ObservableObject {
         // Скачивание готово — показываем сразу, не дожидаясь отдачи.
         speed[profile.id] = SpeedResult(downMbps: download.mbps, upMbps: 0,
                                         bytes: download.bytes, seconds: download.seconds)
-        let upload = await Self.upload(megabytes: max(megabytes / 2, 1), port: port)
+        speedLive[profile.id] = SpeedLive(down: download.mbps * 125_000, up: 0)
+        let upload = await Self.upload(megabytes: max(megabytes / 2, 1), port: port,
+                                       onProgress: { [weak self] rate in
+            Task { @MainActor [weak self] in
+                self?.speedLive[profile.id] = SpeedLive(down: download.mbps * 125_000, up: rate)
+            }
+        })
         speed[profile.id] = SpeedResult(downMbps: download.mbps,
                                         upMbps: upload?.mbps ?? 0,
                                         bytes: download.bytes + (upload?.bytes ?? 0),
@@ -1420,33 +1446,64 @@ final class DevEngine: ObservableObject {
         speedSessionLock.unlock()
     }
 
-    /// Скачивание: пробуем зеркала по очереди, пока одно не ответит.
-    private static func download(megabytes: Int, port: Int) async -> Leg? {
+    /// Конфигурация сессии для замера скорости: через локальный вход ядра.
+    private static func speedConfiguration(port: Int) -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 120
+        configuration.connectionProxyDictionary = Probe.proxySettings(port: port)
+        return configuration
+    }
+
+    /// Запомнить сессию замера, чтобы «отмена» могла её оборвать.
+    private static func registerSpeedSession(_ session: URLSession) {
+        speedSessionLock.lock()
+        speedSession?.invalidateAndCancel()
+        speedSession = session
+        speedSessionLock.unlock()
+    }
+
+    /// Скачивание с прогрессом: скорость сообщается по ходу (каждые ~0,2 с),
+    /// чтобы в строке число росло, как в спид-тесте.
+    private static func download(megabytes: Int, port: Int,
+                                 onProgress: @escaping (Double) -> Void) async -> Leg? {
         let bytes = megabytes * 1_000_000
-        let session = proxySession(port: port)
         for mirror in speedMirrors {
             let candidate = mirror.contains("%d") ? mirror.replacingOccurrences(of: "%d", with: String(bytes))
                 : mirror + (mirror.contains("?") ? "&" : "?") + "bytes=" + String(bytes)
             guard let url = URL(string: candidate) else { continue }
             let clock = Date()
-            guard let (data, _) = try? await session.data(from: url), data.count > 100_000 else { continue }
+            let payload: Data? = await withCheckedContinuation { cont in
+                let transfer = SpeedTransfer(onProgress: onProgress)
+                transfer.start(URLRequest(url: url),
+                               configuration: speedConfiguration(port: port),
+                               register: { registerSpeedSession($0) }) { data, response in
+                    let status = response?.statusCode ?? 0
+                    cont.resume(returning: status < 400 ? data : nil)
+                }
+            }
+            guard let payload, payload.count > 100_000 else { continue }
             let seconds = max(Date().timeIntervalSince(clock), 0.001)
-            return Leg(mbps: Double(data.count) * 8 / seconds / 1_000_000,
-                       bytes: Int64(data.count),
+            return Leg(mbps: Double(payload.count) * 8 / seconds / 1_000_000,
+                       bytes: Int64(payload.count),
                        seconds: seconds)
         }
         return nil
     }
 
-    private static func upload(megabytes: Int, port: Int) async -> Leg? {
+    private static func upload(megabytes: Int, port: Int,
+                               onProgress: @escaping (Double) -> Void) async -> Leg? {
         guard let url = URL(string: speedUploadURL) else { return nil }
-        let session = proxySession(port: port)
         let payload = Data(count: megabytes * 1_000_000)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let transfer = SpeedTransfer(onProgress: onProgress)
+        let session = URLSession(configuration: speedConfiguration(port: port),
+                                 delegate: transfer, delegateQueue: nil)
+        registerSpeedSession(session)
         let clock = Date()
-        guard let (_, response) = try? await session.upload(for: request, from: payload) else { return nil }
+        guard let (_, response) = try? await session.upload(for: request, from: payload,
+                                                            delegate: transfer) else { return nil }
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard status < 400 else { return nil }
         let seconds = max(Date().timeIntervalSince(clock), 0.001)
@@ -1566,5 +1623,64 @@ final class DevEngine: ObservableObject {
     private static func describe(_ error: Error) -> String {
         let ns = error as NSError
         return "\(ns.localizedDescription) [\(ns.domain) \(ns.code)]"
+    }
+}
+
+/// Скачивание и отдача для теста скорости с прогрессом: по ходу замера каждые ~0,2 с
+/// сообщает текущую скорость, чтобы в строке число росло, как в спид-тесте, а не
+/// появлялось только итогом.
+private final class SpeedTransfer: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
+    private let onProgress: (Double) -> Void
+    private var data = Data()
+    private var lastAt = Date()
+    private var lastBytes = 0
+    private var completion: ((Data?, HTTPURLResponse?) -> Void)?
+    private var finished = false
+
+    init(onProgress: @escaping (Double) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    /// Начать скачивание. `register` отдаёт сессию наружу, чтобы отмена могла её оборвать.
+    func start(_ request: URLRequest, configuration: URLSessionConfiguration,
+               register: (URLSession) -> Void,
+               done: @escaping (Data?, HTTPURLResponse?) -> Void) {
+        completion = done
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        register(session)
+        lastAt = Date()
+        lastBytes = 0
+        session.dataTask(with: request).resume()
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        self.data.append(data)
+        report(Int64(self.data.count))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        report(totalBytesSent)
+    }
+
+    private func report(_ total: Int64) {
+        let now = Date()
+        let dt = now.timeIntervalSince(lastAt)
+        guard dt >= 0.2 else { return }
+        let rate = Double(total - Int64(lastBytes)) / dt
+        lastBytes = Int(total)
+        lastAt = now
+        onProgress(max(rate, 0))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard !finished else { return }
+        finished = true
+        let response = task.response as? HTTPURLResponse
+        let payload = error == nil ? data : nil
+        session.invalidateAndCancel()
+        let done = completion
+        completion = nil
+        done?(payload, response)
     }
 }

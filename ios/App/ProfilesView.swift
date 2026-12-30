@@ -787,6 +787,15 @@ struct ProfilesView: View {
         // Над пингом — результат теста скорости этого сервера, когда он есть:
         // тот же вид, что у трафика за всё время, только зелёный и в объёме за секунду.
         let speedLine: String? = {
+            // Идёт замер — показываем скорость по ходу, как в спид-тесте: сначала
+            // растёт только ↓, с началом отдачи — ↑ рядом с итоговым ↓.
+            if let live = engine.speedLive[profile.id] {
+                if live.up > 0 {
+                    return "↑ " + Self.tenthsRate(live.up) + " · ↓ " + Self.tenthsRate(live.down)
+                }
+                if live.down > 0 { return "↓ " + Self.tenthsRate(live.down) }
+                return nil
+            }
             guard let s = engine.speed[profile.id] else { return nil }
             // Мбит/с → байт/с и всегда один знак после запятой (округление до десятых).
             return "↑ " + Self.tenthsRate(s.upMbps * 125_000)
