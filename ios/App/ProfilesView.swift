@@ -456,20 +456,41 @@ struct ProfilesView: View {
     /// Карточка соединения: имя, протокол, строка состояния, трафик и кнопка питания.
     /// Часть закреплённой шапки списка, поэтому не Section, а обычный блок.
     private var connectionBlock: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // Активный сервер: здесь только кнопка питания, по центру. Имя, выходной
-            // IP, скорость и трафик переехали в его строку списка серверов.
-            HStack {
-                Spacer(minLength: 0)
-                // Кнопка питания не блокируется на время «Пинга всех»: нажатие
-                // останавливает замер (см. toggle), а не переключает VPN.
+        // Как в Throne на Android: слева от кнопки — скорость и статус, справа — страна выхода.
+        let activeResult = store.selectedID.flatMap { rowsByID[$0]?.result }
+        let countryText = activeResult.flatMap { Probe.countryName(code: $0.countryCode, fallback: $0.country) }
+        let isOn = engine.running || tunnel.isActive
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 10) {
+                // Слева: ▲ отдача, ▼ приём, статус.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("▲ " + Format.rate(sampler.currentUp))
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    Text("▼ " + Format.rate(sampler.currentDown))
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    Text(isOn ? "Подключено" : "Выключено")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Кнопка питания — по центру. Не блокируется на время «Пинга всех»:
+                // нажатие останавливает замер (см. toggle), а не переключает VPN.
                 // Во время пинга/замера скорости на кнопке крутится индикатор —
                 // видно, что замер идёт; нажатие его и прекращает, VPN не трогая.
-                PowerButton(on: engine.running || tunnel.isActive,
+                PowerButton(on: isOn,
                             busy: engine.bulkRunning || engine.speedRunning != nil || tunnel.isConnecting) {
                     Task { await toggle() }
                 }
-                Spacer(minLength: 0)
+                // Справа: страна выхода активного сервера (флаг + название).
+                VStack(alignment: .trailing, spacing: 2) {
+                    if let countryText {
+                        Text(countryText)
+                            .font(.footnote.weight(.medium))
+                            .multilineTextAlignment(.trailing)
+                            .lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(.vertical, 8)
 
