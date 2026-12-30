@@ -788,9 +788,9 @@ struct ProfilesView: View {
         // тот же вид, что у трафика за всё время, только зелёный и в объёме за секунду.
         let speedLine: String? = {
             guard let s = engine.speed[profile.id] else { return nil }
-            let up = Format.rate(s.upMbps * 125_000)      // Мбит/с → байт/с
-            let down = Format.rate(s.downMbps * 125_000)
-            return "↑ " + up + " · ↓ " + down
+            // Мбит/с → байт/с и всегда один знак после запятой (округление до десятых).
+            return "↑ " + Self.tenthsRate(s.upMbps * 125_000)
+                + " · ↓ " + Self.tenthsRate(s.downMbps * 125_000)
         }()
         let traffic: String? = {
             guard active else { return nil }
@@ -1229,6 +1229,20 @@ struct ProfilesView: View {
 
     private static func size(_ bytes: Int64) -> String {
         Format.size(bytes)
+    }
+
+    /// Скорость в объёме за секунду, всегда с одним знаком после запятой — «32,1 МБ/с»:
+    /// для строки скорости сервера нужно ровное округление до десятых.
+    private static func tenthsRate(_ bytesPerSecond: Double) -> String {
+        let units = ["Б/с", "КБ/с", "МБ/с", "ГБ/с", "ТБ/с"]
+        var value = bytesPerSecond.isFinite ? max(bytesPerSecond, 0) : 0
+        var index = 0
+        while value >= 1024, index < units.count - 1 {
+            value /= 1024
+            index += 1
+        }
+        let text = String(format: "%.1f", value).replacingOccurrences(of: ".", with: ",")
+        return text + " " + units[index]
     }
 
     /// Код страны, где находится сам пользователь (регион устройства) — для подписи
@@ -1801,12 +1815,12 @@ struct ServerRow: View {
     /// Плашка «Пинг» и результат замера — один и тот же размер: иначе строка «дёргается».
     static let pillWidth: CGFloat = 68
     static let pillHeight: CGFloat = 24
-    /// Ширина колонки скорости активного сервера: по образцу самой длинной строки
-    /// «↑ 999,9 МБ/с · ↓ 999,9 МБ/с». Пинг и трафик центрируются внутри неё, даже
-    /// когда теста скорости ещё не было.
+    /// Ширина колонки пинга: по образцу строки скорости, округлённой до десятых
+    /// («↑ 99,9 МБ/с · ↓ 99,9 МБ/с»). Колонка одинаковая у всех строк, пинг/трафик
+    /// в ней центрируются — даже когда теста скорости ещё не было.
     static let speedColumnWidth: CGFloat = {
         let font = UIFont.systemFont(ofSize: 10)
-        let sample = "↑ 999,9 МБ/с · ↓ 999,9 МБ/с" as NSString
+        let sample = "↑ 99,9 МБ/с · ↓ 99,9 МБ/с" as NSString
         return ceil(sample.size(withAttributes: [.font: font]).width) + 2
     }()
 
@@ -1879,9 +1893,9 @@ struct ServerRow: View {
                         .font(.caption2)
                         .foregroundColor(.yellow)
                 }
-            // У активного сервера колонка centred: скорость сверху, пинг по центру,
-            // трафик за всё время этого сервера снизу.
-            VStack(alignment: trafficText == nil ? .trailing : .center, spacing: 4) {
+            // Колонка пинга одинаковая у всех строк: скорость (если мерили) сверху,
+            // пинг по центру, трафик за всё время активного сервера снизу.
+            VStack(alignment: .center, spacing: 4) {
                 if speedBusy {
                     ProgressView()
                         .scaleEffect(0.55)
@@ -1903,11 +1917,9 @@ struct ServerRow: View {
                         .minimumScaleFactor(0.7)
                 }
             }
-            // Колонка активного сервера — фиксированной ширины, рассчитанной на самую
-            // длинную строку скорости. Пинг и трафик центрируются внутри неё, даже
-            // когда теста скорости ещё не было и строки скорости нет.
-            .frame(width: trafficText == nil ? nil : Self.speedColumnWidth,
-                   alignment: trafficText == nil ? .trailing : .center)
+            // Колонка пинга — одинаковая у всех строк: пинг (и трафик активного)
+            // центрируются в ней, «Пинг» во всех строках стоит на одной оси.
+            .frame(width: Self.speedColumnWidth, alignment: .center)
             }
         }
         .padding(.vertical, 8)
