@@ -1785,6 +1785,14 @@ struct ServerRow: View {
     /// Плашка «Пинг» и результат замера — один и тот же размер: иначе строка «дёргается».
     static let pillWidth: CGFloat = 68
     static let pillHeight: CGFloat = 24
+    /// Ширина колонки скорости активного сервера: по образцу самой длинной строки
+    /// «↑ 999,9 МБ/с · ↓ 999,9 МБ/с». Пинг и трафик центрируются внутри неё, даже
+    /// когда теста скорости ещё не было.
+    static let speedColumnWidth: CGFloat = {
+        let font = UIFont.systemFont(ofSize: 10)
+        let sample = "↑ 999,9 МБ/с · ↓ 999,9 МБ/с" as NSString
+        return ceil(sample.size(withAttributes: [.font: font]).width) + 2
+    }()
 
     private var result: ProbeResult? { bulk?.result }
     /// Идёт замер именно этого сервера: строка показывает кружок вместо «Пинг».
@@ -1879,6 +1887,11 @@ struct ServerRow: View {
                         .minimumScaleFactor(0.7)
                 }
             }
+            // Колонка активного сервера — фиксированной ширины, рассчитанной на самую
+            // длинную строку скорости. Пинг и трафик центрируются внутри неё, даже
+            // когда теста скорости ещё не было и строки скорости нет.
+            .frame(width: trafficText == nil ? nil : Self.speedColumnWidth,
+                   alignment: trafficText == nil ? .trailing : .center)
             }
         }
         .padding(.vertical, 8)
