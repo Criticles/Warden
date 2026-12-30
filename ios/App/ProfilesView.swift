@@ -453,12 +453,12 @@ struct ProfilesView: View {
 
     // MARK: - Подключение
 
-    /// Карточка соединения: имя, протокол, строка состояния, трафик и кнопка питания.
-    /// Часть закреплённой шапки списка, поэтому не Section, а обычный блок.
+    /// Верхний блок: кнопка питания по центру, слева скорость и статус, справа страна,
+    /// где находится пользователь. Часть закреплённой шапки списка, поэтому не Section.
     private var connectionBlock: some View {
-        // Как в Throne на Android: слева от кнопки — скорость и статус, справа — страна выхода.
-        let activeResult = store.selectedID.flatMap { rowsByID[$0]?.result }
-        let countryText = activeResult.flatMap { Probe.countryName(code: $0.countryCode, fallback: $0.country) }
+        // Как в Throne на Android: слева от кнопки — скорость и статус, справа — страна,
+        // где находится сам пользователь (регион устройства), а не выходная.
+        let homeText = Probe.countryName(code: Self.deviceCountryCode, fallback: nil)
         let isOn = engine.running || tunnel.isActive
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 10) {
@@ -481,10 +481,10 @@ struct ProfilesView: View {
                             busy: engine.bulkRunning || engine.speedRunning != nil || tunnel.isConnecting) {
                     Task { await toggle() }
                 }
-                // Справа: страна выхода активного сервера (флаг + название).
+                // Справа: страна, где находится пользователь (флаг + название).
                 VStack(alignment: .trailing, spacing: 2) {
-                    if let countryText {
-                        Text(countryText)
+                    if let homeText {
+                        Text(homeText)
                             .font(.footnote.weight(.medium))
                             .multilineTextAlignment(.trailing)
                             .lineLimit(2)
@@ -1210,6 +1210,15 @@ struct ProfilesView: View {
 
     private static func size(_ bytes: Int64) -> String {
         Format.size(bytes)
+    }
+
+    /// Код страны, где находится сам пользователь (регион устройства) — для подписи
+    /// справа от кнопки питания; это не страна выхода активного сервера.
+    private static var deviceCountryCode: String? {
+        if #available(iOS 16.0, *) {
+            return Locale.current.region?.identifier
+        }
+        return Locale.current.regionCode
     }
 
     private static func duration(_ seconds: Int) -> String {
