@@ -334,7 +334,11 @@ struct ProfilesView: View {
                 }
             }
 
-            .navigationTitle("Серверы")
+            // Заголовок «Серверы» — свой, внутри шапки (см. pinnedHeader): системный
+            // large title в List с закреплённым заголовком секции не рисовался, и сверху
+            // оставалась пустая чёрная полоса. Панель навигации — только с кнопками.
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             // Вернулся в приложение — старая строка статуса уже неактуальна: она
             // оставалась висеть после серии замеров и читалась как текущее состояние.
             .onChange(of: scenePhase) { phase in
@@ -648,6 +652,14 @@ struct ProfilesView: View {
         let map = rowsByID
         let list = visible
         return VStack(alignment: .leading, spacing: 0) {
+                // Крупный заголовок экрана — в самой шапке: системный large title в List
+                // с закреплённым заголовком секции не рисовался (оставалась пустая полоса).
+                if !headerCollapsed {
+                    Text("Серверы")
+                        .font(.system(size: 34, weight: .bold))
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                }
                 connectionBlock
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
