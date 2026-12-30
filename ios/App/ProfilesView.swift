@@ -768,9 +768,13 @@ struct ProfilesView: View {
             guard active, let raw = result?.ip, !raw.isEmpty else { return nil }
             return revealIP ? raw : masked(raw)
         }()
-        let liveSpeed: String? = {
-            guard active, tunnel.isActive || engine.running else { return nil }
-            return "↓ " + Format.rate(sampler.currentDown) + " · ↑ " + Format.rate(sampler.currentUp)
+        // Над пингом — результат теста скорости этого сервера, когда он есть:
+        // тот же вид, что у трафика за всё время, только зелёный и в объёме за секунду.
+        let speedLine: String? = {
+            guard let s = engine.speed[profile.id] else { return nil }
+            let up = Format.rate(s.upMbps * 125_000)      // Мбит/с → байт/с
+            let down = Format.rate(s.downMbps * 125_000)
+            return "↑ " + up + " · ↓ " + down
         }()
         let traffic: String? = {
             guard active else { return nil }
@@ -780,12 +784,11 @@ struct ProfilesView: View {
         return ServerRow(profile: profile,
                   selected: active,
                   bulk: map[profile.id],
-                  speed: engine.speed[profile.id],
                   busy: engine.bulkRunning || engine.speedRunning != nil,
                   nameSize: size,
                   onPing: { ping(profile) },
                   ipText: activeIP,
-                  speedText: liveSpeed,
+                  speedText: speedLine,
                   trafficText: traffic,
                   speedBusy: engine.speedRunning == profile.id,
                   onIP: { withAnimation(.easeInOut(duration: 0.12)) { revealIP.toggle() } })
@@ -1765,7 +1768,6 @@ struct ServerRow: View {
     let profile: Profile
     let selected: Bool
     let bulk: DevEngine.BulkRow?
-    let speed: DevEngine.SpeedResult?
     let busy: Bool
     /// Размер шрифта названия — общий для всего списка (считается в ProfilesView).
     let nameSize: CGFloat
@@ -1863,7 +1865,7 @@ struct ServerRow: View {
                 }
                 if let speedText {
                     Text(speedText)
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 10))
                         .foregroundColor(.green)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -1875,14 +1877,6 @@ struct ServerRow: View {
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                }
-                if let speed {
-                    Text(String(format: "↓ %.1f · ↑ %.1f", speed.downMbps, speed.upMbps))
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(.green)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .frame(width: Self.pillWidth, alignment: .trailing)
                 }
             }
             }
