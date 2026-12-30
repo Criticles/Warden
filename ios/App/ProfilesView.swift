@@ -313,6 +313,10 @@ struct ProfilesView: View {
             // иначе фон шапки рисовался «квадратом» с полосами по краям.
             serverList
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+            // Непрозрачная панель навигации (iOS 16+): иначе при прокрутке списка под
+            // неё iOS накладывает материал-размытие. Средствами SwiftUI, а не глобальным
+            // UINavigationBarAppearance — тот убирал заголовок «Серверы».
+            .modifier(OpaqueNavigationBar())
             // После полного перезапуска приложения активный сервер поднимается
             // в самый верх списка (выше избранных) — один раз за запуск процесса.
             .onAppear {
@@ -1955,6 +1959,22 @@ private struct StaticMenuLabelStyle: LabelStyle {
             configuration.icon
                 .frame(width: 22, alignment: .center)
             configuration.title
+        }
+    }
+}
+
+/// Непрозрачная панель навигации (iOS 16+): при прокрутке списка под панель iOS
+/// иначе накладывает материал-размытие и шапка выглядит полупрозрачной. Делаем
+/// средствами SwiftUI, а не глобальным UINavigationBarAppearance — тот убирал
+/// заголовок «Серверы».
+private struct OpaqueNavigationBar: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content
+                .toolbarBackground(Color(uiColor: .systemBackground), for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+        } else {
+            content
         }
     }
 }
