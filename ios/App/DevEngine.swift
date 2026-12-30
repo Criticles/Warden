@@ -316,11 +316,15 @@ final class DevEngine: ObservableObject {
     /// `probing` — режим проверки: транспорт Turnable поднимается с одним пиром
     /// вместо восьми, потому что для замера задержки второго пути не нужно,
     /// а восемь relay-сессий VK — самая долгая часть старта.
+    /// `peersLimited` — отдельно от `probing` управляет числом пиров: тест скорости
+    /// при VPN тоже запускает своё ядро рядом с туннелем (probing: true), но мерить
+    /// ему нужны все пиры, иначе скорость занижается.
     func start(profile: Profile, pool: [Profile] = [], plan: RoutePlan? = nil,
                quickPlan: RoutePlan? = nil,
                ruleSetPaths: [String: String] = [:],
                chainEntries: [UUID: UUID] = [:],
-               probing: Bool = false) {
+               probing: Bool = false,
+               peersLimited: Bool? = nil) {
         // Системный туннель и ядро приложения живут вместе только ради серии замеров:
         // порты у них разные (Clash API 19091 против 19090, пробные входы сдвинуты),
         // а исходящие сокеты ядра приложения привязываются к физической сети, поэтому
@@ -429,7 +433,7 @@ final class DevEngine: ObservableObject {
             // WireTurn и Turnable-с-ключами: сначала транспорт, иначе wireguard-эндпоинту некуда стучаться.
             if Self.needsTransport(profile) {
                 let kernelJSON = try Self.kernelConfigJSON(from: profile.payload,
-                                                           peersLimit: probing ? 1 : nil)
+                                                           peersLimit: (peersLimited ?? probing) ? 1 : nil)
                 try turnable.start(configJSON: kernelJSON,
                                    listen: "127.0.0.1:\(Self.turnablePort + ConfigBuilder.probeShift)")
                 append("wireturn: транспорт поднят на 127.0.0.1:\(Self.turnablePort + ConfigBuilder.probeShift)")
@@ -1255,7 +1259,8 @@ final class DevEngine: ObservableObject {
         // привязаны к физической сети, замер идёт мимо туннеля и не рвёт активное
         // соединение. Без VPN — обычный запуск профиля.
         let alongsideTunnel = LinkState.shared.tunnelConnected
-        start(profile: profile, probing: alongsideTunnel)
+        // Пиров у Turnable не ограничиваем: для скорости нужны все, а не один, как у пинга.
+        start(profile: profile, probing: alongsideTunnel, peersLimited: false)
         guard await waitListening() else {
             lastError = "скорость: ядро не слушает \(socksAddress)"
             return
