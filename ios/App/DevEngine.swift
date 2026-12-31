@@ -443,6 +443,9 @@ final class DevEngine: ObservableObject {
             if Self.needsTransport(profile) {
                 let kernelJSON = try Self.kernelConfigJSON(from: profile.payload,
                                                            peersLimit: (peersLimited ?? probing) ? 1 : nil)
+                // Сводка конфига в журнал: по ней видно, чем один профиль отличается от другого
+                // (шлюз, платформа, протокол, маршрут) — без неё «srtp handshake» не разобрать.
+                append("wireturn: " + Self.turnableSummary(kernelJSON))
                 try turnable.start(configJSON: kernelJSON,
                                    listen: "127.0.0.1:\(Self.turnablePort + ConfigBuilder.probeShift)")
                 append("wireturn: транспорт поднят на 127.0.0.1:\(Self.turnablePort + ConfigBuilder.probeShift)")
@@ -1539,7 +1542,23 @@ final class DevEngine: ObservableObject {
         return false
     }
 
-    /// Достаёт из payload wireturn-профиля вложенный конфиг клиента Turnable.
+    /// Короткая сводка kernel-конфига Turnable для журнала: шлюз, платформа, протокол,
+    /// число пиров и маршрут — чтобы по логу отличать профили друг от друга.
+    private static func turnableSummary(_ json: String) -> String {
+        guard let data = json.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return "конфиг не разобран"
+        }
+        let config = root["config"] as? [String: Any] ?? root
+        let gateway = config["gateway"] as? String ?? "—"
+        let platform = config["platform_id"] as? String ?? "—"
+        let proto = config["proto"] as? String ?? "—"
+        let peers = (config["peers"] as? NSNumber)?.intValue ?? 0
+        let route = config["selected_route_id"] as? String ?? "—"
+        let routes = (config["routes"] as? [Any])?.count ?? 0
+        return "шлюз \(gateway) · \(platform)/\(proto) · пиров \(peers) · маршрут \(route) (всего \(routes))"
+    }
+
     private static func kernelConfigJSON(from payload: String,
                                          peersLimit: Int? = nil) throws -> String {
         guard let data = payload.data(using: .utf8),
