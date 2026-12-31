@@ -334,10 +334,9 @@ struct ProfilesView: View {
                 }
             }
 
-            // Заголовок «Серверы» — свой, внутри шапки (см. pinnedHeader): системный
-            // large title в List с закреплённым заголовком секции не рисовался, и сверху
-            // оставалась пустая чёрная полоса. Панель навигации — только с кнопками.
-            .navigationTitle("")
+            // Заголовок — в панели навигации, по центру между «Изм» и «+»; в шапке
+            // списка его нет, чтобы интерфейс начинался сразу с кнопки питания.
+            .navigationTitle("Серверы")
             .navigationBarTitleDisplayMode(.inline)
             // Вернулся в приложение — старая строка статуса уже неактуальна: она
             // оставалась висеть после серии замеров и читалась как текущее состояние.
@@ -358,7 +357,10 @@ struct ProfilesView: View {
                 if running { launchTop = nil }
                 if !running { frozenOrder = nil }
             }
-            .searchable(text: $query, prompt: "Сервер или протокол")
+            // Поле поиска скрыто по умолчанию: появляется, когда список потянуть вниз.
+            .searchable(text: $query,
+                        placement: .navigationBarDrawer(displayMode: .automatic),
+                        prompt: "Сервер или протокол")
             .toolbar { toolbarContent }
             .overlay(
                 Group {
@@ -652,14 +654,6 @@ struct ProfilesView: View {
         let map = rowsByID
         let list = visible
         return VStack(alignment: .leading, spacing: 0) {
-                // Крупный заголовок экрана — в самой шапке: системный large title в List
-                // с закреплённым заголовком секции не рисовался (оставалась пустая полоса).
-                if !headerCollapsed {
-                    Text("Серверы")
-                        .font(.system(size: 34, weight: .bold))
-                        .padding(.horizontal, 16)
-                        .padding(.top, 4)
-                }
                 connectionBlock
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
