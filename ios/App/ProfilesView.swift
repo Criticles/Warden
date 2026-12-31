@@ -1234,18 +1234,18 @@ struct ProfilesView: View {
         Format.size(bytes)
     }
 
-    /// Скорость в объёме за секунду, всегда с одним знаком после запятой — «32,1 МБ/с»:
-    /// для строки скорости сервера нужно ровное округление до десятых.
+    /// Скорость сервера: только в МБ/с с одним знаком после запятой («32,1 МБ/с»),
+    /// а от 100 МБ/с — в ГБ/с («0,1 ГБ/с»): так строка остаётся короткой.
     private static func tenthsRate(_ bytesPerSecond: Double) -> String {
-        let units = ["Б/с", "КБ/с", "МБ/с", "ГБ/с", "ТБ/с"]
-        var value = bytesPerSecond.isFinite ? max(bytesPerSecond, 0) : 0
-        var index = 0
-        while value >= 1024, index < units.count - 1 {
-            value /= 1024
-            index += 1
+        let value = bytesPerSecond.isFinite ? max(bytesPerSecond, 0) : 0
+        let megabytes = value / 1_048_576
+        if megabytes >= 100 {
+            let gigabytes = megabytes / 1024
+            let text = String(format: "%.1f", gigabytes).replacingOccurrences(of: ".", with: ",")
+            return text + " ГБ/с"
         }
-        let text = String(format: "%.1f", value).replacingOccurrences(of: ".", with: ",")
-        return text + " " + units[index]
+        let text = String(format: "%.1f", megabytes).replacingOccurrences(of: ".", with: ",")
+        return text + " МБ/с"
     }
 
     /// Код страны, где находится сам пользователь (регион устройства) — для подписи
@@ -1818,11 +1818,13 @@ struct ServerRow: View {
     /// Плашка «Пинг» и результат замера — один и тот же размер: иначе строка «дёргается».
     static let pillWidth: CGFloat = 68
     static let pillHeight: CGFloat = 24
-    /// Ширина колонки пинга: по образцу строки скорости, округлённой до десятых
-    /// («↑ 99,9 МБ/с · ↓ 99,9 МБ/с»). Колонка одинаковая у всех строк, пинг/трафик
-    /// в ней центрируются — даже когда теста скорости ещё не было.
+    /// Шрифт строки скорости: мелкий, чтобы строка скорости была чуть шире плашки пинга.
+    static let speedFontSize: CGFloat = 7
+    /// Ширина колонки пинга: по образцу строки скорости («↑ 99,9 МБ/с · ↓ 99,9 МБ/с»)
+    /// шрифтом speedFontSize — чуть шире плашки пинга (68 pt). Колонка одинаковая у всех
+    /// строк, пинг/трафик в ней центрируются — даже когда теста скорости ещё не было.
     static let speedColumnWidth: CGFloat = {
-        let font = UIFont.systemFont(ofSize: 10)
+        let font = UIFont.systemFont(ofSize: speedFontSize)
         let sample = "↑ 99,9 МБ/с · ↓ 99,9 МБ/с" as NSString
         return ceil(sample.size(withAttributes: [.font: font]).width) + 2
     }()
@@ -1906,7 +1908,7 @@ struct ServerRow: View {
                 }
                 if let speedText {
                     Text(speedText)
-                        .font(.system(size: 10))
+                        .font(.system(size: Self.speedFontSize))
                         .foregroundColor(.green)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
